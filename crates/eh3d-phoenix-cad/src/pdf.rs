@@ -3,7 +3,7 @@
 //!
 //! The page is a [`Canvas`] in user units with the origin at the top left and `y` growing downwards (the way the SVG sheet is laid out), turned into
 //! points (1/72 inch) by one factor. The text is set in Helvetica, one of the 14 fonts every reader has, with the encoding WinAnsi: a letter outside it is
-//! written as a question mark (the cells of the title block in Japanese and Chinese have no glyph in that font). The file has a catalogue, one page tree,
+//! written as a question mark (the font has no Japanese or Chinese glyph; the PDF sheet therefore writes its own words in English for those languages, see `export`). The file has a catalogue, one page tree,
 //! one page, its content stream (not compressed, so it can be read in a text editor), the font and an information dictionary with the title; there is no
 //! date and no random identifier, so the same sheet always gives the same bytes. The table of cross references holds the exact offset of every object.
 

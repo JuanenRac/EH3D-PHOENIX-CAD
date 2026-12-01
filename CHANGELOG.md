@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Mesh files of a history with no T-junction:** the STL, OBJ, 3MF, PLY and OFF files of a solid of the history left an edge open to a strict reader wherever the corner of one rectangle fell inside an edge of another (a post on a plate, for instance). Such a rectangle is now written as a fan of triangles round its middle that uses every corner on its edges. These files have more triangles than before, which the limit `mesh.max_triangles` counts; a plain box is written as before. Solids that only touch along an edge or at a corner still share it between more than two triangles. No slicer has opened a file.
+
+- **A PDF sheet in Japanese or Chinese no longer shows question marks for the words of the program:** the font of the PDF has no such glyph, so the title block and the legend are written in English there. Text typed by a person in those writings is still shown as question marks; the SVG and DXF sheets are unchanged.
+
 ## [0.1.7] - Longer key passwords, DXF drawings in feet and more solids in STEP
 
 - **A new key password needs at least 12 characters (was 8):** it applies to a new key made by the window or by `eh3d-keygen --password-stdin` and to protecting a key that has none; the message that refuses a shorter one says the number in the eight languages. A key already under a password of 8 to 11 characters opens and signs as before. This comes with EH3D-COMMON 0.4.0, which the build takes now; from it also: a panel asked for is brought to the front, the settings panel of the server keeps to the width of its column and protecting a key through a link protects the file the link points at.

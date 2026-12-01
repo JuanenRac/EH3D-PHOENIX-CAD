@@ -84,6 +84,55 @@ fn an_l_shaped_bar_keeps_its_flat_sides_whole_and_a_cavity_faces_inward() {
     assert_eq!(quads_volume_nm3(&q), (1000 - 216) * i128::from(MM).pow(3));
 }
 
+/// Asserts that the surface of a solid has no open edge: every edge is used as many times one way
+/// as the other (twice or more only where the solid touches itself), and no triangle is flat.
+fn assert_closed(s: &Solid, lim: &Limits, case: usize) {
+    let mesh = solid_to_mesh(s, 1_000_000, lim).unwrap();
+    let mut edges = std::collections::BTreeMap::new();
+    for t in &mesh.triangles {
+        let [a, b, c] = mesh.corners(t);
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        assert!(n.iter().any(|k| *k != 0.0), "case {case}: a flat triangle");
+        for k in 0..3 {
+            let (from, to) = (t[k], t[(k + 1) % 3]);
+            *edges.entry((from.min(to), from.max(to))).or_insert(0i64) +=
+                if from < to { 1 } else { -1 };
+        }
+    }
+    let open = edges.values().filter(|n| **n != 0).count();
+    assert_eq!(open, 0, "case {case}: open edges");
+}
+
+#[test]
+fn a_post_on_a_plate_leaves_no_t_junction_in_the_file() {
+    // the top of the plate round the post is cut into rectangles whose corners lie inside the
+    // edges of their neighbours and of the sides of the plate
+    let s = solid(&[b([0, 0, 0], [3, 3, 1]), b([1, 1, 1], [1, 1, 1])]);
+    let lim = Limits::default();
+    let quads = boundary_quads(&s, &lim).unwrap();
+    let mesh = solid_to_mesh(&s, 1_000, &lim).unwrap();
+    assert!(mesh.triangles.len() > quads.len() * 2);
+    mesh.check_closed().unwrap();
+    assert!((mesh.volume_nm3() - 10.0e18).abs() < 1.0e9);
+    let bytes = solid_to_stl(&s, 1_000, &lim).unwrap();
+    let read = read_stl(&bytes).unwrap();
+    assert_eq!(read.len(), mesh.triangles.len());
+    assert!((tetra_volume_mm3(&read) - 10.0).abs() < 1e-6);
+    // the limit counts the triangles that are written, not two to a rectangle
+    let n = mesh.triangles.len() as u32;
+    assert!(solid_to_stl(&s, n, &lim).is_ok());
+    assert_eq!(
+        solid_to_stl(&s, n - 1, &lim).unwrap_err().code(),
+        "PHOENIX-CAD-050"
+    );
+}
+
 fn tetra_volume_mm3(file: &[[f64; 9]]) -> f64 {
     file.iter()
         .map(|t| {
@@ -118,7 +167,8 @@ fn random_solids_give_a_surface_with_the_exact_volume_and_area() {
             .all(|f| f.low[0] < f.high[0] && f.low[1] < f.high[1]));
         let bytes = solid_to_stl(&s, 1_000_000, &lim).unwrap();
         let read = read_stl(&bytes).unwrap();
-        assert_eq!(read.len(), q.len() * 2, "case {case}");
+        assert!(read.len() >= q.len() * 2, "case {case}");
+        assert_closed(&s, &lim, case);
         // whole millimetres are exact in 32 bits, so the volume of the triangles is exact too
         let volume = tetra_volume_mm3(&read);
         let want = (s.volume_nm3() / i128::from(MM).pow(3)) as f64;
@@ -197,11 +247,11 @@ fn a_seeded_family_of_solids_is_written_to_every_format_with_its_exact_volume() 
     for case in 0..25 {
         let s = seed.boxes();
         let want = s.volume_nm3() as f64;
-        let quads = boundary_quads(&s, &lim).unwrap().len();
+        let want_triangles = solid_to_mesh(&s, 100_000, &lim).unwrap().triangles.len();
         for format in FileFormat::ALL {
             let bytes = solid_to_file(&s, format, "part", 100_000, &lim).unwrap();
             let (volume, triangles) = volume_of_file(format, &bytes);
-            assert_eq!(triangles, quads * 2, "case {case} {format:?}");
+            assert_eq!(triangles, want_triangles, "case {case} {format:?}");
             assert!(
                 (volume - want).abs() <= 1.0e-6 * want,
                 "case {case} {format:?}: {volume} {want}"

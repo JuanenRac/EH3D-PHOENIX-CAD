@@ -282,6 +282,13 @@ pub fn render_titled(
             if settings.drawing.scale_bar > 0 {
                 drawing.add_scale_bar(u32::from(settings.drawing.scale_bar));
             }
+            // the font of the PDF has no Japanese or Chinese glyph: the words the program writes
+            // there are English rather than question marks
+            let lang = if format == Format::PdfSheet && matches!(lang, Lang::Ja | Lang::Zh) {
+                Lang::En
+            } else {
+                lang
+            };
             if settings.drawing.legend {
                 if format.is_sheet() && settings.drawing.sheet_legends {
                     drawing.add_sheet_legend(enclosure, &settings.drawing, lang);
@@ -900,9 +907,18 @@ frame_margin = 8 mm
         // in German the cells have umlauts: they are written as the codes of the encoding, not as UTF-8
         let de = render_titled(Format::PdfSheet, &e, "", &settings, Lang::De, "plate").unwrap();
         assert!(de.is_ascii());
-        // Japanese has no glyph in the font: question marks, and the file is still well formed
-        let ja = render_titled(Format::PdfSheet, &e, "", &settings, Lang::Ja, "plate").unwrap();
-        assert!(crate::pdf::check(&ja).is_some() && ja.is_ascii());
+        // Japanese and Chinese have no glyph in the font: the words of the program are written in
+        // English instead of a row of question marks, and the other sheets keep their own words
+        let mut with_legend = settings.clone();
+        with_legend.drawing.legend = true;
+        let en = render_titled(Format::PdfSheet, &e, "", &with_legend, Lang::En, "plate").unwrap();
+        for lang in [Lang::Ja, Lang::Zh] {
+            let pdf = render_titled(Format::PdfSheet, &e, "", &with_legend, lang, "plate").unwrap();
+            assert!(crate::pdf::check(&pdf).is_some() && pdf.is_ascii());
+            assert_eq!(pdf, en, "{lang:?}");
+            let svg = render_titled(Format::SvgSheet, &e, "", &with_legend, lang, "plate").unwrap();
+            assert!(!svg.is_ascii(), "{lang:?}");
+        }
     }
 
     /// A small generator with a fixed seed (xorshift), so that a failure can be repeated.
