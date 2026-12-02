@@ -1467,6 +1467,80 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_of_the_mass_is_the_volume_of_the_solid_of_triangles_with_everything_on_it() {
+        use crate::mount::{Base, BoreKind, Lid, LidFixing, Lip, Post};
+        let um = |v: i64| Length::new(v * 1000).unwrap();
+        let post = |name: &str, x: i64, y: i64, base: Option<Base>| Post {
+            name: name.into(),
+            board_hole: None,
+            x: mm(x),
+            y: mm(y),
+            outer_diameter: mm(8),
+            height: mm(6),
+            kind: BoreKind::Insert,
+            bore_diameter: um(4_200),
+            bore_depth: mm(5),
+            base,
+        };
+        let foot = Some(Base {
+            diameter: mm(12),
+            height: mm(2),
+        });
+        let lid = |fixing: LidFixing, style: HoleStyle, lip: Option<Lip>| Lid {
+            fixing,
+            screw: "M3".into(),
+            hole_diameter: um(3_400),
+            style,
+            clearance: um(200),
+            lip,
+        };
+        let ring = Some(Lip {
+            thickness: um(1_200),
+            depth: mm(4),
+        });
+        let sunk = HoleStyle::Countersunk {
+            head_diameter: um(6_300),
+        };
+        let cases: [(Vec<Post>, Option<Lid>); 5] = [
+            (vec![post("a", 12, 12, None)], None),
+            (vec![post("a", 12, 12, foot), post("b", 80, 40, None)], None),
+            (
+                vec![post("a", 12, 12, None), post("b", 80, 40, foot)],
+                Some(lid(LidFixing::Posts, HoleStyle::Plain, None)),
+            ),
+            (
+                Vec::new(),
+                Some(lid(LidFixing::Corners { inset: mm(7) }, sunk, ring)),
+            ),
+            (
+                vec![post("a", 20, 20, None)],
+                Some(lid(LidFixing::Auto { inset: mm(6) }, sunk, ring)),
+            ),
+        ];
+        for (n, (posts, fixing)) in cases.into_iter().enumerate() {
+            let mut e = Enclosure::new(params(3)).unwrap();
+            for (k, p) in posts.into_iter().enumerate() {
+                e.apply(Operation::AddPost {
+                    id: ObjectId::from_parts(1_700_000_000_000, 1 + k as u16, 1 + k as u64)
+                        .unwrap(),
+                    post: p,
+                })
+                .unwrap();
+            }
+            if let Some(l) = fixing {
+                e.apply(Operation::SetLid(Some(l))).unwrap();
+            }
+            let by_mass = e.mass_properties(1240).unwrap().volume_nm3 as f64;
+            let by_solid = crate::solid::enclosure_volume_nm3(&e).unwrap();
+            let relative = (by_mass - by_solid).abs() / by_solid;
+            assert!(relative < 1.0e-9, "case {n}: {by_mass} against {by_solid}");
+            // the volume of material is the same figure
+            let by_volume = e.material_volume_with_holes().unwrap().nm3 as f64;
+            assert!((by_volume - by_mass).abs() <= 1.0, "case {n}");
+        }
+    }
+
+    #[test]
     fn a_cone_cut_off_with_equal_ends_is_a_cylinder_and_a_wider_foot_holds_more() {
         for (d, h) in [(8, 6), (3, 1), (25, 40)] {
             assert_eq!(
