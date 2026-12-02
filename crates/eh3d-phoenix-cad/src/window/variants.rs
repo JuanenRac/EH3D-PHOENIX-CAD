@@ -119,6 +119,15 @@ fn quoted(text: &str) -> String {
     }
 }
 
+/// A value as a cell of the table of variants: a length in mm exactly, a number as `2.5` and an
+/// angle as `45 deg`.
+fn grid_text(value: VarValue) -> String {
+    match value {
+        VarValue::Length(length) => format!("{} mm", mm_text(length.get())),
+        other => super::scalars::scalar_text(other),
+    }
+}
+
 /// The largest table of variants that is read, in bytes.
 const MAX_TABLE_BYTES: u64 = 1 << 20;
 
@@ -184,7 +193,7 @@ impl Window {
             for column in &columns {
                 out.push(',');
                 if let Some(value) = values.and_then(|v| v.get(*column)) {
-                    out.push_str(&format!("{} mm", mm_text(value.get())));
+                    out.push_str(&grid_text(*value));
                 }
             }
             out.push('\n');
@@ -222,7 +231,7 @@ impl Window {
             ));
         }
         for (i, column) in columns.iter().enumerate().skip(1) {
-            self.mech.vars.require(column)?;
+            self.mech.vars.require_value(column)?;
             if columns[..i].contains(column) {
                 return Err(CadError::Duplicate(column.clone()));
             }
@@ -241,7 +250,8 @@ impl Window {
             let mut values = std::collections::BTreeMap::new();
             for (column, cell) in columns.iter().zip(&row).skip(1) {
                 if !cell.is_empty() {
-                    values.insert(column.clone(), self.variable_value(cell)?);
+                    let kind = self.mech.vars.require_value(column)?.kind();
+                    values.insert(column.clone(), self.variable_value_of(cell, kind)?);
                 }
             }
             next.variants.put(&name, values, &self.settings.variants)?;
@@ -306,18 +316,18 @@ impl Window {
                 let values = set.values(name).ok()?;
                 let text: Vec<String> = values
                     .iter()
-                    .map(|(variable, value)| format!("{variable} = {}", self.unit_text(*value)))
+                    .map(|(variable, value)| format!("{variable} = {}", self.variable_text(*value)))
                     .collect();
                 let mut missing: Vec<String> = values
                     .keys()
-                    .filter(|v| self.mech.vars.get(v).is_none())
+                    .filter(|v| self.mech.vars.get_value(v).is_none())
                     .cloned()
                     .collect();
                 let mut off = Vec::new();
                 let mut on = Vec::new();
                 let mut current = values
                     .iter()
-                    .all(|(v, value)| self.mech.vars.get(v) == Some(*value));
+                    .all(|(v, value)| self.mech.vars.get_value(v) == Some(*value));
                 for (key, suppressed) in set.steps_of(name) {
                     let Some(step) = steps.iter().find(|s| s.key == *key) else {
                         missing.push(key.clone());
@@ -431,7 +441,7 @@ impl Window {
             .mech
             .links
             .keys()
-            .find(|v| next.vars.get(v) != self.mech.vars.get(v))
+            .find(|v| next.vars.get_value(v) != self.mech.vars.get_value(v))
         {
             return Err(CadError::InUse(followed.clone()));
         }
@@ -449,7 +459,7 @@ impl Window {
 
     /// Keeps the current values of the variables as the variant `name`, replacing the one of that
     /// name. `only` names the variables it holds, separated by commas or spaces; empty holds all
-    /// the variables that hold a length (a variant keeps lengths only). A name that is not a plain
+    /// the variables, whether they hold a length, a number or an angle. A name that is not a plain
     /// word, a variable the project does not have, a project with no variable and a limit of
     /// `[variants]` are refused, and nothing changes.
     pub fn keep_variant(&mut self, name: &str, only: &str) -> bool {
@@ -470,14 +480,14 @@ impl Window {
             wanted = self
                 .mech
                 .vars
-                .length_names()
+                .names()
                 .into_iter()
                 .map(str::to_string)
                 .collect();
         }
         let mut values = std::collections::BTreeMap::new();
         for variable in wanted {
-            let value = self.mech.vars.require(&variable)?;
+            let value = self.mech.vars.require_value(&variable)?;
             values.insert(variable, value);
         }
         let count = values.len().to_string();
@@ -500,8 +510,9 @@ impl Window {
         Ok(())
     }
 
-    /// Changes one value of a variant (a length or a formula, as in the sheet of variables), or
-    /// adds the variable to the variant. The variable must be one of the project.
+    /// Changes one value of a variant (a value or a formula, as in the sheet of variables, read as
+    /// the kind the variable holds), or adds the variable to the variant. The variable must be one
+    /// of the project.
     pub fn set_variant_value(&mut self, name: &str, variable: &str, text: &str) -> bool {
         if self.read_only_refusal() {
             return false;
@@ -516,8 +527,8 @@ impl Window {
         variable: &str,
         text: &str,
     ) -> Result<(), CadError> {
-        self.mech.vars.require(variable)?;
-        let value = self.variable_value(text)?;
+        let kind = self.mech.vars.require_value(variable)?.kind();
+        let value = self.variable_value_of(text, kind)?;
         let mut values = self.mech.variants.values(name)?.clone();
         values.insert(variable.to_string(), value);
         let mut next = self.mech.clone();
@@ -525,7 +536,7 @@ impl Window {
         let shown = vec![
             name.to_string(),
             variable.to_string(),
-            self.unit_text(value),
+            self.variable_text(value),
         ];
         let title = fill(
             Msg::VariantValueSet.tr(self.lang),
@@ -1028,9 +1039,10 @@ mod tests {
         assert!(w.import_variant_grid(edited), "{:?}", w.status);
         assert_eq!(w.undo_names().len(), entries + 1);
         assert_eq!(w.mech.variants.values("small").unwrap().len(), 1);
-        assert_eq!(w.mech.variants.values("small").unwrap()["width"], mm(61));
-        assert_eq!(w.mech.variants.values("medium").unwrap()["width"], mm(75));
-        assert_eq!(w.mech.variants.values("large").unwrap()["width"], mm(90));
+        let held = |name: &str| w.mech.variants.values(name).unwrap()["width"];
+        assert_eq!(held("small"), VarValue::Length(mm(61)));
+        assert_eq!(held("medium"), VarValue::Length(mm(75)));
+        assert_eq!(held("large"), VarValue::Length(mm(90)));
         // all or none
         let before = w.mech.clone();
         for table in [

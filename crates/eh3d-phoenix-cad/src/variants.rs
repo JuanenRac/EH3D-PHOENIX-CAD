@@ -14,7 +14,12 @@
 //! the order of the names, a line `variant NAME` followed by one line `set VARIABLE NANOMETRES` for
 //! each value, in the order of the variables. When a variant switches a step, the header is
 //! `PHOENIX-CAD-VARIANTS 2` and its lines `off KEY` and `on KEY` follow its values, in the order of
-//! the keys; without any, version 1 is written, which older programs read. A domain that is not well
+//! the keys; without any, version 1 is written, which older programs read. A variant can also give
+//! a value to a variable that holds a number or an angle: its line is `number VARIABLE BILLIONTHS`
+//! or `angle VARIABLE NANODEGREES` and the header is `PHOENIX-CAD-VARIANTS 3`, written only when
+//! some variant holds one of them (so a project that has none is written as before, and is read by
+//! the programs that read versions 1 and 2). A value must be of the kind the variable holds, or
+//! applying the variant is refused with `PHOENIX-CAD-024`. A domain that is not well
 //! formed, repeats a name, has a variant with nothing in it or is over the limits of the settings
 //! (`[variants]`) is refused with `PHOENIX-CAD-018`. A program that does not know the domain keeps
 //! it as it is.
@@ -22,7 +27,7 @@
 use std::collections::BTreeMap;
 
 use crate::project::Document;
-use crate::vars::{check_name, Variables};
+use crate::vars::{check_name, VarValue, Variables};
 use crate::{CadError, Length};
 
 /// The name of the domain that holds the variants of a project.
@@ -30,6 +35,7 @@ pub const VARIANTS_DOMAIN: &str = "variants";
 
 const HEADER: &str = "PHOENIX-CAD-VARIANTS 1";
 const HEADER_STEPS: &str = "PHOENIX-CAD-VARIANTS 2";
+const HEADER_SCALARS: &str = "PHOENIX-CAD-VARIANTS 3";
 const MAX_KEY_LEN: usize = 128;
 
 fn check_key(key: &str) -> Result<(), CadError> {
@@ -80,7 +86,7 @@ impl VariantLimits {
 /// The variants of a project, by name.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VariantSet {
-    list: BTreeMap<String, BTreeMap<String, Length>>,
+    list: BTreeMap<String, BTreeMap<String, VarValue>>,
     /// The steps that variants switch: by variant and then by key, true for off. A variant that
     /// switches none has no entry.
     steps: BTreeMap<String, BTreeMap<String, bool>>,
@@ -103,24 +109,27 @@ impl VariantSet {
     }
 
     /// The values of a variant, by variable. An unknown name is refused with `PHOENIX-CAD-014`.
-    pub fn values(&self, name: &str) -> Result<&BTreeMap<String, Length>, CadError> {
+    pub fn values(&self, name: &str) -> Result<&BTreeMap<String, VarValue>, CadError> {
         self.list
             .get(name)
             .ok_or_else(|| CadError::UnknownName(name.to_string()))
     }
 
     /// Keeps a variant under a name, replacing the one of that name. The name and the names of the
-    /// variables are plain words, there is at least one value, and the limits hold; otherwise
-    /// nothing changes.
+    /// variables are plain words, a number is in its range, there is at least one value, and the
+    /// limits hold; otherwise nothing changes.
     pub fn put(
         &mut self,
         name: &str,
-        values: BTreeMap<String, Length>,
+        values: BTreeMap<String, VarValue>,
         limits: &VariantLimits,
     ) -> Result<(), CadError> {
         check_name(name)?;
-        for variable in values.keys() {
+        for (variable, value) in &values {
             check_name(variable)?;
+            if let VarValue::Number(n) = value {
+                VarValue::number(*n)?;
+            }
         }
         if (values.is_empty() && !self.steps.contains_key(name)) || values.len() > limits.max_values
         {
@@ -191,19 +200,40 @@ impl VariantSet {
     }
 
     /// The variables of the project with the values of a variant written over them. A variable that
-    /// the project does not have is refused with `PHOENIX-CAD-014`.
+    /// the project does not have is refused with `PHOENIX-CAD-014`, and a value of another kind
+    /// than the variable holds (an angle for a length, say) with `PHOENIX-CAD-024`.
     pub fn variables_for(&self, name: &str, base: &Variables) -> Result<Variables, CadError> {
         let mut out = base.clone();
         for (variable, value) in self.values(name)? {
-            base.require(variable)?;
-            out.set(variable, *value)?;
+            let held = base.require_value(variable)?;
+            if held.kind() != value.kind() {
+                return Err(CadError::ExprEval {
+                    pos: 0,
+                    why: format!(
+                        "the variable {variable} holds a {} and the variant gives it a {}",
+                        held.kind().name(),
+                        value.kind().name()
+                    ),
+                });
+            }
+            out.set_value(variable, *value)?;
         }
         Ok(out)
     }
 
+    /// Whether some variant gives a value to a variable that holds a number or an angle.
+    pub fn has_scalars(&self) -> bool {
+        self.list
+            .values()
+            .flat_map(BTreeMap::values)
+            .any(|v| !matches!(v, VarValue::Length(_)))
+    }
+
     /// The text of the domain.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let header = if self.steps.is_empty() {
+        let header = if self.has_scalars() {
+            HEADER_SCALARS
+        } else if self.steps.is_empty() {
             HEADER
         } else {
             HEADER_STEPS
@@ -212,7 +242,15 @@ impl VariantSet {
         for (name, values) in &self.list {
             out.push_str(&format!("variant {name}\n"));
             for (variable, value) in values {
-                out.push_str(&format!("set {variable} {}\n", value.get()));
+                match value {
+                    VarValue::Length(length) => {
+                        out.push_str(&format!("set {variable} {}\n", length.get()));
+                    }
+                    VarValue::Number(n) => out.push_str(&format!("number {variable} {n}\n")),
+                    VarValue::Angle(angle) => {
+                        out.push_str(&format!("angle {variable} {}\n", angle.get()));
+                    }
+                }
             }
             for (key, off) in self.steps_of(name) {
                 let word = if *off { "off" } else { "on" };
@@ -227,13 +265,14 @@ impl VariantSet {
         let bad = |why: &str| CadError::Format(format!("variants: {why}"));
         let text = std::str::from_utf8(bytes).map_err(|_| bad("not text"))?;
         let mut lines = text.lines();
-        let with_steps = match lines.next() {
-            Some(HEADER) => false,
-            Some(HEADER_STEPS) => true,
+        let (with_steps, with_scalars) = match lines.next() {
+            Some(HEADER) => (false, false),
+            Some(HEADER_STEPS) => (true, false),
+            Some(HEADER_SCALARS) => (true, true),
             _ => return Err(bad("no header of this version")),
         };
         let mut set = VariantSet::default();
-        type Open = (String, BTreeMap<String, Length>, BTreeMap<String, bool>);
+        type Open = (String, BTreeMap<String, VarValue>, BTreeMap<String, bool>);
         let mut open: Option<Open> = None;
         let keep = |set: &mut VariantSet, open: Option<Open>| {
             let Some((name, values, steps)) = open else {
@@ -255,15 +294,25 @@ impl VariantSet {
                     keep(&mut set, open.take())?;
                     open = Some(((*name).to_string(), BTreeMap::new(), BTreeMap::new()));
                 }
-                ["set", variable, value] => {
+                [word @ ("set" | "number" | "angle"), variable, value]
+                    if *word == "set" || with_scalars =>
+                {
                     let Some((_, values, _)) = open.as_mut() else {
                         return Err(bad("a value has no variant"));
                     };
-                    let value = value
-                        .parse::<i64>()
-                        .ok()
-                        .and_then(|nm| Length::new(nm).ok())
-                        .ok_or_else(|| bad("a value is not a length in nanometres"))?;
+                    let raw = value.parse::<i64>().ok();
+                    let value = match *word {
+                        "set" => raw
+                            .and_then(|nm| Length::new(nm).ok())
+                            .map(VarValue::Length)
+                            .ok_or_else(|| bad("a value is not a length in nanometres"))?,
+                        "number" => raw
+                            .and_then(|n| VarValue::number(n).ok())
+                            .ok_or_else(|| bad("a number is not in billionths in its range"))?,
+                        _ => raw
+                            .and_then(|n| VarValue::angle(n).ok())
+                            .ok_or_else(|| bad("an angle is not in nano-degrees in its range"))?,
+                    };
                     if values.len() >= limits.max_values {
                         return Err(bad("a variant has too many values"));
                     }
@@ -335,10 +384,25 @@ mod tests {
         VariantLimits::new(3, 2).unwrap()
     }
 
-    fn values(list: &[(&str, i64)]) -> BTreeMap<String, Length> {
+    fn values(list: &[(&str, i64)]) -> BTreeMap<String, VarValue> {
         list.iter()
-            .map(|(n, v)| ((*n).to_string(), mm(*v)))
+            .map(|(n, v)| ((*n).to_string(), VarValue::Length(mm(*v))))
             .collect()
+    }
+
+    fn scalars(set: &mut VariantSet, name: &str) {
+        let mut held = BTreeMap::new();
+        held.insert(
+            "slope".to_string(),
+            VarValue::angle(30_000_000_000).unwrap(),
+        );
+        held.insert(
+            "turns".to_string(),
+            VarValue::number(2_500_000_000).unwrap(),
+        );
+        held.insert("width".to_string(), VarValue::Length(mm(70)));
+        set.put(name, held, &VariantLimits::new(5, 3).unwrap())
+            .unwrap();
     }
 
     fn sample() -> VariantSet {
@@ -420,7 +484,7 @@ mod tests {
     fn a_domain_that_is_not_well_formed_is_refused() {
         for text in [
             "",
-            "PHOENIX-CAD-VARIANTS 3\n",
+            "PHOENIX-CAD-VARIANTS 4\n",
             "PHOENIX-CAD-VARIANTS 1\nvariant a\noff set-lid\n",
             "PHOENIX-CAD-VARIANTS 2\noff set-lid\n",
             "PHOENIX-CAD-VARIANTS 2\nvariant a\noff set-lid\non set-lid\n",
@@ -478,6 +542,102 @@ mod tests {
             .unwrap();
         set.remove("bare").unwrap();
         assert!(set.to_bytes().starts_with(b"PHOENIX-CAD-VARIANTS 1\n"));
+    }
+
+    #[test]
+    fn numbers_and_angles_are_values_of_version_three_with_a_golden_text() {
+        let wide = VariantLimits::new(5, 3).unwrap();
+        let mut set = sample();
+        assert!(!set.has_scalars());
+        scalars(&mut set, "tilted");
+        assert!(set.has_scalars());
+        let text = String::from_utf8(set.to_bytes()).unwrap();
+        assert_eq!(
+            text,
+            "PHOENIX-CAD-VARIANTS 3\nvariant large\nset length 150000000\nset width 90000000\n\
+             variant small\nset width 40000000\nvariant tilted\nangle slope 30000000000\n\
+             number turns 2500000000\nset width 70000000\n"
+        );
+        assert_eq!(VariantSet::from_bytes(text.as_bytes(), &wide).unwrap(), set);
+        // steps go with them in the same version
+        set.set_step("small", "add-fins:a1", Some(true), &wide)
+            .unwrap();
+        let text = String::from_utf8(set.to_bytes()).unwrap();
+        assert!(text.starts_with("PHOENIX-CAD-VARIANTS 3\n"));
+        assert!(text.contains("variant small\nset width 40000000\noff add-fins:a1\n"));
+        assert_eq!(VariantSet::from_bytes(text.as_bytes(), &wide).unwrap(), set);
+        // a variant that holds lengths only is still written as before
+        set.remove("tilted").unwrap();
+        assert!(set.to_bytes().starts_with(b"PHOENIX-CAD-VARIANTS 2\n"));
+        set.set_step("small", "add-fins:a1", None, &wide).unwrap();
+        assert!(set.to_bytes().starts_with(b"PHOENIX-CAD-VARIANTS 1\n"));
+    }
+
+    #[test]
+    fn a_number_or_an_angle_that_is_not_well_formed_is_refused() {
+        let wide = VariantLimits::new(5, 3).unwrap();
+        for text in [
+            // the words of version 3 are not in versions 1 and 2
+            "PHOENIX-CAD-VARIANTS 1\nvariant a\nnumber t 1\n",
+            "PHOENIX-CAD-VARIANTS 2\nvariant a\nangle t 1\n",
+            "PHOENIX-CAD-VARIANTS 3\nnumber t 1\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nnumber t x\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nangle t 1.5\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nnumber t 1000000000000000\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nangle t 9223372036854775807\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nnumber t 1\nangle t 2\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nnumber t 1\nset t 2\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\nnumber t 1\nnumber u 1\nangle v 1\nset w 1\n",
+            "PHOENIX-CAD-VARIANTS 3\nvariant a\ntext t 1\n",
+        ] {
+            let e = VariantSet::from_bytes(text.as_bytes(), &wide).unwrap_err();
+            assert_eq!(e.code(), "PHOENIX-CAD-018", "{text:?}");
+        }
+        // a number out of its range is not kept
+        let mut set = VariantSet::default();
+        let mut held = BTreeMap::new();
+        held.insert("t".to_string(), VarValue::Number(2_000_000_000_000_000));
+        assert!(set.put("a", held, &wide).is_err());
+        assert!(set.is_empty());
+    }
+
+    #[test]
+    fn a_variant_gives_a_number_and_an_angle_only_to_variables_of_that_kind() {
+        let mut set = sample();
+        scalars(&mut set, "tilted");
+        let mut base = Variables::new();
+        base.set("width", mm(60)).unwrap();
+        base.set_value("turns", VarValue::number(1_000_000_000).unwrap())
+            .unwrap();
+        base.set_value("slope", VarValue::angle(10_000_000_000).unwrap())
+            .unwrap();
+        let tilted = set.variables_for("tilted", &base).unwrap();
+        assert_eq!(tilted.get("width"), Some(mm(70)));
+        assert_eq!(
+            tilted.get_value("turns"),
+            Some(VarValue::number(2_500_000_000).unwrap())
+        );
+        assert_eq!(
+            tilted.get_value("slope"),
+            Some(VarValue::angle(30_000_000_000).unwrap())
+        );
+        // a variable that holds another kind refuses the value, with the code of a result of
+        // another kind, and a variable that is not there with the code of an unknown name
+        let mut other = base.clone();
+        other.set("turns", mm(1)).unwrap();
+        let e = set.variables_for("tilted", &other).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-024", "{e}");
+        let mut missing = base.clone();
+        missing.remove("slope").unwrap();
+        let e = set.variables_for("tilted", &missing).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-014");
+        // a length variable may not be given an angle either
+        let mut crossed = BTreeMap::new();
+        crossed.insert("width".to_string(), VarValue::angle(1).unwrap());
+        set.put("crossed", crossed, &VariantLimits::new(5, 3).unwrap())
+            .unwrap();
+        let e = set.variables_for("crossed", &base).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-024");
     }
 
     #[test]
