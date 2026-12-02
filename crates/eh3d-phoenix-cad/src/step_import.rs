@@ -1629,6 +1629,70 @@ mod tests {
         }
     }
 
+    /// The solid above the plane `z = height` of a sphere of the given radius about the origin: a
+    /// flat floor and the cap that is on the sphere, with the axis of the sphere up or down.
+    fn cap_file(radius: f64, height: f64, down: bool) -> String {
+        let circle = (radius * radius - height * height).sqrt();
+        let axis = if down { "-1." } else { "1." };
+        let data = [
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));".to_owned(),
+            format!("#2=CARTESIAN_POINT('',(0.,0.,{height:?}));"),
+            "#3=DIRECTION('',(0.,0.,1.));".to_owned(),
+            "#4=DIRECTION('',(1.,0.,0.));".to_owned(),
+            format!("#8=DIRECTION('',(0.,0.,{axis}));"),
+            "#5=AXIS2_PLACEMENT_3D('',#1,#8,#4);".to_owned(),
+            "#6=AXIS2_PLACEMENT_3D('',#2,#3,#4);".to_owned(),
+            format!("#7=CIRCLE('',#6,{circle:?});"),
+            format!("#10=CARTESIAN_POINT('',({circle:?},0.,{height:?}));"),
+            "#11=VERTEX_POINT('',#10);".to_owned(),
+            "#12=EDGE_CURVE('',#11,#11,#7,.T.);".to_owned(),
+            "#13=PLANE('',#6);".to_owned(),
+            "#20=ORIENTED_EDGE('',*,*,#12,.F.);".to_owned(),
+            "#21=EDGE_LOOP('',(#20));".to_owned(),
+            "#22=FACE_OUTER_BOUND('',#21,.T.);".to_owned(),
+            "#23=ADVANCED_FACE('',(#22),#13,.F.);".to_owned(),
+            "#30=ORIENTED_EDGE('',*,*,#12,.T.);".to_owned(),
+            "#31=EDGE_LOOP('',(#30));".to_owned(),
+            "#32=FACE_OUTER_BOUND('',#31,.T.);".to_owned(),
+            format!("#33=SPHERICAL_SURFACE('',#5,{radius:?});"),
+            "#34=ADVANCED_FACE('',(#32),#33,.T.);".to_owned(),
+            "#40=CLOSED_SHELL('',(#23,#34));".to_owned(),
+            "#41=MANIFOLD_SOLID_BREP('cap',#40);".to_owned(),
+        ];
+        let refs: Vec<&str> = data.iter().map(String::as_str).collect();
+        file(MM, &refs)
+    }
+
+    #[test]
+    fn caps_of_spheres_of_many_sizes_are_read_closed_whatever_the_height_and_the_axis() {
+        let pi = std::f64::consts::PI;
+        for radius in [3.0, 7.5, 12.0] {
+            // from a thin cap on the top to nearly the whole sphere
+            for ratio in [-0.85, -0.5, -0.2, 0.0, 0.3, 0.6, 0.85] {
+                for down in [false, true] {
+                    let height = radius * ratio;
+                    let text = cap_file(radius, height, down);
+                    let bodies = read_step(&text, &limits()).unwrap_or_else(|e| {
+                        panic!("radius {radius} height {height} down {down}: {e}")
+                    });
+                    let mesh = &bodies[0].1;
+                    assert!(
+                        mesh.check_closed().is_ok(),
+                        "radius {radius} height {height} down {down}: {:?}",
+                        mesh.check_closed()
+                    );
+                    let cap = radius - height;
+                    let exact = pi * cap * cap * (3.0 * radius - cap) / 3.0;
+                    let got = volume_mm3(&bodies);
+                    assert!(
+                        got < exact && got > 0.97 * exact,
+                        "radius {radius} height {height} down {down}: {got} against {exact}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_face_on_a_sphere_that_is_not_a_cap_or_a_belt_is_refused() {
         // the sphere is not the one the circle lies on
