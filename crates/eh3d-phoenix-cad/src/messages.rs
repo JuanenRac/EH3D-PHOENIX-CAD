@@ -909,6 +909,32 @@ const TEXTS: &[Row] = &[
             "Disposição plana impossível",
         ],
     ),
+    (
+        "PHOENIX-CAD-070",
+        [
+            "STEP solid with the material on an undecided side",
+            "Sólido STEP con el material en un lado sin decidir",
+            "STEP-Körper mit dem Material auf einer nicht entschiedenen Seite",
+            "Solide STEP dont la matière est d'un côté indécis",
+            "Solido STEP con il materiale su un lato non deciso",
+            "材料の側が決まらない STEP ソリッド",
+            "STEP 实体的材料所在一侧无法确定",
+            "Sólido STEP com o material num lado por decidir",
+        ],
+    ),
+    (
+        "PHOENIX-CAD-071",
+        [
+            "STEP round face not read as a whole",
+            "Cara redonda de STEP no leída como un todo",
+            "Runde STEP-Fläche nicht als Ganzes gelesen",
+            "Face ronde STEP non lue comme un tout",
+            "Faccia tonda STEP non letta come un tutto",
+            "STEP の丸い面を全体として読めません",
+            "STEP 圆形面无法作为整体读取",
+            "Face redonda de STEP não lida como um todo",
+        ],
+    ),
 ];
 
 /// The text of a diagnostic in a language (`en`, `es`, `de`, `fr`, `it`, `ja`, `zh` or `pt`), or

@@ -69,6 +69,16 @@ impl Frame {
         })
     }
 
+    /// The unit direction of the axis.
+    pub(crate) fn axis(&self) -> P3 {
+        self.z
+    }
+
+    /// The place of the origin, in nanometres.
+    pub(crate) fn origin(&self) -> P3 {
+        self.origin
+    }
+
     /// The angle of a point about the axis, its distance from the axis and its height along it.
     pub(crate) fn coordinates(&self, p: P3) -> (f64, f64, f64) {
         let d = sub(p, self.origin);
@@ -85,7 +95,7 @@ impl Frame {
 
     /// The point at an angle about the axis, a distance from it and a height along it, rounded to
     /// a whole nanometre.
-    fn point(&self, angle: f64, radial: f64, height: f64) -> P3 {
+    pub(crate) fn point(&self, angle: f64, radial: f64, height: f64) -> P3 {
         let (sine, cosine) = angle.sin_cos();
         [0, 1, 2].map(|k| {
             (self.origin[k] + radial * (cosine * self.x[k] + sine * self.y[k]) + height * self.z[k])
@@ -407,9 +417,9 @@ pub(crate) fn band(bounds: &[Vec<Corner>], widest: f64) -> Result<Vec<[u32; 3]>,
     zip(&lower, &turned, widest)
 }
 
-const SPHERE_SHAPE: &str = "has a shape that is not read (a cap bounded by one circle about \
-                            the axis of the sphere, the zone between two such circles, or a whole sphere \
-                            with only its seam)";
+const SPHERE_SHAPE: &str = "[PHOENIX-CAD-071] has a shape that is not read (a cap bounded by \
+                            one circle about the axis of the sphere, the zone between two such circles, \
+                            or a whole sphere with only its seam or one vertex)";
 
 fn sphere_shape() -> String {
     SPHERE_SHAPE.to_owned()

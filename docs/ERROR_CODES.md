@@ -77,3 +77,5 @@ The table repeats the `REGISTRY` of the crate `eh3d-phoenix-cad` (`src/lib.rs`);
 | PHOENIX-CAD-067 | Selector not valid | a text that is not a selector of faces, edges or holes |
 | PHOENIX-CAD-068 | Board does not fit the box | sizes that cannot make a box round a board |
 | PHOENIX-CAD-069 | Flat layout not possible | a sheet narrower than a face of the box, or a negative gap |
+| PHOENIX-CAD-070 | STEP solid with the material on an undecided side | the outer shell of a STEP solid that is a whole sphere or a whole torus whose face turns its normal towards the middle (a `same_sense` of `.F.` in a shell that is not reversed), so that the material would be outside and without end; the file may be turned inside out, and that is not guessed |
+| PHOENIX-CAD-071 | STEP round face not read as a whole | a face on a `SPHERICAL_SURFACE` or a `TOROIDAL_SURFACE` whose bound is not the whole surface (a vertex loop on the surface, or the four seam edges of a torus), a vertex that is not on the surface, a torus with no hole or no tube, or a sphere with a shape that is not a cap, a belt or a whole ball |
