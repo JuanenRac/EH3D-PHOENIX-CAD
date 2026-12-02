@@ -10,7 +10,7 @@ use crate::export::Format;
 use crate::lang::{fill, Msg};
 use crate::suite_cli;
 use crate::tools_cli::Args;
-use crate::vars::VarKind;
+use crate::vars::{VarKind, VarValue};
 use crate::window::{error_text, StepChoice, Window};
 use crate::CadError;
 
@@ -186,8 +186,11 @@ pub fn run(args: &[String]) -> Result<(String, bool), String> {
         out.push_str("variant,variable,value_nm\n");
         for row in &rows {
             if let Ok(values) = win.mech.variants.values(&row.name) {
+                // the table is of lengths in nanometres; `--text` lists every value
                 for (variable, value) in values {
-                    out.push_str(&format!("{},{variable},{}\n", row.name, value.get()));
+                    if let VarValue::Length(length) = value {
+                        out.push_str(&format!("{},{variable},{}\n", row.name, length.get()));
+                    }
                 }
             }
             for (key, off) in win.mech.variants.steps_of(&row.name) {
@@ -434,6 +437,51 @@ mod tests {
         assert!(call(&[&p]).unwrap().0.contains("now,width,90000000\n"));
         call(&[&p, "--remove", "now"]).unwrap();
         assert!(!call(&[&p]).unwrap().0.contains("now,"));
+    }
+
+    #[test]
+    fn a_variant_holds_a_number_and_an_angle_in_the_file_and_the_listings() {
+        let (_folder, p) = project("variant-scalars");
+        let variables = |words: &[&str]| {
+            run_variables(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())
+        };
+        variables(&[&p, "--add", "turns", "--value", "2", "--kind", "number"]).unwrap();
+        variables(&[&p, "--add", "slope", "--value", "45", "--kind", "angle"]).unwrap();
+        call(&[&p, "--keep", "small"]).unwrap();
+        call(&[&p, "--set", "small", "--variable", "turns", "--value", "3"]).unwrap();
+        call(&[&p, "--set", "small", "--variable", "slope", "--value", "30"]).unwrap();
+        // the table of nanometres lists the length only, the text lists every value
+        assert_eq!(
+            call(&[&p]).unwrap().0,
+            "variant,variable,value_nm\nsmall,width,60000000\n"
+        );
+        let text = call(&[&p, "--text"]).unwrap().0;
+        assert!(
+            text.contains("slope = 30 deg, turns = 3, width = 60"),
+            "{text}"
+        );
+        assert_eq!(
+            call(&[&p, "--grid"]).unwrap().0,
+            "variant,slope,turns,width\nsmall,30 deg,3,60 mm\n"
+        );
+        // applying writes the values into the variables
+        call(&[&p, "--apply", "small"]).unwrap();
+        let (listed, _) = variables(&[&p, "--text"]).unwrap();
+        assert!(listed.contains("turns = 3\n"), "{listed}");
+        assert!(listed.contains("slope = 30 deg\n"), "{listed}");
+        // a value of another kind than the variable holds is refused and the file stays
+        let before = std::fs::read(&p).unwrap();
+        let refused = call(&[
+            &p,
+            "--set",
+            "small",
+            "--variable",
+            "turns",
+            "--value",
+            "3 mm",
+        ]);
+        assert!(refused.unwrap_err().contains("PHOENIX-CAD-024"));
+        assert_eq!(std::fs::read(&p).unwrap(), before);
     }
 
     #[test]

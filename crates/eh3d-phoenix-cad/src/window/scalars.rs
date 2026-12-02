@@ -303,22 +303,86 @@ mod tests {
     }
 
     #[test]
-    fn a_variant_keeps_the_variables_that_hold_a_length_only() {
+    fn a_variant_with_a_number_and_an_angle_is_changed_applied_tabled_and_saved() {
+        let dir = Folder::new("variants");
+        let mut w = fresh();
+        w.add_variable_kind("turns", "3", VarKind::Number);
+        w.add_variable_kind("slope", "60", VarKind::Angle);
+        let mut next = w.mech.clone();
+        next.model
+            .set_expr(Param::Wall, "1 mm * turns", &w.settings.expr)
+            .unwrap();
+        next.model
+            .set_expr(Param::Lid, "1 mm * (slope / 30 deg)", &w.settings.expr)
+            .unwrap();
+        w.mech = next;
+        w.built = w.rebuild(&w.mech).unwrap();
+        w.refresh();
+        assert!(w.keep_variant("bold", ""), "{:?}", w.status);
+        assert!(w.set_variant_value("bold", "turns", "4"), "{:?}", w.status);
+        assert!(w.set_variant_value("bold", "slope", "90"), "{:?}", w.status);
+        // a value of another kind than the variable holds is refused
+        assert!(!w.set_variant_value("bold", "turns", "3 mm"));
+        assert!(w.status.is_problem());
+        assert!(!w.set_variant_value("bold", "slope", "turns"));
+        assert!(w.status.is_problem());
+        let rows = w.variant_rows();
+        assert_eq!(rows[0].values, "slope = 90 deg, turns = 4");
+        assert!(!rows[0].current && rows[0].missing.is_empty());
+        assert!(w.apply_variant("bold"), "{:?}", w.status);
+        assert_eq!(w.params().wall, mm(4));
+        assert_eq!(w.params().lid, mm(3));
+        assert!(w.variant_rows()[0].current);
+        // the table writes a number as 4 and an angle as 90 deg, and reads them back
+        let table = w.variant_grid_csv();
+        assert_eq!(table, "variant,slope,turns\nbold,90 deg,4\n");
+        let before = w.mech.clone();
+        assert!(w.import_variant_grid(&table), "{:?}", w.status);
+        assert_eq!(w.mech, before);
+        let edited = "variant,slope,turns\nthick,90,turns + 1\n";
+        assert!(w.import_variant_grid(edited), "{:?}", w.status);
+        let thick = w.mech.variants.values("thick").unwrap();
+        assert_eq!(thick["slope"], angle(90_000_000_000));
+        assert_eq!(thick["turns"], number(5_000_000_000));
+        // a cell of another kind refuses the whole table
+        let before = w.mech.clone();
+        for table in [
+            "variant,slope\nbad,3 mm\n",
+            "variant,turns\nbad,45 deg\n",
+            "variant,turns\nbad,true\n",
+        ] {
+            assert!(!w.import_variant_grid(table), "{table:?}");
+            assert_eq!(w.mech, before, "{table:?}");
+        }
+        // the variants are saved in version 3 of their text and read back as they were
+        let path = dir.0.join("variants.phoenixproj");
+        assert!(w.save_to(&path), "{:?}", w.status);
+        let doc = Document::from_bytes(&std::fs::read(&path).unwrap(), 1 << 24).unwrap();
+        let domain = doc.get(crate::variants::VARIANTS_DOMAIN).unwrap();
+        assert!(domain.data.starts_with(b"PHOENIX-CAD-VARIANTS 3\n"));
+        assert!(!domain.critical);
+        let mut other = fresh();
+        assert!(other.open(&path), "{:?}", other.status);
+        assert!(!other.read_only);
+        assert_eq!(other.mech.variants, w.mech.variants);
+    }
+
+    #[test]
+    fn a_variant_keeps_every_variable_whatever_it_holds() {
         let mut w = fresh();
         w.add_variable("depth", "5 mm");
         w.add_variable_kind("turns", "2", VarKind::Number);
+        w.add_variable_kind("slope", "45", VarKind::Angle);
         assert!(w.keep_variant("small", ""));
-        let kept: Vec<String> = w
-            .mech
-            .variants
-            .values("small")
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect();
-        assert_eq!(kept, vec!["depth".to_string()]);
-        // a number cannot be named in a variant
-        assert!(!w.keep_variant("bad", "turns"));
+        let kept = w.mech.variants.values("small").unwrap().clone();
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept["depth"], VarValue::Length(mm(5)));
+        assert_eq!(kept["turns"], number(2_000_000_000));
+        assert_eq!(kept["slope"], angle(45_000_000_000));
+        // it can be limited to some of them, and a variable that is not there is refused
+        assert!(w.keep_variant("angled", "slope"));
+        assert_eq!(w.mech.variants.values("angled").unwrap().len(), 1);
+        assert!(!w.keep_variant("bad", "nothing"));
         assert!(w.status.is_problem());
         assert!(w.mech.variants.values("bad").is_err());
     }
