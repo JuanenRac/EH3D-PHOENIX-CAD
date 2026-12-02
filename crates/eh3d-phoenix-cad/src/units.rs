@@ -115,6 +115,83 @@ fn sin_first_quadrant(ndeg: i64) -> i64 {
     i64::try_from(nano.clamp(0, 1_000_000_000)).unwrap_or(0)
 }
 
+/// The sine and the cosine of an angle between 0 and a quarter turn, given in radians with 60
+/// fractional bits, by their series, in the same fixed point.
+fn sin_cos_q60(x: i128) -> (i128, i128) {
+    let x2 = mul_q60(x, x);
+    let mut sin_term = x;
+    let mut sin_sum = x;
+    let mut cos_term = 1i128 << 60;
+    let mut cos_sum = cos_term;
+    for k in 1..=15i128 {
+        cos_term = -mul_q60(cos_term, x2) / ((2 * k - 1) * (2 * k));
+        cos_sum += cos_term;
+        sin_term = -mul_q60(sin_term, x2) / ((2 * k) * (2 * k + 1));
+        sin_sum += sin_term;
+    }
+    (sin_sum, cos_sum)
+}
+
+/// `num / den` with 60 fractional bits for `0 < num <= den`, shifting both down together when the
+/// numerator is too large to scale.
+fn ratio_q60(mut num: i128, mut den: i128) -> i128 {
+    while num >= (1i128 << 66) {
+        num >>= 1;
+        den >>= 1;
+    }
+    (num << 60) / den.max(1)
+}
+
+/// An angle in radians with 60 fractional bits as whole nano-degrees, rounded to the nearest.
+fn q60_to_ndeg(x: i128) -> i64 {
+    let n = div_round_half_away(x * 180_000_000_000, PI_Q60).unwrap_or(0);
+    i64::try_from(n).unwrap_or(0)
+}
+
+/// The least `x` in `0..=top` for which `reaches(x)` holds, for a test that never goes from true
+/// to false as `x` grows.
+fn first_reaching(top: i128, reaches: impl Fn(i128) -> bool) -> i128 {
+    let (mut lo, mut hi) = (0i128, top);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if reaches(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    lo
+}
+
+/// The angle between 0 and a quarter turn whose sine is `num / den`, in nano-degrees, for
+/// `0 <= num <= den` and `den > 0` (a sine of one or more is a quarter turn).
+pub fn asin_ratio_ndeg(num: i128, den: i128) -> i64 {
+    if num <= 0 || den <= 0 {
+        return 0;
+    }
+    if num >= den {
+        return QUARTER_TURN_NDEG;
+    }
+    let target = ratio_q60(num, den);
+    q60_to_ndeg(first_reaching(PI_Q60 / 2, |x| sin_cos_q60(x).0 >= target))
+}
+
+/// The angle between 0 and 45 degrees whose tangent is `num / den`, in nano-degrees, for
+/// `0 <= num <= den` and `den > 0` (a tangent of one or more is 45 degrees).
+pub fn atan_ratio_ndeg(num: i128, den: i128) -> i64 {
+    if num <= 0 || den <= 0 {
+        return 0;
+    }
+    if num >= den {
+        return QUARTER_TURN_NDEG / 2;
+    }
+    let target = ratio_q60(num, den);
+    q60_to_ndeg(first_reaching(PI_Q60 / 4, |x| {
+        let (s, c) = sin_cos_q60(x);
+        s >= mul_q60(target, c)
+    }))
+}
+
 /// A number of things (holes in a row, copies of a pattern), from 0 to [`COUNT_LIMIT`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Count(u32);
@@ -550,6 +627,52 @@ mod tests {
         assert_eq!(deg(60).cos(), 500_000_000);
         assert_eq!(deg(180).cos(), -1_000_000_000);
         assert_eq!(deg(390).sin(), deg(30).sin());
+    }
+
+    #[test]
+    fn the_inverse_sine_and_tangent_are_exact_at_the_known_ratios() {
+        let deg = |d: i64| d * 1_000_000_000;
+        assert_eq!(asin_ratio_ndeg(0, 1), 0);
+        assert_eq!(asin_ratio_ndeg(1, 2), deg(30));
+        assert_eq!(asin_ratio_ndeg(1, 1), deg(90));
+        assert_eq!(asin_ratio_ndeg(5, 3), deg(90));
+        assert_eq!(asin_ratio_ndeg(-1, 2), 0);
+        assert_eq!(asin_ratio_ndeg(1, 0), 0);
+        assert_eq!(atan_ratio_ndeg(0, 1), 0);
+        assert_eq!(atan_ratio_ndeg(1, 1), deg(45));
+        assert_eq!(atan_ratio_ndeg(7, 3), deg(45));
+        assert_eq!(atan_ratio_ndeg(1, 0), 0);
+        // tan 30 degrees is 1 / sqrt 3
+        let a = atan_ratio_ndeg(577_350_269, 1_000_000_000);
+        assert!((a - deg(30)).abs() <= 100, "{a}");
+    }
+
+    #[test]
+    fn the_inverse_functions_undo_the_table_to_a_few_nano_degrees() {
+        for d in (0..=60).map(|d| Angle::from_deg(d).unwrap()) {
+            let back = asin_ratio_ndeg(d.sin().into(), 1_000_000_000);
+            assert!((back - d.get()).abs() <= 120, "asin at {}: {back}", d.get());
+        }
+        for d in (0..=45).map(|d| Angle::from_deg(d).unwrap()) {
+            let back = atan_ratio_ndeg(d.sin().into(), d.cos().into());
+            assert!((back - d.get()).abs() <= 120, "atan at {}: {back}", d.get());
+        }
+    }
+
+    #[test]
+    fn the_inverse_functions_keep_their_order() {
+        let mut last = 0;
+        for k in 0..=100 {
+            let a = asin_ratio_ndeg(k, 100);
+            assert!(a >= last, "asin {k}");
+            last = a;
+        }
+        let mut last = 0;
+        for k in 0..=100 {
+            let a = atan_ratio_ndeg(k, 100);
+            assert!(a >= last, "atan {k}");
+            last = a;
+        }
     }
 
     #[test]

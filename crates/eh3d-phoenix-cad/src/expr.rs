@@ -28,7 +28,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::units::{div_round_half_away, isqrt_u128, Angle, Unit};
+use crate::units::{
+    asin_ratio_ndeg, atan_ratio_ndeg, div_round_half_away, isqrt_u128, Angle, Unit,
+    QUARTER_TURN_NDEG,
+};
 use crate::{CadError, Length};
 
 /// The largest value the settings may give to the length of an expression, in characters.
@@ -556,11 +559,16 @@ enum Func {
     Hypot,
     Sin,
     Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Atan2,
     If,
 }
 
 impl Func {
-    const ALL: [Func; 12] = [
+    const ALL: [Func; 17] = [
         Func::Min,
         Func::Max,
         Func::Abs,
@@ -572,6 +580,11 @@ impl Func {
         Func::Hypot,
         Func::Sin,
         Func::Cos,
+        Func::Tan,
+        Func::Asin,
+        Func::Acos,
+        Func::Atan,
+        Func::Atan2,
         Func::If,
     ];
 
@@ -588,6 +601,11 @@ impl Func {
             Func::Hypot => "hypot",
             Func::Sin => "sin",
             Func::Cos => "cos",
+            Func::Tan => "tan",
+            Func::Asin => "asin",
+            Func::Acos => "acos",
+            Func::Atan => "atan",
+            Func::Atan2 => "atan2",
             Func::If => "if",
         }
     }
@@ -600,7 +618,15 @@ impl Func {
     fn arity(self) -> (usize, usize) {
         match self {
             Func::Min | Func::Max => (1, usize::MAX),
-            Func::Abs | Func::Sqrt | Func::Sin | Func::Cos => (1, 1),
+            Func::Abs
+            | Func::Sqrt
+            | Func::Sin
+            | Func::Cos
+            | Func::Tan
+            | Func::Asin
+            | Func::Acos
+            | Func::Atan => (1, 1),
+            Func::Atan2 => (2, 2),
             Func::Floor | Func::Ceil | Func::Round => (1, 2),
             Func::Clamp | Func::If => (3, 3),
             Func::Hypot => (2, 2),
@@ -1585,7 +1611,10 @@ fn call(func: Func, args: &[Value], pos: usize) -> Result<Value, CadError> {
             )),
         },
         Func::Hypot => hypot(args, pos),
-        Func::Sin | Func::Cos => trig(func, args, pos),
+        Func::Sin | Func::Cos | Func::Tan => trig(func, args, pos),
+        Func::Asin | Func::Acos => inverse_sine(func, args, pos),
+        Func::Atan => inverse_tangent(args, pos),
+        Func::Atan2 => atan2(args, pos),
         Func::If => Err(failure(pos, "if is evaluated by the caller")),
     }
 }
@@ -1698,14 +1727,111 @@ fn trig(func: Func, args: &[Value], pos: usize) -> Result<Value, CadError> {
     let out_of_range = || failure(pos, "the angle is outside the range of angles");
     let angle =
         Angle::new(i64::try_from(ndeg).map_err(|_| out_of_range())?).map_err(|_| out_of_range())?;
-    let parts_per_billion = if func == Func::Sin {
-        angle.sin()
-    } else {
-        angle.cos()
+    let parts_per_billion = match func {
+        Func::Sin => angle.sin(),
+        Func::Cos => angle.cos(),
+        _ => {
+            let (s, c) = (i128::from(angle.sin()), i128::from(angle.cos()));
+            if c == 0 {
+                return Err(failure(pos, "the tangent of a right angle is not defined"));
+            }
+            return Rat::new(s, c)
+                .map(Value::Number)
+                .ok_or_else(|| overflow(pos));
+        }
     };
     Rat::new(i128::from(parts_per_billion), 1_000_000_000)
         .map(Value::Number)
         .ok_or_else(|| overflow(pos))
+}
+
+/// An angle in nano-degrees as a value.
+fn angle_value(ndeg: i64) -> Value {
+    Value::Angle(Rat::int(i128::from(ndeg)))
+}
+
+fn inverse_sine(func: Func, args: &[Value], pos: usize) -> Result<Value, CadError> {
+    let name = func.name();
+    let Value::Number(r) = args[0] else {
+        return Err(failure(
+            pos,
+            format!(
+                "{name} needs a plain number but found a {}",
+                args[0].kind_name()
+            ),
+        ));
+    };
+    let (n, d) = (r.numer(), r.denom());
+    if n.unsigned_abs() > d.unsigned_abs() {
+        return Err(failure(
+            pos,
+            format!("{name} needs a number from -1 to 1 but found {r}"),
+        ));
+    }
+    let magnitude = asin_ratio_ndeg(n.abs(), d);
+    let asin = if n < 0 { -magnitude } else { magnitude };
+    Ok(angle_value(if func == Func::Asin {
+        asin
+    } else {
+        QUARTER_TURN_NDEG - asin
+    }))
+}
+
+fn inverse_tangent(args: &[Value], pos: usize) -> Result<Value, CadError> {
+    let Value::Number(r) = args[0] else {
+        return Err(failure(
+            pos,
+            format!(
+                "atan needs a plain number but found a {}",
+                args[0].kind_name()
+            ),
+        ));
+    };
+    Ok(angle_value(angle_of(r, Rat::int(1), pos)?))
+}
+
+fn atan2(args: &[Value], pos: usize) -> Result<Value, CadError> {
+    let (y_tag, y) = numeric_arg(args[0], pos, "atan2")?;
+    let (x_tag, x) = numeric_arg(args[1], pos, "atan2")?;
+    if y_tag != x_tag || y_tag == Tag::Angle {
+        return Err(failure(
+            pos,
+            "atan2 needs two numbers or two lengths of one kind",
+        ));
+    }
+    if y.numer() == 0 && x.numer() == 0 {
+        return Err(failure(
+            pos,
+            "the direction of the point 0, 0 is not defined",
+        ));
+    }
+    Ok(angle_value(angle_of(y, x, pos)?))
+}
+
+/// The direction of the point `(x, y)` from the positive side of the x axis, in nano-degrees from
+/// -180 degrees (excluded) to 180 degrees (included).
+fn angle_of(y: Rat, x: Rat, pos: usize) -> Result<i64, CadError> {
+    let quarter = QUARTER_TURN_NDEG;
+    let base = if x.numer() == 0 {
+        quarter
+    } else if y.numer() == 0 {
+        0
+    } else {
+        let ratio = y.over(x).ok_or_else(|| overflow(pos))?;
+        let n = ratio.numer().checked_abs().ok_or_else(|| overflow(pos))?;
+        let d = ratio.denom();
+        if n <= d {
+            atan_ratio_ndeg(n, d)
+        } else {
+            quarter - atan_ratio_ndeg(d, n)
+        }
+    };
+    let from_axis = if x.numer() < 0 {
+        2 * quarter - base
+    } else {
+        base
+    };
+    Ok(if y.numer() < 0 { -from_axis } else { from_axis })
 }
 
 #[cfg(test)]
@@ -2213,7 +2339,7 @@ mod tests {
             0 => node(Kind::Neg(Box::new(generate(rng, depth - 1)))),
             1 => node(Kind::Not(Box::new(generate(rng, depth - 1)))),
             2 => {
-                let func = Func::ALL[rng.below(12) as usize];
+                let func = Func::ALL[rng.below(Func::ALL.len() as u32) as usize];
                 let (lo, hi) = func.arity();
                 let count = if hi == usize::MAX {
                     lo + rng.below(3) as usize
@@ -2373,6 +2499,86 @@ mod tests {
     }
 
     #[test]
+    fn the_tangent_comes_from_the_table_of_the_sine_and_the_cosine() {
+        assert_eq!(ev("tan(0 deg)"), Ok(num(0, 1)));
+        assert_eq!(ev("tan(45 deg)"), Ok(num(1, 1)));
+        assert_eq!(ev("tan(135 deg)"), Ok(num(-1, 1)));
+        assert_eq!(ev("tan(-45 deg)"), Ok(num(-1, 1)));
+        assert_eq!(ev("tan(0.5 turn)"), Ok(num(0, 1)));
+        assert_eq!(
+            ev("tan(30 deg)"),
+            Ok(Value::Number(Rat::new(500_000_000, 866_025_404).unwrap()))
+        );
+        assert_eq!(code_of("tan(90 deg)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("tan(270 deg)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("tan(1)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("tan(1 mm)"), "PHOENIX-CAD-024");
+    }
+
+    #[test]
+    fn the_inverse_functions_give_exact_angles_for_the_known_ratios() {
+        let ang = |deg: i128| Value::Angle(Rat::int(deg * 1_000_000_000));
+        assert_eq!(ev("asin(0)"), Ok(ang(0)));
+        assert_eq!(ev("asin(1 / 2)"), Ok(ang(30)));
+        assert_eq!(ev("asin(-1 / 2)"), Ok(ang(-30)));
+        assert_eq!(ev("asin(1)"), Ok(ang(90)));
+        assert_eq!(ev("asin(-1)"), Ok(ang(-90)));
+        assert_eq!(ev("acos(1)"), Ok(ang(0)));
+        assert_eq!(ev("acos(1 / 2)"), Ok(ang(60)));
+        assert_eq!(ev("acos(0)"), Ok(ang(90)));
+        assert_eq!(ev("acos(-1 / 2)"), Ok(ang(120)));
+        assert_eq!(ev("acos(-1)"), Ok(ang(180)));
+        assert_eq!(ev("atan(0)"), Ok(ang(0)));
+        assert_eq!(ev("atan(1)"), Ok(ang(45)));
+        assert_eq!(ev("atan(-1)"), Ok(ang(-45)));
+        assert_eq!(ev("atan(1000000)").map(|v| v.kind_name()), Ok("angle"));
+        assert_eq!(ev("atan(1) == 45 deg"), Ok(Value::Bool(true)));
+        assert_eq!(ev("asin(1 / 2) * 2"), Ok(ang(60)));
+        assert_eq!(ev("sin(asin(3 / 5))"), Ok(num(3, 5)));
+    }
+
+    #[test]
+    fn atan2_finds_the_quadrant_of_a_point() {
+        let ang = |deg: i128| Value::Angle(Rat::int(deg * 1_000_000_000));
+        assert_eq!(ev("atan2(0, 1)"), Ok(ang(0)));
+        assert_eq!(ev("atan2(1, 1)"), Ok(ang(45)));
+        assert_eq!(ev("atan2(1, 0)"), Ok(ang(90)));
+        assert_eq!(ev("atan2(1, -1)"), Ok(ang(135)));
+        assert_eq!(ev("atan2(0, -1)"), Ok(ang(180)));
+        assert_eq!(ev("atan2(-1, -1)"), Ok(ang(-135)));
+        assert_eq!(ev("atan2(-1, 0)"), Ok(ang(-90)));
+        assert_eq!(ev("atan2(-1, 1)"), Ok(ang(-45)));
+        assert_eq!(ev("atan2(3 mm, 3 mm)"), Ok(ang(45)));
+        assert_eq!(ev("atan2(-2 mm, 0 mm)"), Ok(ang(-90)));
+        // a point above the diagonal is seen from the other axis: 60 degrees
+        let steep = ev("atan2(1732050808, 1000000000)").unwrap();
+        let Value::Angle(r) = steep else {
+            panic!("{steep:?}")
+        };
+        assert!((r.numer() - 60_000_000_000).abs() <= 100, "{r}");
+        assert_eq!(code_of("atan2(0, 0)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("atan2(0 mm, 0 mm)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("atan2(1 mm, 1)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("atan2(1 deg, 1 deg)"), "PHOENIX-CAD-024");
+        assert_eq!(code_of("atan2(1)"), "PHOENIX-CAD-023");
+    }
+
+    #[test]
+    fn the_inverse_functions_refuse_what_has_no_angle() {
+        for text in [
+            "asin(2)",
+            "asin(-3 / 2)",
+            "acos(2)",
+            "asin(1 mm)",
+            "acos(true)",
+            "atan(1 mm)",
+            "atan(30 deg)",
+        ] {
+            assert_eq!(code_of(text), "PHOENIX-CAD-024", "{text}");
+        }
+    }
+
+    #[test]
     fn the_guide_lists_every_function_and_every_code_of_the_language() {
         let guide = include_str!("../../../docs/EXPRESSIONS.md");
         for name in function_names() {
@@ -2394,6 +2600,6 @@ mod tests {
         ] {
             assert!(guide.contains(&format!("`{word}`")), "{word}");
         }
-        assert_eq!(function_names().len(), 12);
+        assert_eq!(function_names().len(), 17);
     }
 }
