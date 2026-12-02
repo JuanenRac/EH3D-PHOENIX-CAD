@@ -23,7 +23,7 @@ use crate::enclosure::EnclosureParams;
 use crate::expr::{parse, ExprLimits};
 use crate::parametric::{ParamModel, Parameter};
 use crate::units::Unit;
-use crate::vars::{Param, Variables};
+use crate::vars::{Param, VarValue, Variables};
 use crate::{CadError, Length};
 
 /// The version this program writes.
@@ -37,6 +37,11 @@ pub const PARAMETERS_DOMAIN: &str = "mechanical-parameters";
 
 /// The first line of the domain of the parameters; the number is the version of its text.
 const PARAMETERS_HEADER: &str = "parameters 1";
+
+/// The first line of the parameters of a project that has a variable that holds a number or an
+/// angle: version 1 knows only variables that hold lengths, so a program that reads only that
+/// version does not read these.
+const PARAMETERS_HEADER_2: &str = "parameters 2";
 
 /// The longest name of a domain.
 pub const MAX_DOMAIN_NAME: usize = 64;
@@ -269,7 +274,12 @@ impl Document {
 /// values in nanometres, the variables in name order and the definition of each parameter that has
 /// one. An expression is written in its canonical form.
 pub fn parameters_to_bytes(model: &ParamModel, vars: &Variables) -> Vec<u8> {
-    let mut out = format!("{PARAMETERS_HEADER}\n");
+    let header = if vars.has_scalars() {
+        PARAMETERS_HEADER_2
+    } else {
+        PARAMETERS_HEADER
+    };
+    let mut out = format!("{header}\n");
     for param in Param::ALL {
         out.push_str(&format!(
             "base {} {}\n",
@@ -278,8 +288,18 @@ pub fn parameters_to_bytes(model: &ParamModel, vars: &Variables) -> Vec<u8> {
         ));
     }
     for name in vars.names() {
-        let nm = vars.get(name).map_or(0, Length::get);
-        out.push_str(&format!("variable {name} {nm}\n"));
+        match vars.get_value(name) {
+            Some(VarValue::Length(length)) => {
+                out.push_str(&format!("variable {name} {}\n", length.get()));
+            }
+            Some(VarValue::Number(n)) => {
+                out.push_str(&format!("variable {name} number {n}\n"));
+            }
+            Some(VarValue::Angle(angle)) => {
+                out.push_str(&format!("variable {name} angle {}\n", angle.get()));
+            }
+            None => {}
+        }
     }
     for (param, parameter) in model.entries() {
         let name = param.name();
@@ -313,9 +333,11 @@ pub fn parameters_from_bytes(
 ) -> Result<(ParamModel, Variables), CadError> {
     let text = std::str::from_utf8(bytes).map_err(|_| bad("the parameters are not text"))?;
     let mut lines = text.lines();
-    if lines.next() != Some(PARAMETERS_HEADER) {
-        return Err(bad("the parameters do not start with their header"));
-    }
+    let version = match lines.next() {
+        Some(PARAMETERS_HEADER) => 1,
+        Some(PARAMETERS_HEADER_2) => 2,
+        _ => return Err(bad("the parameters do not start with their header")),
+    };
     let zero = Length::ZERO;
     let mut base = EnclosureParams {
         inner_length: zero,
@@ -345,6 +367,21 @@ pub fn parameters_from_bytes(
                 vars.set(name, nanometres(value, "variable")?)
                     .map_err(|e| bad(&format!("variable {name}: {e}")))?;
             }
+            ["variable", name, kind, value] if version == 2 => {
+                let raw = value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| n.to_string() == *value)
+                    .ok_or_else(|| bad("the value of a variable is not a whole number"))?;
+                let parsed = match *kind {
+                    "number" => VarValue::number(raw),
+                    "angle" => VarValue::angle(raw),
+                    _ => return Err(bad("a variable is neither a length, a number nor an angle")),
+                }
+                .map_err(|e| bad(&format!("variable {name}: {e}")))?;
+                vars.set_value(name, parsed)
+                    .map_err(|e| bad(&format!("variable {name}: {e}")))?;
+            }
             ["param", name, kind, rest] => {
                 let param = Param::from_name(name).ok_or_else(|| bad("a parameter is unknown"))?;
                 if !defined.insert(param) {
@@ -369,6 +406,11 @@ pub fn parameters_from_bytes(
     }
     if seen.len() != Param::ALL.len() {
         return Err(bad("a base value is missing"));
+    }
+    if version == 2 && !vars.has_scalars() {
+        return Err(bad(
+            "the parameters say version 2 and have no variable that needs it",
+        ));
     }
     let mut model = ParamModel::new(base)?;
     for (param, parameter) in entries {

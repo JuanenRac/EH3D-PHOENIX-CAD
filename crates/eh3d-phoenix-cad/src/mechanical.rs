@@ -32,7 +32,10 @@
 //! as version 5, so a project without one keeps the version and the bytes it had. Version 6 adds the steps `add-turned` and `remove-turned`
 //! (a sketch of the project turned about one of its axes as a body of its own, with its angle, its position and its material) and `add-swept` and
 //! `remove-swept` (the profile of a sketch swept along the path of another, with its position and its material); only a
-//! recipe that has a turned body is written as version 6, and the recipes of versions 1 to 5 are read and written as before. The sketches
+//! recipe that has a turned body is written as version 6, and the recipes of versions 1 to 5 are read and written as before. Version 7 adds no step: it is the version of a recipe that has a variable that
+//! holds a number or an angle (the parameters are then written as `parameters 2`, with the lines `variable <name> number <billionths>` and
+//! `variable <name> angle <nano-degrees>`), and a recipe whose variables are all lengths is still written in the version its steps need, so
+//! the projects of the older versions are read, written back byte for byte, and moved to version 7 only when the person uses a number or an angle. The sketches
 //! are not in this domain: they have their own domain, `sketch` (see [`crate::sketch::domain`]).
 
 use std::collections::BTreeSet;
@@ -65,7 +68,11 @@ use crate::{CadError, Length};
 pub const MECHANICAL_DOMAIN: &str = "mechanical";
 
 /// The newest version of the text of the domain that this program writes and reads.
-pub const DOMAIN_VERSION: u32 = 6;
+pub const DOMAIN_VERSION: u32 = 7;
+
+/// The version of a recipe that has a variable that holds a number or an angle: the older versions
+/// know variables that hold lengths only.
+pub const SCALAR_VARIABLES_VERSION: u32 = 7;
 
 /// The version of a recipe that has no extrusion, no pocket and no pattern.
 pub const FIRST_VERSION: u32 = 1;
@@ -687,6 +694,17 @@ fn recipe_version(steps: &[Step]) -> u32 {
         .unwrap_or(FIRST_VERSION)
 }
 
+/// The version a recipe is written in: the newest of the versions its steps need and, when a
+/// variable holds a number or an angle, [`SCALAR_VARIABLES_VERSION`].
+fn domain_version(steps: &[Step], vars: &Variables) -> u32 {
+    let steps_version = recipe_version(steps);
+    if vars.has_scalars() {
+        steps_version.max(SCALAR_VARIABLES_VERSION)
+    } else {
+        steps_version
+    }
+}
+
 /// The name of a sketch as a word of a step: the same letters, digits, `_` and `-` as a sketch
 /// name, so nothing has to be escaped.
 fn sketch_word(word: &str) -> Result<String, CadError> {
@@ -1034,10 +1052,12 @@ impl Mechanical {
         }
     }
 
-    /// The version of the text this recipe is written in: 3 when a step is a pattern or the
-    /// removal of one, else 2 when a step is an extrusion, a pocket or the removal of one, else 1.
+    /// The version of the text this recipe is written in: the lowest that can hold it. 7 when a
+    /// variable holds a number or an angle, else the newest version a step needs (6 for a turned or
+    /// a swept body, 5 for a mate, 4 for a placed part, 3 for a pattern or cooling fins, 2 for an
+    /// extrusion or a pocket) and 1 for a recipe with none of them.
     pub fn version(&self) -> u32 {
-        recipe_version(&self.steps)
+        domain_version(&self.steps, &self.vars)
     }
 
     /// Puts a sketch in the project, replacing the one of the same name.
@@ -1187,10 +1207,10 @@ impl Mechanical {
         } else {
             None
         };
-        let needed = recipe_version(&recipe);
+        let needed = domain_version(&recipe, &vars);
         if needed > version {
             return Err(bad(&format!(
-                "a step of version {needed} is in a domain of version {version}"
+                "a step or a variable of version {needed} is in a domain of version {version}"
             )));
         }
         if needed < version {
@@ -2377,11 +2397,11 @@ hole 018bcfe5-6800-7004-8000-000000000004 H4 55000000 35000000 3200000\n";
     #[test]
     fn a_domain_of_a_newer_version_is_neither_read_nor_overwritten() {
         let s = settings();
-        let future = b"mechanical 7\nwhatever \xff comes next\n".to_vec();
+        let future = b"mechanical 8\nwhatever \xff comes next\n".to_vec();
         let mut d = Document::new();
         d.set(MECHANICAL_DOMAIN, true, future.clone()).unwrap();
         d.set("notes", false, b"x".to_vec()).unwrap();
-        assert_eq!(d.mechanical_version().unwrap(), Some(7));
+        assert_eq!(d.mechanical_version().unwrap(), Some(8));
         let err = d.mechanical(&s.expr, &s.mechanical).unwrap_err();
         assert_eq!(err.code(), "PHOENIX-CAD-018");
         assert!(err.to_string().contains("newer version"), "{err}");
@@ -2653,9 +2673,9 @@ mod feature_tests {
     fn a_future_version_is_neither_read_nor_overwritten() {
         let s = Settings::defaults();
         let mut d = Document::new();
-        let future = b"mechanical 7\nwhatever\n".to_vec();
+        let future = b"mechanical 8\nwhatever\n".to_vec();
         d.set(MECHANICAL_DOMAIN, true, future.clone()).unwrap();
-        assert_eq!(d.mechanical_version().unwrap(), Some(7));
+        assert_eq!(d.mechanical_version().unwrap(), Some(8));
         assert!(d.mechanical(&s.expr, &s.mechanical).is_err());
         assert!(d.set_mechanical(&with_features(), &s.mechanical).is_err());
         assert_eq!(d.get(MECHANICAL_DOMAIN).unwrap().data, future);
@@ -3182,8 +3202,8 @@ mod feature_tests {
         .unwrap();
         let e = parse(&plain.replacen("mechanical 1", "mechanical 4", 1)).unwrap_err();
         assert!(e.to_string().contains("has no step that needs it"), "{e}");
-        // a domain of version 7 is a newer one
-        let e = parse(&plain.replacen("mechanical 1", "mechanical 7", 1)).unwrap_err();
+        // a domain of version 8 is a newer one
+        let e = parse(&plain.replacen("mechanical 1", "mechanical 8", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
     }
 
@@ -3424,7 +3444,7 @@ mod feature_tests {
                 .contains("version 5 is in a domain of version 4"),
             "{e}"
         );
-        let e = parse(&good.replacen("mechanical 5", "mechanical 7", 1)).unwrap_err();
+        let e = parse(&good.replacen("mechanical 5", "mechanical 8", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
         let parts = String::from_utf8(with_parts().to_bytes(&s.mechanical).unwrap()).unwrap();
         let e = parse(&parts.replacen("mechanical 4", "mechanical 5", 1)).unwrap_err();
@@ -3577,7 +3597,7 @@ mod feature_tests {
         let mut both = with_mates();
         both.steps.extend(with_turned().steps);
         both.tip = both.steps.len();
-        assert_eq!(both.version(), DOMAIN_VERSION);
+        assert_eq!(both.version(), 6);
         // a recipe of version 5 is read and written as it always was
         let five = String::from_utf8(with_mates().to_bytes(&s.mechanical).unwrap()).unwrap();
         assert!(five.starts_with("mechanical 5\n"));
@@ -3622,7 +3642,7 @@ mod feature_tests {
         let mates = String::from_utf8(with_mates().to_bytes(&s.mechanical).unwrap()).unwrap();
         let e = parse(&mates.replacen("mechanical 5", "mechanical 6", 1)).unwrap_err();
         assert!(e.to_string().contains("has no step that needs it"), "{e}");
-        let e = parse(&good.replacen("mechanical 6", "mechanical 7", 1)).unwrap_err();
+        let e = parse(&good.replacen("mechanical 6", "mechanical 8", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
     }
 
@@ -3838,5 +3858,286 @@ mod feature_tests {
         m.steps.truncate(6);
         m.tip = 5;
         assert_eq!(m.version(), 5);
+    }
+}
+
+#[cfg(test)]
+mod scalar_tests {
+    use super::*;
+    use crate::config::Settings;
+    use crate::vars::VarValue;
+
+    fn mm(v: i64) -> Length {
+        Length::from_mm(v).unwrap()
+    }
+
+    fn base() -> EnclosureParams {
+        EnclosureParams {
+            inner_length: mm(100),
+            inner_width: mm(60),
+            inner_height: mm(30),
+            wall: mm(2),
+            floor: mm(2),
+            lid: mm(3),
+            edge_margin: mm(3),
+            min_web: mm(2),
+        }
+    }
+
+    /// A recipe whose only variable holds a length: the file of every older version.
+    fn plain() -> Mechanical {
+        let mut m = Mechanical::new(ParamModel::new(base()).unwrap(), Variables::new());
+        m.vars.set("depth", mm(5)).unwrap();
+        m
+    }
+
+    /// The same with a number and an angle.
+    fn with_scalars() -> Mechanical {
+        let mut m = plain();
+        m.vars
+            .set_value("count", VarValue::number(2_500_000_000).unwrap())
+            .unwrap();
+        m.vars
+            .set_value("tilt", VarValue::angle(30_000_000_000).unwrap())
+            .unwrap();
+        m
+    }
+
+    /// The projects of the older versions, as the programs of those versions wrote them: the
+    /// examples of the repository and a project of version 6.
+    fn older() -> Vec<(&'static str, &'static [u8], u32)> {
+        vec![
+            ("box", &include_bytes!("../examples/box.phoenixproj")[..], 1),
+            (
+                "plate",
+                &include_bytes!("../examples/plate.phoenixproj")[..],
+                2,
+            ),
+            (
+                "frame",
+                &include_bytes!("../examples/frame.phoenixproj")[..],
+                4,
+            ),
+            (
+                "assembly",
+                &include_bytes!("../examples/assembly.phoenixproj")[..],
+                5,
+            ),
+            (
+                "turned",
+                &include_bytes!("../tests/fixtures/mechanical-6.phoenixproj")[..],
+                6,
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_variable_that_holds_a_number_or_an_angle_is_version_seven_with_a_golden_text() {
+        let s = Settings::defaults();
+        assert_eq!(plain().version(), 1);
+        let m = with_scalars();
+        assert_eq!(m.version(), 7);
+        assert_eq!(m.version(), DOMAIN_VERSION);
+        let text = String::from_utf8(m.to_bytes(&s.mechanical).unwrap()).unwrap();
+        assert!(
+            text.starts_with("mechanical 7\n[parameters]\nparameters 2\n"),
+            "{text}"
+        );
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.starts_with("variable "))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                "variable count number 2500000000",
+                "variable depth 5000000",
+                "variable tilt angle 30000000000",
+            ]
+        );
+        let read = Mechanical::from_bytes(text.as_bytes(), &s.expr, &s.mechanical).unwrap();
+        assert_eq!(read, m);
+        assert_eq!(read.to_bytes(&s.mechanical).unwrap(), text.as_bytes());
+        // a recipe whose variables are all lengths is, byte for byte, what it always was
+        let one = String::from_utf8(plain().to_bytes(&s.mechanical).unwrap()).unwrap();
+        assert!(one.starts_with("mechanical 1\n[parameters]\nparameters 1\n"));
+        assert!(one.contains("\nvariable depth 5000000\n"));
+    }
+
+    #[test]
+    fn the_projects_of_the_older_versions_open_and_are_written_back_byte_for_byte() {
+        let s = Settings::defaults();
+        for (name, bytes, version) in older() {
+            let doc = Document::from_bytes(bytes, 1 << 20).unwrap();
+            assert_eq!(doc.mechanical_version().unwrap(), Some(version), "{name}");
+            let m = doc.mechanical(&s.expr, &s.mechanical).unwrap().unwrap();
+            assert_eq!(m.version(), version, "{name}");
+            let data = doc.get(MECHANICAL_DOMAIN).unwrap().data.clone();
+            assert_eq!(m.to_bytes(&s.mechanical).unwrap(), data, "{name}");
+            // the whole file, with the other domains it holds, goes back as it came
+            let mut again = doc.clone();
+            again.set_mechanical(&m, &s.mechanical).unwrap();
+            assert_eq!(again.to_bytes(), bytes.to_vec(), "{name}");
+            // a variable of a number or an angle moves the project to version 7 and loses nothing
+            let mut up = m.clone();
+            up.vars
+                .set_value("tilt", VarValue::angle(15_000_000_000).unwrap())
+                .unwrap();
+            assert_eq!(up.version(), 7, "{name}");
+            let text = up.to_bytes(&s.mechanical).unwrap();
+            let back = Mechanical::from_bytes(&text, &s.expr, &s.mechanical).unwrap();
+            assert_eq!(back, up, "{name}");
+            assert_eq!(back.steps, m.steps, "{name}");
+            assert_eq!(back.model, m.model, "{name}");
+            // and without it the project is written again in the version it came in
+            let mut down = back;
+            down.vars.remove("tilt").unwrap();
+            assert_eq!(down.to_bytes(&s.mechanical).unwrap(), data, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_text_of_a_number_or_an_angle_variable_is_read_in_one_form_only() {
+        let s = Settings::defaults();
+        let good = String::from_utf8(with_scalars().to_bytes(&s.mechanical).unwrap()).unwrap();
+        let parse = |t: &str| Mechanical::from_bytes(t.as_bytes(), &s.expr, &s.mechanical);
+        let angle = "variable tilt angle 30000000000";
+        let number = "variable count number 2500000000";
+        for (old, new) in [
+            (angle, "variable tilt angle 030000000000"),
+            (angle, "variable tilt angle +30000000000"),
+            (angle, "variable tilt angle 30.5"),
+            (angle, "variable tilt angle 9999999999999999"),
+            (number, "variable count number 1000000000000000"),
+            (number, "variable count number -"),
+            (number, "variable count colour 2500000000"),
+            (number, "variable 1count number 2500000000"),
+            (number, "variable count number"),
+            (number, "variable count number 2500000000 1"),
+        ] {
+            let text = good.replace(old, new);
+            assert_ne!(text, good, "{new}");
+            let e = parse(&text).unwrap_err();
+            assert_eq!(e.code(), "PHOENIX-CAD-018", "{new}: {e}");
+        }
+        // the largest values are read and the next ones are not
+        let top = good.replace(number, "variable count number 999999999999999");
+        assert!(parse(&top).is_ok());
+        let low = good.replace(angle, "variable tilt angle -999999999999999");
+        assert!(parse(&low).is_ok());
+    }
+
+    #[test]
+    fn the_version_of_the_domain_and_of_the_parameters_agree_with_the_variables() {
+        let s = Settings::defaults();
+        let good = String::from_utf8(with_scalars().to_bytes(&s.mechanical).unwrap()).unwrap();
+        let one = String::from_utf8(plain().to_bytes(&s.mechanical).unwrap()).unwrap();
+        let parse = |t: &str| Mechanical::from_bytes(t.as_bytes(), &s.expr, &s.mechanical);
+        // version 6 cannot hold them
+        let e = parse(&good.replacen("mechanical 7", "mechanical 6", 1)).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("version 7 is in a domain of version 6"),
+            "{e}"
+        );
+        // and a recipe that does not need version 7 cannot say it
+        let e = parse(&one.replacen("mechanical 1", "mechanical 7", 1)).unwrap_err();
+        assert!(e.to_string().contains("has no step that needs it"), "{e}");
+        // the first text of the parameters knows no number or angle
+        let e = parse(&good.replacen("parameters 2", "parameters 1", 1)).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-018");
+        // the second text is written only when one is there
+        let text = one.replacen("mechanical 1", "mechanical 7", 1).replacen(
+            "parameters 1",
+            "parameters 2",
+            1,
+        );
+        let e = parse(&text).unwrap_err();
+        assert!(e.to_string().contains("no variable that needs it"), "{e}");
+        // a domain of version 8 is a newer one, whatever it holds
+        let e = parse(&good.replacen("mechanical 7", "mechanical 8", 1)).unwrap_err();
+        assert!(e.to_string().contains("newer version"), "{e}");
+    }
+
+    #[test]
+    fn a_project_of_version_seven_is_kept_as_it_is_by_a_program_that_reads_up_to_version_six() {
+        // the program of the older version meets the domain as one of a newer version: it does not
+        // read it and does not write over it; here the same rule is run with the version 8 of a
+        // later program standing for the one that is newer than this one
+        let s = Settings::defaults();
+        let mut d = Document::new();
+        d.set_mechanical(&with_scalars(), &s.mechanical).unwrap();
+        let bytes = d.get(MECHANICAL_DOMAIN).unwrap().data.clone();
+        assert!(d.get(MECHANICAL_DOMAIN).unwrap().critical);
+        assert_eq!(d.mechanical_version().unwrap(), Some(7));
+        let mut later = bytes.clone();
+        later[11] = b'8';
+        assert!(later.starts_with(b"mechanical 8\n"));
+        let mut other = Document::new();
+        other.set(MECHANICAL_DOMAIN, true, later.clone()).unwrap();
+        assert_eq!(other.mechanical_version().unwrap(), Some(8));
+        let e = other.mechanical(&s.expr, &s.mechanical).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-018");
+        assert!(e.to_string().contains("newer version"), "{e}");
+        let e = other.set_mechanical(&plain(), &s.mechanical).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-018");
+        assert_eq!(other.get(MECHANICAL_DOMAIN).unwrap().data, later);
+        // a program that does not know the domain opens the project read-only
+        let opened = Document::open(&d.to_bytes(), 1 << 20, &[]).unwrap();
+        assert!(opened.read_only);
+    }
+
+    #[test]
+    fn the_formulas_of_a_recipe_follow_its_number_and_angle_variables_through_the_file() {
+        let s = Settings::defaults();
+        let mut m = with_scalars();
+        m.model
+            .set_expr(Param::Wall, "depth * count", &s.expr)
+            .unwrap();
+        m.model
+            .set_expr(Param::Lid, "1 mm * (tilt / 15 deg)", &s.expr)
+            .unwrap();
+        let params = m.model.resolve(&m.vars, &s.constants, &s.expr).unwrap();
+        assert_eq!(params.wall.get(), 12_500_000);
+        assert_eq!(params.lid, mm(2));
+        assert!(m.build(&s.constants, &s.expr).is_ok());
+        let mut d = Document::new();
+        d.set_mechanical(&m, &s.mechanical).unwrap();
+        let read = Document::from_bytes(&d.to_bytes(), 1 << 20).unwrap();
+        let back = read.mechanical(&s.expr, &s.mechanical).unwrap().unwrap();
+        assert_eq!(back, m);
+        let again = back
+            .model
+            .resolve(&back.vars, &s.constants, &s.expr)
+            .unwrap();
+        assert_eq!(again, params);
+        // the older domain of the parameters holds them in its second text and is migrated
+        let mut old = Document::new();
+        old.set_parameters(&m.model, &m.vars).unwrap();
+        let text = String::from_utf8(old.get(PARAMETERS_DOMAIN).unwrap().data.clone()).unwrap();
+        assert!(text.starts_with("parameters 2\n"), "{text}");
+        let migrated = old.mechanical(&s.expr, &s.mechanical).unwrap().unwrap();
+        assert_eq!(migrated, Mechanical::new(m.model.clone(), m.vars.clone()));
+        assert_eq!(migrated.version(), 7);
+        // and a project with lengths only keeps writing the first text
+        let mut lengths = Document::new();
+        lengths
+            .set_parameters(&plain().model, &plain().vars)
+            .unwrap();
+        let text = lengths.get(PARAMETERS_DOMAIN).unwrap().data.clone();
+        assert!(text.starts_with(b"parameters 1\n"));
+    }
+
+    #[test]
+    fn a_number_or_an_angle_is_refused_where_a_length_is_needed_and_the_recipe_is_not_lost() {
+        let s = Settings::defaults();
+        let mut m = with_scalars();
+        m.model.set_expr(Param::Wall, "tilt", &s.expr).unwrap();
+        // the recipe is written and read back as it is; the box is what refuses it
+        let bytes = m.to_bytes(&s.mechanical).unwrap();
+        let read = Mechanical::from_bytes(&bytes, &s.expr, &s.mechanical).unwrap();
+        assert_eq!(read, m);
+        let e = m.build(&s.constants, &s.expr).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-024");
     }
 }

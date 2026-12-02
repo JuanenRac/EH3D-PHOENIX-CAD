@@ -56,7 +56,7 @@ use crate::swept::SweptSpec;
 use crate::turned::TurnedSpec;
 use crate::uiconfig::UiSettings;
 use crate::units::{format_angle, format_length, parse_angle, parse_length, Count, Unit};
-use crate::vars::{Param, Variables};
+use crate::vars::{Param, VarValue, Variables};
 use crate::{CadError, Length};
 use eh3d_project::suiteview;
 use std::path::{Path, PathBuf};
@@ -157,8 +157,8 @@ struct VariableNames<'a> {
 impl Names for VariableNames<'_> {
     fn lookup(&self, name: &str) -> Option<Value> {
         self.vars
-            .get(name)
-            .map(Value::from_length)
+            .get_value(name)
+            .map(VarValue::to_value)
             .or_else(|| self.constants.get(name))
     }
 }
@@ -3278,7 +3278,7 @@ impl Window {
     }
 
     fn variable_change(&mut self, name: &str, text: &str, new: bool) -> Result<(), CadError> {
-        if new && self.mech.vars.get(name).is_some() {
+        if new && self.mech.vars.get_value(name).is_some() {
             return Err(CadError::Duplicate(name.to_string()));
         }
         // a variable that follows a drawing is changed in the drawing

@@ -448,9 +448,10 @@ impl Window {
     }
 
     /// Keeps the current values of the variables as the variant `name`, replacing the one of that
-    /// name. `only` names the variables it holds, separated by commas or spaces; empty holds them
-    /// all. A name that is not a plain word, a variable the project does not have, a project with
-    /// no variable and a limit of `[variants]` are refused, and nothing changes.
+    /// name. `only` names the variables it holds, separated by commas or spaces; empty holds all
+    /// the variables that hold a length (a variant keeps lengths only). A name that is not a plain
+    /// word, a variable the project does not have, a project with no variable and a limit of
+    /// `[variants]` are refused, and nothing changes.
     pub fn keep_variant(&mut self, name: &str, only: &str) -> bool {
         if self.read_only_refusal() {
             return false;
@@ -469,7 +470,7 @@ impl Window {
             wanted = self
                 .mech
                 .vars
-                .names()
+                .length_names()
                 .into_iter()
                 .map(str::to_string)
                 .collect();

@@ -21,7 +21,7 @@ use eh3d_container::ObjectId;
 use crate::enclosure::{Enclosure, EnclosureParams, Id};
 use crate::expr::{parse, Budget, Constants, Expr, ExprLimits, Names, Value};
 use crate::graph::{fnv64, Cache, Graph, NodeState};
-use crate::vars::{check_name, Param, Variables};
+use crate::vars::{check_name, Param, VarValue, Variables};
 use crate::{CadError, Length};
 
 /// How one parameter of an enclosure is defined.
@@ -52,7 +52,7 @@ pub struct Resolved {
 }
 
 enum Def<'a> {
-    Var(Length),
+    Var(VarValue),
     Leaf(Length),
     Bound,
     Expr(&'a Expr),
@@ -195,9 +195,9 @@ impl ParamModel {
         let mut defs: BTreeMap<Id, Def<'a>> = BTreeMap::new();
         let mut var_ids = BTreeMap::new();
         for name in vars.names() {
-            let value = vars.require(name)?;
+            let value = vars.require_value(name)?;
             let id = node_id(2, name)?;
-            graph.add(id, name, fnv64(&[2, value.get() as u64]), &[])?;
+            graph.add(id, name, fnv64(&value.hash_parts()), &[])?;
             defs.insert(id, Def::Var(value));
             var_ids.insert(name.to_string(), id);
         }
@@ -297,9 +297,8 @@ impl ParamModel {
             cache,
             |id: Id, inputs: &[&Value]| -> Result<Value, CadError> {
                 match built.defs.get(&id) {
-                    Some(Def::Var(length)) | Some(Def::Leaf(length)) => {
-                        Ok(Value::from_length(*length))
-                    }
+                    Some(Def::Var(value)) => Ok(value.to_value()),
+                    Some(Def::Leaf(length)) => Ok(Value::from_length(*length)),
                     Some(Def::Bound) => inputs
                         .first()
                         .map(|value| **value)
@@ -681,5 +680,87 @@ mod tests {
         let mut other = base_params();
         other.wall = mm(3);
         assert!(m.set_base(other).is_ok());
+    }
+
+    fn with_scalars() -> Variables {
+        let mut v = variables();
+        v.set_value("turns", VarValue::number(3_000_000_000).unwrap())
+            .unwrap();
+        v.set_value("slope", VarValue::angle(90_000_000_000).unwrap())
+            .unwrap();
+        v
+    }
+
+    #[test]
+    fn a_formula_may_use_a_number_variable_and_an_angle_variable() {
+        let s = settings();
+        let mut vars = with_scalars();
+        let mut m = ParamModel::new(base_params()).unwrap();
+        // a number scales a length; an angle over an angle is a number
+        m.set_expr(Param::Wall, "2 mm * turns", &s.expr).unwrap();
+        m.set_expr(Param::Lid, "1 mm * (slope / 30 deg)", &s.expr)
+            .unwrap();
+        let p = m.resolve(&vars, &s.constants, &s.expr).unwrap();
+        assert_eq!(p.wall, mm(6));
+        assert_eq!(p.lid, mm(3));
+        // the variable moves, the parameters that name it move with it
+        vars.set_value("turns", VarValue::number(4_000_000_000).unwrap())
+            .unwrap();
+        vars.set_value("slope", VarValue::angle(60_000_000_000).unwrap())
+            .unwrap();
+        let p = m.resolve(&vars, &s.constants, &s.expr).unwrap();
+        assert_eq!(p.wall, mm(8));
+        assert_eq!(p.lid, mm(2));
+        // a number with decimals keeps them
+        vars.set_value("turns", VarValue::number(1_500_000_000).unwrap())
+            .unwrap();
+        assert_eq!(m.resolve(&vars, &s.constants, &s.expr).unwrap().wall, mm(3));
+    }
+
+    #[test]
+    fn a_number_or_an_angle_is_refused_where_a_length_is_needed() {
+        let s = settings();
+        let vars = with_scalars();
+        let mut m = ParamModel::new(base_params()).unwrap();
+        m.set(Param::Wall, Parameter::Variable("turns".into()))
+            .unwrap();
+        let e = m.resolve(&vars, &s.constants, &s.expr).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-024");
+        let mut m = ParamModel::new(base_params()).unwrap();
+        m.set_expr(Param::Wall, "slope", &s.expr).unwrap();
+        let e = m.resolve(&vars, &s.constants, &s.expr).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-024");
+        // an angle and a length cannot be added
+        let mut m = ParamModel::new(base_params()).unwrap();
+        m.set_expr(Param::Wall, "slope + 1 mm", &s.expr).unwrap();
+        let e = m.resolve(&vars, &s.constants, &s.expr).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-024");
+    }
+
+    #[test]
+    fn the_graph_names_the_variables_of_every_kind_and_only_a_change_of_value_recalculates() {
+        let s = settings();
+        let mut vars = with_scalars();
+        let mut m = ParamModel::new(base_params()).unwrap();
+        m.set_expr(Param::Wall, "2 mm * turns", &s.expr).unwrap();
+        let dot = m.to_dot(&vars, &s.constants).unwrap();
+        assert!(dot.contains("label=\"turns\""));
+        assert!(dot.contains("label=\"slope\""));
+        let mut cache = Cache::new();
+        let first = m
+            .resolve_with(&vars, &s.constants, &s.expr, &mut cache)
+            .unwrap();
+        assert_eq!(first.states[&Param::Wall], NodeState::Computed);
+        let again = m
+            .resolve_with(&vars, &s.constants, &s.expr, &mut cache)
+            .unwrap();
+        assert_eq!(again.states[&Param::Wall], NodeState::Reused);
+        vars.set_value("turns", VarValue::number(2_000_000_000).unwrap())
+            .unwrap();
+        let moved = m
+            .resolve_with(&vars, &s.constants, &s.expr, &mut cache)
+            .unwrap();
+        assert_eq!(moved.states[&Param::Wall], NodeState::Computed);
+        assert_eq!(moved.params.wall, mm(4));
     }
 }

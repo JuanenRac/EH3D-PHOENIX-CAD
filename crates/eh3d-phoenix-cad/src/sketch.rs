@@ -32,7 +32,7 @@ use crate::datum::{Datum, Point};
 use crate::enclosure::{Enclosure, Face};
 use crate::expr::{parse, Names, Value};
 use crate::units::{div_round_half_away, Angle};
-use crate::vars::Variables;
+use crate::vars::{VarValue, Variables};
 use crate::{CadError, Length};
 
 pub mod domain;
@@ -1720,8 +1720,8 @@ impl Sketch {
         impl Names for Env<'_> {
             fn lookup(&self, name: &str) -> Option<Value> {
                 self.variables
-                    .get(name)
-                    .map(Value::from_length)
+                    .get_value(name)
+                    .map(VarValue::to_value)
                     .or_else(|| self.settings.constants.get(name))
             }
         }

@@ -1,0 +1,20 @@
+PHOENIX-CAD-PROJECT 1
+domain mechanical critical 473
+mechanical 6
+[parameters]
+parameters 1
+base inner_length 100000000
+base inner_width 60000000
+base inner_height 30000000
+base wall 2000000
+base floor 2000000
+base lid 3000000
+base edge_margin 3000000
+base min_web 2000000
+variable depth 5000000
+param wall expr depth / 2
+[steps]
+tip 2
+step 0 ring%20one add-turned 018bcfe5-6800-7001-8000-000000000001 ring%20one plate x 180000000000 10000000 0 -5000000 PLA
+step 0 no%20ring remove-turned 018bcfe5-6800-7001-8000-000000000001
+
