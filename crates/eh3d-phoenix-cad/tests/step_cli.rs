@@ -266,7 +266,8 @@ fn a_face_that_cannot_be_read_is_refused_by_name_and_a_stp_file_is_read() {
     let (code, _, err) = run(&["mesh-info", &curved]);
     assert_eq!(code, 1);
     assert!(
-        err.contains("TOROIDAL_SURFACE") && err.contains("only planes, cylinders and cones"),
+        err.contains("TOROIDAL_SURFACE")
+            && err.contains("only planes, cylinders, cones and spheres"),
         "{err}"
     );
     assert!(err.contains("curved.step"), "{err}");

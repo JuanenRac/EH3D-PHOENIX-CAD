@@ -3,7 +3,8 @@
 //! The reader takes the solids a file names (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS` and
 //! `FACETED_BREP`) and gives the triangles of each one, as the readers of the other interchange
 //! formats do. It reads what a turned or milled part is mostly made of: planes (`PLANE`),
-//! cylinders (`CYLINDRICAL_SURFACE`) and cones (`CONICAL_SURFACE`) bounded by loops of straight
+//! cylinders (`CYLINDRICAL_SURFACE`), cones (`CONICAL_SURFACE`) and spheres
+//! (`SPHERICAL_SURFACE`, as a cap or a belt) bounded by loops of straight
 //! edges (`LINE`) and arcs of circles (`CIRCLE`) or by a `POLY_LOOP`, with holes in the planes as
 //! further bounds and with the voids of a `BREP_WITH_VOIDS`. The unit of the file (millimetre,
 //! centimetre, metre, micron or inch) is read from its length unit and every coordinate is rounded
@@ -12,7 +13,7 @@
 //! of a curved face are read is told in the module `step_curved`.
 //!
 //! Everything else is refused, in order, with the number and the name of the first entity that
-//! cannot be read: a face on a sphere, a torus, a surface of revolution or of linear extrusion or
+//! cannot be read: a face on a torus, a surface of revolution or of linear extrusion or
 //! a B-spline surface, an edge on an ellipse or a B-spline curve, an open shell, and the solids
 //! that are not a boundary representation. Nothing is guessed and nothing is left out, so a file
 //! that is read is the whole of what it holds.
@@ -712,8 +713,8 @@ impl Reader<'_> {
                 e.name.as_str()
             };
             return Err(format!(
-                "#{face}: the face lies on {kind} (#{surface}), and only planes, cylinders and \
-                 cones are read"
+                "#{face}: the face lies on {kind} (#{surface}), and only planes, cylinders, \
+                 cones and spheres are read"
             ));
         }
         let placement = Self::reference(&e.args, 1, surface, "PLANE")?;
@@ -769,6 +770,10 @@ fn add_face(
         let kind = r.entity(s)?.name.clone();
         if kind == "CYLINDRICAL_SURFACE" || kind == "CONICAL_SURFACE" {
             return add_curved_face(r, b, id, s, &bounds, sense)
+                .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
+        }
+        if kind == "SPHERICAL_SURFACE" {
+            return add_sphere_face(r, b, id, s, &bounds, sense)
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
     }
@@ -887,6 +892,67 @@ fn add_curved_face(
     let widest = 2.5 * TAU / f64::from(r.segments.max(3));
     for [one, two, three] in step_curved::band(&loops, widest)? {
         // the pieces face away from the axis; a face of the other sense faces towards it
+        let (two, three) = if sense { (two, three) } else { (three, two) };
+        b.triangle(one, two, three).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Adds the triangles of a face on a sphere: a cap bounded by one circle about the axis of the
+/// sphere, or the zone between two such circles.
+fn add_sphere_face(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    id: usize,
+    surface: usize,
+    bounds: &[usize],
+    sense: bool,
+) -> Result<(), String> {
+    let e = r.entity(surface)?;
+    let placement = Reader::reference(&e.args, 1, surface, &e.name)?;
+    let radius = r.length(&e.args, 2, surface)?;
+    if radius <= ON_NM {
+        return Err(format!("#{surface}: the sphere has no radius"));
+    }
+    let frame = r.frame(placement)?;
+    let mut loops: Vec<Vec<Corner>> = Vec::with_capacity(bounds.len());
+    for &bound in bounds {
+        let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
+        let l = Reader::reference(&be.args, 1, bound, &be.name)?;
+        let mut points = r.loop_points(l)?;
+        // the side of a circle that the face takes depends on the way it is walked
+        if !Reader::flag(&be.args, 2) {
+            points.reverse();
+        }
+        if points.len() > 1 && points.first() == points.last() {
+            points.pop();
+        }
+        let mut corners = Vec::with_capacity(points.len());
+        for p in points {
+            let (angle, radial, height) = frame.coordinates(p);
+            if (radial.hypot(height) - radius).abs() > ON_NM {
+                return Err(format!("a corner of #{id} is not on the surface"));
+            }
+            corners.push(Corner {
+                id: b.vertex(p),
+                angle: (radial > ON_NM).then_some(angle),
+                height,
+            });
+        }
+        loops.push(corners);
+    }
+    let widest = 2.5 * TAU / f64::from(r.segments.max(3));
+    let triangles = step_curved::sphere_band(
+        &frame,
+        radius,
+        &loops,
+        sense,
+        r.segments,
+        widest,
+        &mut |p| b.vertex(p),
+    )?;
+    for [one, two, three] in triangles {
+        // the pieces face away from the centre; a face of the other sense faces towards it
         let (two, three) = if sense { (two, three) } else { (three, two) };
         b.triangle(one, two, three).map_err(|e| e.to_string())?;
     }
@@ -1447,6 +1513,145 @@ mod tests {
                 "#7=CIRCLE('',#5,5.);\n#8=SURFACE_CURVE('',#7,(),.CURVE_3D.);",
             );
         assert!((read(&wrapped) - disc * 10.0).abs() < 0.01);
+    }
+
+    /// A solid with a face on a sphere of radius 5 about the origin, written by hand: `dome` is
+    /// the cap above `z = 3` closed by a flat floor (the sphere has the axis up) and `flipped`
+    /// the same solid on a sphere whose axis points down; anything else is the belt between
+    /// `z = -3` and `z = 3` with a floor and a lid.
+    fn sphere_file(kind: &str) -> String {
+        let down = kind == "flipped";
+        let mut data: Vec<String> = [
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));",
+            "#2=CARTESIAN_POINT('',(0.,0.,3.));",
+            "#3=DIRECTION('',(0.,0.,1.));",
+            "#4=DIRECTION('',(1.,0.,0.));",
+            "#8=DIRECTION('',(0.,0.,-1.));",
+            "#6=AXIS2_PLACEMENT_3D('',#2,#3,#4);",
+            "#7=CIRCLE('',#6,4.);",
+            "#10=CARTESIAN_POINT('',(4.,0.,3.));",
+            "#11=VERTEX_POINT('',#10);",
+            "#12=EDGE_CURVE('',#11,#11,#7,.T.);",
+            "#13=PLANE('',#6);",
+            "#33=SPHERICAL_SURFACE('',#5,5.);",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        data.push(if down {
+            "#5=AXIS2_PLACEMENT_3D('',#1,#8,#4);".to_owned()
+        } else {
+            "#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);".to_owned()
+        });
+        if kind == "belt" {
+            data.extend(
+                [
+                    "#14=CARTESIAN_POINT('',(0.,0.,-3.));",
+                    "#15=AXIS2_PLACEMENT_3D('',#14,#3,#4);",
+                    "#16=CIRCLE('',#15,4.);",
+                    "#17=CARTESIAN_POINT('',(4.,0.,-3.));",
+                    "#18=VERTEX_POINT('',#17);",
+                    "#19=EDGE_CURVE('',#18,#18,#16,.T.);",
+                    "#9=PLANE('',#15);",
+                    // the floor at z = -3 seen from below
+                    "#20=ORIENTED_EDGE('',*,*,#19,.F.);",
+                    "#21=EDGE_LOOP('',(#20));",
+                    "#22=FACE_OUTER_BOUND('',#21,.T.);",
+                    "#23=ADVANCED_FACE('',(#22),#9,.F.);",
+                    // the lid at z = 3 seen from above
+                    "#24=ORIENTED_EDGE('',*,*,#12,.T.);",
+                    "#25=EDGE_LOOP('',(#24));",
+                    "#26=FACE_OUTER_BOUND('',#25,.T.);",
+                    "#27=ADVANCED_FACE('',(#26),#13,.T.);",
+                    // the belt: the lower circle and, as a hole, the upper one
+                    "#30=ORIENTED_EDGE('',*,*,#19,.T.);",
+                    "#31=EDGE_LOOP('',(#30));",
+                    "#32=FACE_OUTER_BOUND('',#31,.T.);",
+                    "#35=ORIENTED_EDGE('',*,*,#12,.F.);",
+                    "#36=EDGE_LOOP('',(#35));",
+                    "#37=FACE_BOUND('',#36,.T.);",
+                    "#34=ADVANCED_FACE('',(#32,#37),#33,.T.);",
+                    "#40=CLOSED_SHELL('',(#23,#27,#34));",
+                    "#41=MANIFOLD_SOLID_BREP('belt',#40);",
+                ]
+                .iter()
+                .map(|s| (*s).to_owned()),
+            );
+        } else {
+            data.extend(
+                [
+                    // the floor at z = 3 seen from below
+                    "#20=ORIENTED_EDGE('',*,*,#12,.F.);",
+                    "#21=EDGE_LOOP('',(#20));",
+                    "#22=FACE_OUTER_BOUND('',#21,.T.);",
+                    "#23=ADVANCED_FACE('',(#22),#13,.F.);",
+                    // the cap above it
+                    "#30=ORIENTED_EDGE('',*,*,#12,.T.);",
+                    "#31=EDGE_LOOP('',(#30));",
+                    "#32=FACE_OUTER_BOUND('',#31,.T.);",
+                    "#34=ADVANCED_FACE('',(#32),#33,.T.);",
+                    "#40=CLOSED_SHELL('',(#23,#34));",
+                    "#41=MANIFOLD_SOLID_BREP('dome',#40);",
+                ]
+                .iter()
+                .map(|s| (*s).to_owned()),
+            );
+        }
+        let refs: Vec<&str> = data.iter().map(String::as_str).collect();
+        file(MM, &refs)
+    }
+
+    #[test]
+    fn a_cap_and_a_belt_of_a_sphere_are_read_closed_with_their_volume() {
+        let pi = std::f64::consts::PI;
+        let read = |text: &str| {
+            let bodies = read_step(text, &limits()).unwrap();
+            assert!(
+                bodies[0].1.check_closed().is_ok(),
+                "{:?}",
+                bodies[0].1.check_closed()
+            );
+            volume_mm3(&bodies)
+        };
+        // a cap of height 2 of a sphere of radius 5: pi h^2 (3 R - h) / 3
+        let cap = pi * 4.0 * 13.0 / 3.0;
+        // a belt of height 6 between two circles of radius 4: pi h (3 a^2 + 3 b^2 + h^2) / 6
+        let belt = pi * 6.0 * (48.0 + 48.0 + 36.0) / 6.0;
+        for (kind, expected) in [
+            ("dome", cap),
+            // the side of the circle that the face takes follows the axis of the sphere
+            ("flipped", cap),
+            ("belt", belt),
+        ] {
+            let got = read(&sphere_file(kind));
+            // the pieces lie inside the sphere: a little less than the curved solid, never more
+            assert!(got < expected && got > 0.985 * expected, "{kind}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_face_on_a_sphere_that_is_not_a_cap_or_a_belt_is_refused() {
+        // the sphere is not the one the circle lies on
+        let off = sphere_file("dome")
+            .replace("SPHERICAL_SURFACE('',#5,5.)", "SPHERICAL_SURFACE('',#5,6.)");
+        let error = read_step(&off, &limits()).unwrap_err();
+        assert!(
+            error.contains("#34") && error.contains("not on the surface"),
+            "{error}"
+        );
+        // a circle across the axis of the sphere has no one height
+        let across = sphere_file("dome").replace(
+            "#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);",
+            "#5=AXIS2_PLACEMENT_3D('',#1,#4,#3);",
+        );
+        let error = read_step(&across, &limits()).unwrap_err();
+        assert!(
+            error.contains("#34") && error.contains("not read"),
+            "{error}"
+        );
+        // a circle on the axis itself ends at the pole
+        let pole = sphere_file("dome").replace("(4.,0.,3.)", "(0.,0.,5.)");
+        assert!(read_step(&pole, &limits()).is_err());
     }
 }
 
