@@ -245,17 +245,14 @@ impl Enclosure {
 
     /// The volume that the posts, the centring lip and the holes of the lid fixing add to the box
     /// or take from it: what is added, what is taken away, and whether the figure is exact. A foot
-    /// of a post is a cone cut off whose volume is exact, but it is not exact once its moments are
-    /// summed (see [`Enclosure::mass_properties`]); here it is exact only when it is absent, so
-    /// the two figures say the same thing. A hole of the lid that is not wholly in the lid is as
-    /// long as the lid is thick and the figure says it is not exact.
+    /// of a post is a cone cut off whose volume is exact. A hole of the lid that is not wholly in
+    /// the lid is as long as the lid is thick and the figure says it is not exact.
     fn mounting_volume(&self) -> Result<(i128, i128, bool), CadError> {
         let overflow = || CadError::Overflow("volume");
         let (mut added, mut removed, mut exact) = (0i128, 0i128, true);
         for post in self.posts().values() {
             let pillar = match post.base {
                 Some(base) => {
-                    exact = false;
                     let rest = Length::new(post.height.get() - base.height.get())?;
                     frustum_volume_nm3(base.diameter, post.outer_diameter, base.height)?
                         .checked_add(cylinder_volume_nm3(post.outer_diameter, rest)?)
@@ -749,6 +746,87 @@ impl Enclosure {
         }
     }
 
+    /// A cone cut off that starts on the face of `place` with the diameter `wide` and narrows to
+    /// `narrow` after `depth` nanometres into the material, with its own centre and its exact
+    /// variances: along the axis the centre lies `depth (w^2 + 2 w n + 3 n^2) / (4 (w^2 + w n +
+    /// n^2))` from the wide end, the variance along the axis is `depth^2 (8 (w^2 + 3 w n + 6 n^2)
+    /// S - 5 (w^2 + 2 w n + 3 n^2)^2) / (80 S^2)` and the variance across it is `3 (w^4 + w^3 n +
+    /// w^2 n^2 + w n^3 + n^4) / (80 S)`, where `S = w^2 + w n + n^2`. Everything is rounded to a
+    /// half nanometre or to the unit of the square of it, which is far under what a figure of the
+    /// moments can show. `None` when a number does not fit, and then the caller falls back to a
+    /// cylinder of the mean diameter and says the figure is not exact.
+    fn frustum_piece(
+        place: &Place,
+        remove: bool,
+        volume: i128,
+        wide: i128,
+        narrow: i128,
+        depth: i128,
+    ) -> Option<Piece> {
+        if wide < 0 || narrow < 0 || depth <= 0 {
+            return None;
+        }
+        let (w, n) = (wide, narrow);
+        let (w2, n2, wn) = (w.checked_mul(w)?, n.checked_mul(n)?, w.checked_mul(n)?);
+        let s = w2.checked_add(wn)?.checked_add(n2)?;
+        if s == 0 {
+            return None;
+        }
+        let fourth = w2
+            .checked_mul(w2)?
+            .checked_add(w2.checked_mul(wn)?)?
+            .checked_add(w2.checked_mul(n2)?)?
+            .checked_add(wn.checked_mul(n2)?)?
+            .checked_add(n2.checked_mul(n2)?)?;
+        // w^2 + 2 w n + 3 n^2
+        let p = w2
+            .checked_add(wn.checked_mul(2)?)?
+            .checked_add(n2.checked_mul(3)?)?;
+        // 8 (w^2 + 3 w n + 6 n^2) S - 5 p^2
+        let q = w2
+            .checked_add(wn.checked_mul(3)?)?
+            .checked_add(n2.checked_mul(6)?)?
+            .checked_mul(s)?
+            .checked_mul(8)?
+            .checked_sub(p.checked_mul(p)?.checked_mul(5)?)?;
+        let s_u = u128::try_from(s).ok()?;
+        let across = U256::from_u128(u128::try_from(fourth).ok()?)
+            .mul_u128(36)?
+            .round_div(s_u.checked_mul(5)?)?
+            .to_u128()?;
+        let along = U256::from_u128(u128::try_from(q).ok()?)
+            .mul_u128(12u128.checked_mul(u128::try_from(depth.checked_mul(depth)?).ok()?)?)?
+            .round_div(s_u.checked_mul(s_u)?.checked_mul(5)?)?
+            .to_u128()?;
+        let shift = U256::from_u128(u128::try_from(p).ok()?)
+            .mul_u128(u128::try_from(depth).ok()?)?
+            .round_div(s_u.checked_mul(2)?)?
+            .to_u128()?;
+        let (across, along, shift) = (
+            i128::try_from(across).ok()?,
+            i128::try_from(along).ok()?,
+            i128::try_from(shift).ok()?,
+        );
+        let mut centre = [0i128; 3];
+        let mut spread = [0i128; 3];
+        centre[place.axis] = if place.inward_is_up {
+            place.face_at.checked_mul(2)?.checked_add(shift)?
+        } else {
+            place.face_at.checked_mul(2)?.checked_sub(shift)?
+        };
+        spread[place.axis] = along;
+        for (axis, at) in &place.across {
+            centre[*axis] = at.checked_mul(2)?;
+            spread[*axis] = across;
+        }
+        Some(Piece {
+            remove,
+            volume,
+            centre,
+            spread,
+        })
+    }
+
     /// The parts that make the solid, and whether the figures describe it exactly.
     fn mass_pieces(&self) -> Result<(Vec<Piece>, bool), CadError> {
         let p = self.params();
@@ -789,20 +867,26 @@ impl Enclosure {
                     pieces.push(Self::hole_piece(&place, false, k, narrow, (d, d), true));
                 }
                 HoleStyle::Countersunk { head_diameter } => {
-                    // approximated: the cone is taken as a cylinder of the mean diameter
                     let head = n(head_diameter);
                     pieces.push(Self::hole_piece(&place, true, n(t), straight, (d, d), true));
                     let depth = (head - d + 1) / 2;
-                    let mean = (head + d) / 2;
-                    pieces.push(Self::hole_piece(
-                        &place,
-                        true,
-                        depth,
-                        whole - straight,
-                        (mean, mean),
-                        true,
-                    ));
-                    exact = false;
+                    let cone = whole - straight;
+                    // the cone cut off with its own moments; if a number does not fit it is taken
+                    // as a cylinder of the mean diameter and the figure says it is not exact
+                    if let Some(piece) = Self::frustum_piece(&place, true, cone, head, d, depth) {
+                        pieces.push(piece);
+                    } else {
+                        let mean = (head + d) / 2;
+                        pieces.push(Self::hole_piece(
+                            &place,
+                            true,
+                            depth,
+                            cone,
+                            (mean, mean),
+                            true,
+                        ));
+                        exact = false;
+                    }
                 }
                 HoleStyle::Rectangular { .. } => {
                     let (su, sv) = hole.style.footprint(hole.diameter);
@@ -821,9 +905,8 @@ impl Enclosure {
         Ok((pieces, exact))
     }
 
-    /// The posts: a cylinder each with its bore taken out. A foot is a cone cut off, taken as a
-    /// cylinder of its mean diameter (with the exact volume of the cone), and then the figure is
-    /// not exact. Returns whether every post is exact.
+    /// The posts: a cylinder each with its bore taken out and, when there is a foot, a cone cut
+    /// off under it with its own moments. Returns whether every post is exact.
     fn post_pieces(&self, pieces: &mut Vec<Piece>) -> Result<bool, CadError> {
         let n = |l: Length| i128::from(l.get());
         let mut exact = true;
@@ -841,15 +924,20 @@ impl Enclosure {
                 Some(base) => {
                     let (bd, bh) = (n(base.diameter), n(base.height));
                     let foot = frustum_volume_nm3(base.diameter, post.outer_diameter, base.height)?;
-                    let mean = (bd + d) / 2;
-                    pieces.push(Self::hole_piece(
-                        &at(floor),
-                        false,
-                        bh,
-                        foot,
-                        (mean, mean),
-                        true,
-                    ));
+                    if let Some(piece) = Self::frustum_piece(&at(floor), false, foot, bd, d, bh) {
+                        pieces.push(piece);
+                    } else {
+                        let mean = (bd + d) / 2;
+                        pieces.push(Self::hole_piece(
+                            &at(floor),
+                            false,
+                            bh,
+                            foot,
+                            (mean, mean),
+                            true,
+                        ));
+                        exact = false;
+                    }
                     let rest = Length::new(post.height.get() - base.height.get())?;
                     let volume = cylinder_volume_nm3(post.outer_diameter, rest)?;
                     pieces.push(Self::hole_piece(
@@ -860,7 +948,6 @@ impl Enclosure {
                         (d, d),
                         true,
                     ));
-                    exact = false;
                 }
                 None => {
                     let volume = cylinder_volume_nm3(post.outer_diameter, post.height)?;
@@ -914,15 +1001,15 @@ impl Enclosure {
     /// material of the given density (kilograms per cubic metre), in integers.
     ///
     /// The solid is the outer box, minus the inner space, minus each hole (a cylinder or a box,
-    /// with the recess of a counterbore), so that every part is a box or a cylinder whose moments
-    /// are exact. Some things are left out or approximated, and then `exact` is false: the
-    /// treatment of the edges is not taken from the solid (the volume is the one without it), a
-    /// countersink is taken as a cylinder of its mean diameter, a slot as the rectangle that holds
-    /// it, and a hole that is not wholly in the thin part of its face is as long as that part. The
-    /// posts (a cylinder with its bore), the centring lip (a box less a box) and the holes of the
-    /// lid fixing are part of the solid and exact; the foot of a post is taken as a cylinder of its
-    /// mean diameter. The extrusions and pockets of the sketches and the cooling fins are not part
-    /// of the solid, so a model that has any of them is never exact.
+    /// with the recess of a counterbore), so that every part is a box, a cylinder or a cone cut
+    /// off whose moments are exact. Some things are left out or approximated, and then `exact` is
+    /// false: the treatment of the edges is not taken from the solid (the volume is the one
+    /// without it), a slot is taken as the rectangle that holds it, and a hole that is not wholly
+    /// in the thin part of its face is as long as that part. The countersinks (a cone cut off),
+    /// the posts (a cylinder with its bore and a foot that is a cone cut off), the centring lip (a
+    /// box less a box) and the holes of the lid fixing are part of the solid and exact. The
+    /// extrusions and pockets of the sketches and the cooling fins are not part of the solid, so a
+    /// model that has any of them is never exact.
     pub fn mass_properties(&self, density_kg_m3: u32) -> Result<MassProperties, CadError> {
         let fail = || CadError::Overflow("mass properties");
         let (pieces, exact) = self.mass_pieces()?;
@@ -1449,7 +1536,8 @@ mod tests {
             3_400_000,
             Face::Front,
         );
-        assert!(!props(&sunk).exact);
+        // a countersink is a cone cut off with exact moments
+        assert!(props(&sunk).exact);
         let slot = styled(
             HoleStyle::Oval {
                 length: mm(10),
@@ -1556,6 +1644,125 @@ mod tests {
         assert_eq!(wide / (MM3 / 100), 15_917);
     }
 
+    fn upward(face_at: i128, inward_is_up: bool) -> Place {
+        Place {
+            axis: 2,
+            inward_is_up,
+            face_at,
+            across: [(0, 0), (1, 0)],
+        }
+    }
+
+    #[test]
+    fn a_cone_cut_off_with_equal_ends_has_the_moments_of_a_cylinder() {
+        for (d, h) in [(8_000_000i128, 6_000_000i128), (3_000_000, 1_000_000)] {
+            let place = upward(1_000_000, true);
+            let volume = cylinder_volume_nm3(
+                Length::new(d as i64).unwrap(),
+                Length::new(h as i64).unwrap(),
+            )
+            .unwrap();
+            let cone = Enclosure::frustum_piece(&place, false, volume, d, d, h).unwrap();
+            let cylinder = Enclosure::hole_piece(&place, false, h, volume, (d, d), true);
+            assert_eq!(cone.centre, cylinder.centre);
+            assert_eq!(cone.spread, cylinder.spread);
+            assert_eq!(cone.volume, cylinder.volume);
+        }
+    }
+
+    #[test]
+    fn a_cone_has_the_centre_and_the_variances_of_a_cone() {
+        // a cone 10 mm wide at the base and 5 mm high: the centre is a quarter of the height from
+        // the base, and the variances are 3 h^2 / 80 along the axis and 3 r^2 / 20 across it,
+        // 192 times as large in square half nanometres
+        let (a, h) = (10_000_000i128, 5_000_000i128);
+        let up = Enclosure::frustum_piece(&upward(0, true), false, 1, a, 0, h).unwrap();
+        assert_eq!(up.centre, [0, 0, 2_500_000]);
+        assert_eq!(
+            up.spread,
+            [
+                720_000_000_000_000,
+                720_000_000_000_000,
+                180_000_000_000_000
+            ]
+        );
+        // the same cone hanging from a face at 100 mm, wide end up there: the centre is below it
+        let down = Enclosure::frustum_piece(&upward(100_000_000, false), true, 1, a, 0, h).unwrap();
+        assert_eq!(down.centre, [0, 0, 200_000_000 - 2_500_000]);
+        assert_eq!(down.spread, up.spread);
+        assert!(down.remove && !up.remove);
+        // the cone upside down (a point at the face): the centre is three quarters of the height
+        let point = Enclosure::frustum_piece(&upward(0, true), false, 1, 0, a, h).unwrap();
+        assert_eq!(point.centre, [0, 0, 7_500_000]);
+        assert_eq!(point.spread, up.spread);
+        // nothing to work out without a size
+        assert!(Enclosure::frustum_piece(&upward(0, true), false, 1, 0, 0, h).is_none());
+        assert!(Enclosure::frustum_piece(&upward(0, true), false, 1, a, a, 0).is_none());
+        assert!(Enclosure::frustum_piece(&upward(0, true), false, 1, -1, a, h).is_none());
+    }
+
+    fn as_float(u: &U256) -> f64 {
+        u.0.iter()
+            .enumerate()
+            .map(|(i, limb)| *limb as f64 * 2f64.powi(64 * i as i32))
+            .sum()
+    }
+
+    #[test]
+    fn a_cone_cut_off_agrees_with_a_stack_of_thin_discs() {
+        // 12 mm wide at the origin, 8 mm wide after 2 mm, against 100 discs of the width at the
+        // middle of each: the sums about the origin agree to a thousandth (the spread across the
+        // axis is all of the second moment about the two other axes, and the spread along it is a
+        // large part of the one about the axis itself)
+        let (wide, narrow, height) = (12_000_000i128, 8_000_000i128, 2_000_000i128);
+        let layers = 100i128;
+        let step = height / layers;
+        let place = upward(0, true);
+        let empty = || Sums {
+            volume: 0,
+            m1: [Signed::ZERO; 3],
+            second: [Signed::ZERO; 3],
+            products: [Signed::ZERO; 3],
+        };
+        let mut stack = empty();
+        for i in 0..layers {
+            let d = wide - (wide - narrow) * (2 * i + 1) / (2 * layers);
+            let volume = cylinder_volume_nm3(
+                Length::new(d as i64).unwrap(),
+                Length::new(step as i64).unwrap(),
+            )
+            .unwrap();
+            let at = upward(i * step, true);
+            let disc = Enclosure::hole_piece(&at, false, step, volume, (d, d), true);
+            stack.add_piece(&disc).unwrap();
+        }
+        let volume = frustum_volume_nm3(
+            Length::new(wide as i64).unwrap(),
+            Length::new(narrow as i64).unwrap(),
+            Length::new(height as i64).unwrap(),
+        )
+        .unwrap();
+        let cone = Enclosure::frustum_piece(&place, false, volume, wide, narrow, height).unwrap();
+        let mut whole = empty();
+        whole.add_piece(&cone).unwrap();
+        let close = |a: f64, b: f64| {
+            if b == 0.0 {
+                a == 0.0
+            } else {
+                ((a - b) / b).abs() < 1e-3
+            }
+        };
+        assert!(close(whole.volume as f64, stack.volume as f64));
+        for axis in 0..3 {
+            let (_, a) = whole.m1[axis].value();
+            let (_, b) = stack.m1[axis].value();
+            assert!(close(as_float(&a), as_float(&b)), "first moment {axis}");
+            let (_, a) = whole.second[axis].value();
+            let (_, b) = stack.second[axis].value();
+            assert!(close(as_float(&a), as_float(&b)), "second moment {axis}");
+        }
+    }
+
     #[test]
     fn the_mass_follows_the_density_and_the_moments_follow_the_mass() {
         let e = Enclosure::new(params(3)).unwrap();
@@ -1571,7 +1778,7 @@ mod tests {
     }
 
     #[test]
-    fn posts_and_the_lid_fixing_are_in_the_figures_and_a_foot_is_said_to_be_approximate() {
+    fn posts_and_the_lid_fixing_are_in_the_figures_and_a_foot_is_exact() {
         use crate::mount::{Base, BoreKind, Lid, LidFixing, Lip, Post};
         let plain = Enclosure::new(params(3)).unwrap();
         assert!(plain.material_volume_with_holes().unwrap().exact);
@@ -1610,7 +1817,7 @@ mod tests {
         let empty = props(&plain);
         assert!(m.centre.0 < empty.centre.0 && m.centre.1 < empty.centre.1);
         assert!(m.inertia.xy != 0);
-        // the same post with a foot: the volume of the cone is exact and the moments are not
+        // the same post with a foot: the volume and the moments of the cone are exact
         let mut footed = plain.clone();
         footed
             .apply(Operation::AddPost {
@@ -1625,10 +1832,12 @@ mod tests {
             })
             .unwrap();
         let f = footed.material_volume_with_holes().unwrap();
-        assert!(!f.exact && f.nm3 > v.nm3);
+        assert!(f.exact && f.nm3 > v.nm3);
         let fm = props(&footed);
-        assert!(!fm.exact);
+        assert!(fm.exact);
         assert_eq!(fm.volume_nm3, f.nm3);
+        // the foot is material low in the box: the centre goes down
+        assert!(fm.centre.2 < m.centre.2);
         // the lid fixing: four plain holes of 3.4 mm through the lid, at the corners
         let fixing = |lip: Option<Lip>| Lid {
             fixing: LidFixing::Corners { inset: mm(6) },
@@ -1653,14 +1862,14 @@ mod tests {
         assert_eq!(lm.centre.0, empty.centre.0);
         assert_eq!(lm.centre.1, empty.centre.1);
         assert!(lm.centre.2 < empty.centre.2);
-        // a countersunk head is approximated and the figure says so
+        // a countersunk head is a cone cut off, with exact moments
         let mut sunk = plain.clone();
         let mut countersunk = fixing(None);
         countersunk.style = HoleStyle::Countersunk {
             head_diameter: um(6_300),
         };
         sunk.apply(Operation::SetLid(Some(countersunk))).unwrap();
-        assert!(!props(&sunk).exact);
+        assert!(props(&sunk).exact);
         // the lip: a ring 1.2 mm thick and 3 mm deep, 0.2 mm inside the walls
         let mut with_lip = plain.clone();
         with_lip
