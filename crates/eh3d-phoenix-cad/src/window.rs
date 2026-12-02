@@ -11,6 +11,7 @@ mod follow;
 mod link;
 mod mates;
 mod part_patterns;
+mod scalars;
 mod sections;
 mod steps;
 mod variants;
@@ -56,7 +57,7 @@ use crate::swept::SweptSpec;
 use crate::turned::TurnedSpec;
 use crate::uiconfig::UiSettings;
 use crate::units::{format_angle, format_length, parse_angle, parse_length, Count, Unit};
-use crate::vars::{Param, VarValue, Variables};
+use crate::vars::{Param, VarKind, VarValue, Variables};
 use crate::{CadError, Length};
 use eh3d_project::suiteview;
 use std::path::{Path, PathBuf};
@@ -141,8 +142,11 @@ pub struct SheetRow {
     pub name: String,
     /// The value as text, in the unit of the settings.
     pub text: String,
-    /// The value that was calculated.
+    /// The value that was calculated when the variable holds a length; zero when it holds a number
+    /// or an angle (see `kind`; the value is in `text`).
     pub value: Length,
+    /// What the variable holds.
+    pub kind: VarKind,
     /// The parameters of the box that depend on the variable, directly or through other
     /// parameters, in the order of the fields.
     pub used_by: Vec<Param>,
@@ -3183,11 +3187,16 @@ impl Window {
             .names()
             .into_iter()
             .filter_map(|name| {
-                let value = self.mech.vars.get(name)?;
+                let held = self.mech.vars.get_value(name)?;
+                let value = match held {
+                    VarValue::Length(length) => length,
+                    _ => Length::ZERO,
+                };
                 Some(SheetRow {
                     name: name.to_string(),
-                    text: self.unit_text(value),
+                    text: self.variable_text(held),
                     value,
+                    kind: held.kind(),
                     used_by: self.dependents_of(name),
                 })
             })
@@ -3257,27 +3266,35 @@ impl Window {
         parse(&formula, &self.settings.expr)?.eval_length(&names, &self.settings.expr)
     }
 
-    /// Gives a variable a value or a formula, creating the variable when there is none. The
+    /// Gives a variable a value or a formula, creating the variable when there is none. A variable
+    /// keeps what it holds (a length, a number or an angle) and the text is read as that kind. The
     /// parameters that use it are calculated again; when the model does not accept the new value
     /// nothing changes.
     pub fn set_variable(&mut self, name: &str, text: &str) {
         if self.read_only_refusal() {
             return;
         }
-        let result = self.variable_change(name.trim(), text, false);
+        let kind = self
+            .mech
+            .vars
+            .get_value(name.trim())
+            .map_or(VarKind::Length, VarValue::kind);
+        let result = self.variable_change(name.trim(), text, false, kind);
         self.finish(result);
     }
 
-    /// Adds a variable that does not exist yet.
+    /// Adds a variable that does not exist yet, and holds a length.
     pub fn add_variable(&mut self, name: &str, text: &str) {
-        if self.read_only_refusal() {
-            return;
-        }
-        let result = self.variable_change(name.trim(), text, true);
-        self.finish(result);
+        self.add_variable_kind(name, text, VarKind::Length);
     }
 
-    fn variable_change(&mut self, name: &str, text: &str, new: bool) -> Result<(), CadError> {
+    fn variable_change(
+        &mut self,
+        name: &str,
+        text: &str,
+        new: bool,
+        kind: VarKind,
+    ) -> Result<(), CadError> {
         if new && self.mech.vars.get_value(name).is_some() {
             return Err(CadError::Duplicate(name.to_string()));
         }
@@ -3285,10 +3302,10 @@ impl Window {
         if self.mech.links.contains_key(name) {
             return Err(CadError::InUse(name.to_string()));
         }
-        let value = self.variable_value(text)?;
+        let value = self.variable_value_of(text, kind)?;
         let mut next = self.mech.clone();
-        next.vars.set(name, value)?;
-        let shown = vec![name.to_string(), self.unit_text(value)];
+        next.vars.set_value(name, value)?;
+        let shown = vec![name.to_string(), self.variable_text(value)];
         let title = fill(Msg::VariableChanged.tr(self.lang), &[&shown[0], &shown[1]]);
         self.change(
             &title,

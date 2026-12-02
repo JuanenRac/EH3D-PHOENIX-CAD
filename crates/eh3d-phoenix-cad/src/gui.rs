@@ -27,6 +27,7 @@ use crate::sketch_ui::{
 use crate::sketchcheck;
 use crate::suitewin::{self, BoardWork, Branches, Saved};
 use crate::uiconfig::UiSettings;
+use crate::vars::VarKind;
 use crate::window::{
     error_text, face_msg, Input, Mark, MeasureTool, NewStep, Selection, Status, ViewKind, Window,
     PROJECT_EXTENSIONS,
@@ -146,9 +147,10 @@ struct App {
     dialog: Option<Dialog>,
     /// The text being typed in the value of each row of the sheet of variables.
     var_edits: HashMap<String, String>,
-    /// The name and the value being typed for a new variable.
+    /// The name and the value being typed for a new variable, and what it holds.
     new_name: String,
     new_value: String,
+    new_kind: VarKind,
     /// The sketch and the reference dimension a variable is about to follow.
     follow_sketch: String,
     follow_constraint: String,
@@ -221,6 +223,7 @@ impl App {
             var_edits: HashMap::new(),
             new_name: String::new(),
             new_value: String::new(),
+            new_kind: VarKind::Length,
             follow_sketch: String::new(),
             follow_constraint: String::new(),
             ignore_drag: false,
@@ -927,6 +930,12 @@ impl App {
                         .color(title_colour(ui.visuals())),
                 );
                 ui.label(egui::RichText::new(format!("= {}", row.text)).color(TEXT));
+                if row.kind != VarKind::Length {
+                    ui.label(
+                        egui::RichText::new(format!("({})", var_kind_msg(row.kind).tr(lang)))
+                            .color(DIM),
+                    );
+                }
             });
             ui.label(
                 egui::RichText::new(format!("{}: {used}", Msg::VariableUsedBy.tr(lang))).color(DIM),
@@ -989,6 +998,13 @@ impl App {
                 .hint_text(Msg::VariableValue.tr(lang))
                 .desired_width(120.0);
             ui.add_enabled(editable, value);
+            egui::ComboBox::from_id_salt("new-variable-kind")
+                .selected_text(var_kind_msg(self.new_kind).tr(lang))
+                .show_ui(ui, |ui| {
+                    for kind in [VarKind::Length, VarKind::Number, VarKind::Angle] {
+                        ui.selectable_value(&mut self.new_kind, kind, var_kind_msg(kind).tr(lang));
+                    }
+                });
             let ready = editable && !self.new_name.trim().is_empty();
             if ui
                 .add_enabled(ready, egui::Button::new(Msg::AddVariable.tr(lang)))
@@ -998,7 +1014,8 @@ impl App {
             }
         });
         if add {
-            self.win.add_variable(&self.new_name, &self.new_value);
+            self.win
+                .add_variable_kind(&self.new_name, &self.new_value, self.new_kind);
             if !self.win.status.is_problem() {
                 self.new_name.clear();
                 self.new_value.clear();
@@ -4152,6 +4169,15 @@ fn install_fonts(ctx: &egui::Context) {
 /// The colours of the theme Forge for the controls of egui.
 fn apply_theme(ctx: &egui::Context, theme: ShotTheme) {
     ctx.set_visuals(theme_visuals(theme));
+}
+
+/// The word for what a variable holds.
+fn var_kind_msg(kind: VarKind) -> Msg {
+    match kind {
+        VarKind::Length => Msg::VarKindLength,
+        VarKind::Number => Msg::VarKindNumber,
+        VarKind::Angle => Msg::VarKindAngle,
+    }
 }
 
 /// The colour of the titles and highlighted names of the window: the one of the program (ice
