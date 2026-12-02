@@ -408,7 +408,8 @@ pub(crate) fn band(bounds: &[Vec<Corner>], widest: f64) -> Result<Vec<[u32; 3]>,
 }
 
 const SPHERE_SHAPE: &str = "has a shape that is not read (a cap bounded by one circle about \
-                            the axis of the sphere, or the zone between two such circles)";
+                            the axis of the sphere, the zone between two such circles, or a whole sphere \
+                            with only its seam)";
 
 fn sphere_shape() -> String {
     SPHERE_SHAPE.to_owned()
@@ -445,6 +446,81 @@ fn sphere_ring(
             }
         })
         .collect()
+}
+
+/// Whether the bounds of a face on a sphere are the seam of a whole sphere and nothing else: every
+/// corner lies on one meridian (a half circle from pole to pole, walked there and back) or at a
+/// pole, and both poles are there. Returns the angle of that meridian.
+pub(crate) fn whole_sphere(bounds: &[Vec<Corner>], radius: f64) -> Option<f64> {
+    let mut meridian: Option<f64> = None;
+    let (mut north, mut south) = (false, false);
+    for c in bounds.iter().flatten() {
+        match c.angle {
+            None => {
+                if (c.height - radius).abs() <= ON_NM {
+                    north = true;
+                } else if (c.height + radius).abs() <= ON_NM {
+                    south = true;
+                } else {
+                    return None;
+                }
+            }
+            Some(angle) => match meridian {
+                None => meridian = Some(angle),
+                Some(first) => {
+                    let apart = (angle - first).rem_euclid(TAU);
+                    let apart = apart.min(TAU - apart);
+                    let across = (radius * radius - c.height * c.height).max(0.0).sqrt();
+                    if apart * across > ON_NM {
+                        return None;
+                    }
+                }
+            },
+        }
+    }
+    (north && south).then_some(meridian.unwrap_or(0.0))
+}
+
+/// The triangles of a whole sphere, counter-clockwise seen from outside: rings of latitude, a
+/// new one for each piece of a whole turn, the first corner of each at the angle `start`, closed
+/// by a fan at each pole. The corners are made by `vertex`.
+pub(crate) fn sphere_whole(
+    frame: &Frame,
+    radius: f64,
+    start: f64,
+    segments: u32,
+    vertex: &mut dyn FnMut(P3) -> u32,
+) -> Vec<[u32; 3]> {
+    let pieces = segments.max(3);
+    let rows = pieces.div_ceil(2).max(2);
+    let rings: Vec<Vec<Corner>> = (1..rows)
+        .map(|i| {
+            let theta = PI * f64::from(i) / f64::from(rows);
+            sphere_ring(frame, radius, (start, theta), pieces, vertex)
+        })
+        .collect();
+    let north = vertex(frame.point(0.0, 0.0, radius));
+    let south = vertex(frame.point(0.0, 0.0, -radius));
+    let n = pieces as usize;
+    let mut out = Vec::new();
+    for j in 0..n {
+        let k = (j + 1) % n;
+        if let Some(first) = rings.first() {
+            out.push([first[j].id, first[k].id, north]);
+        }
+        if let Some(last) = rings.last() {
+            out.push([last[k].id, last[j].id, south]);
+        }
+    }
+    for pair in rings.windows(2) {
+        let (upper, lower) = (&pair[0], &pair[1]);
+        for j in 0..n {
+            let k = (j + 1) % n;
+            out.push([lower[j].id, lower[k].id, upper[k].id]);
+            out.push([lower[j].id, upper[k].id, upper[j].id]);
+        }
+    }
+    out
 }
 
 /// The triangles of a face on a sphere given by its bounds, counter-clockwise seen from outside
@@ -611,6 +687,84 @@ mod tests {
             }
             assert_eq!(sides.values().filter(|&&n| n == 1).count(), 16);
             assert!(sides.values().all(|&n| n <= 2));
+        }
+    }
+
+    #[test]
+    fn only_a_seam_from_pole_to_pole_is_a_whole_sphere() {
+        let radius = 5.0e6;
+        let pole = |height: f64| Corner {
+            id: 0,
+            angle: None,
+            height,
+        };
+        let on = |degrees: f64, height: f64| at(0, degrees, height);
+        // there and back along the meridian at 30 degrees
+        let seam = vec![
+            pole(radius),
+            on(30.0, 3.0e6),
+            on(30.0, 0.0),
+            on(30.0, -3.0e6),
+            pole(-radius),
+            on(30.0, -3.0e6),
+            on(30.0, 0.0),
+            on(30.0, 3.0e6),
+        ];
+        let start = whole_sphere(std::slice::from_ref(&seam), radius).unwrap();
+        assert!((start - 30f64.to_radians()).abs() < 1e-9);
+        // one pole is not enough
+        assert!(whole_sphere(&[seam[..4].to_vec()], radius).is_none());
+        // a corner on another meridian, or at a pole that is not one, is a circle or something
+        // else
+        let mut bent = seam.clone();
+        bent[2] = on(90.0, 0.0);
+        assert!(whole_sphere(&[bent], radius).is_none());
+        let mut high = seam.clone();
+        high[0] = pole(radius / 2.0);
+        assert!(whole_sphere(&[high], radius).is_none());
+        // a circle about the axis has corners at every angle
+        let circle: Vec<Corner> = (0..8).map(|k| at(k, 45.0 * f64::from(k), 3.0e6)).collect();
+        assert!(whole_sphere(&[circle], radius).is_none());
+        assert!(whole_sphere(&[], radius).is_none());
+    }
+
+    #[test]
+    fn a_whole_sphere_is_rings_and_two_fans_that_close_with_every_side_used_twice() {
+        let f = frame();
+        let radius = 5.0e6;
+        let mut made: Vec<P3> = Vec::new();
+        let mut vertex = |p: P3| {
+            if let Some(i) = made.iter().position(|q| *q == p) {
+                return i as u32;
+            }
+            made.push(p);
+            (made.len() - 1) as u32
+        };
+        let triangles = sphere_whole(&f, radius, 0.0, 8, &mut vertex);
+        // 3 rings of 8 between the poles: 2 fans of 8 and 2 bands of 16 triangles
+        assert_eq!(triangles.len(), 2 * 8 + 2 * 16);
+        let mut sides = std::collections::BTreeMap::new();
+        for t in &triangles {
+            for k in 0..3 {
+                *sides.entry((t[k], t[(k + 1) % 3])).or_insert(0) += 1;
+            }
+        }
+        // every side is walked once one way and once the other
+        assert!(sides.values().all(|&n| n == 1));
+        assert!(sides.keys().all(|&(a, b)| sides.contains_key(&(b, a))));
+        // every corner is on the sphere and every triangle faces away from the centre
+        for p in &made {
+            assert!((dot(*p, *p).sqrt() - radius).abs() < 1.0);
+        }
+        for t in &triangles {
+            let (a, b, c) = (
+                made[t[0] as usize],
+                made[t[1] as usize],
+                made[t[2] as usize],
+            );
+            let normal = cross(sub(b, a), sub(c, a));
+            let middle = [a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]];
+            assert!(dot(normal, middle) > 0.0, "{t:?}");
         }
     }
 
