@@ -21,7 +21,8 @@
 //! part <node id>
 //! material <text>
 //! description <text>
-//! attr <key> <value>                 (a free attribute of the part; sorted by key)
+//! attr <key> <value>                 (a free attribute of the part; sorted by key; only a drawing
+//!                                     written before the attributes moved to the history has them)
 //! revision <number>
 //! date <text>
 //! description <text>
@@ -66,6 +67,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::settings::{is_word, parse_scale, RevisionNumbering, SheetSettings};
 pub use super::tol::Tol;
 use crate::enclosure::Id;
+use crate::featuredag::FeatureDag;
 use crate::project::Document;
 use crate::CadError;
 
@@ -543,6 +545,16 @@ pub fn next_label(plan: &Plan) -> String {
     "ZZZ".to_string()
 }
 
+/// What handing the attributes of a drawing over to the history did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AttrMove {
+    /// The attributes that are in the history now and are no longer in the drawing.
+    pub moved: usize,
+    /// The attributes that stay in the drawing: their node is not in the history, the history holds
+    /// the key with another value, or the limits of the settings refuse them.
+    pub left: usize,
+}
+
 /// What the person says about a part of the bill.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PartInfo {
@@ -550,7 +562,9 @@ pub struct PartInfo {
     pub material: Option<String>,
     /// The description.
     pub description: Option<String>,
-    /// The free attributes, by key.
+    /// The free attributes, by key. They live in the history now (`FeatureDag::set_attr`); this
+    /// is where a drawing written before that keeps them, so it is read and written back without
+    /// losing one, until `Plan::hand_attrs_over` has moved them.
     pub attrs: BTreeMap<String, String>,
     /// The lines of a newer program that the record keeps.
     pub extra: Vec<String>,
@@ -1071,8 +1085,10 @@ impl Plan {
         Ok(())
     }
 
-    /// Sets a free attribute of a part (a node of the history), or changes its value. The keys,
-    /// the values and their number are under the limits of the settings.
+    /// Sets a free attribute of a part in the drawing, the place where they were kept before they
+    /// moved to the history; the attributes of a part are now set on its node of the history
+    /// (`FeatureDag::set_attr`). The keys, the values and their number are under the limits of the
+    /// settings.
     pub fn set_attr(
         &mut self,
         node: Id,
@@ -1114,12 +1130,46 @@ impl Plan {
         Ok(())
     }
 
-    /// The value of an attribute of a part.
+    /// The value of an attribute of a part that the drawing still holds.
     pub fn attr(&self, node: Id, key: &str) -> Option<&str> {
         self.parts
             .get(&node)
             .and_then(|p| p.attrs.get(key))
             .map(String::as_str)
+    }
+
+    /// Hands the free attributes that the drawing still holds over to the history, the place they
+    /// belong in: each one goes to the node of its part when the history has that node, does not
+    /// hold the key yet (or holds the same value) and the limits of the settings accept it. What
+    /// cannot go stays in the drawing and is written back as it was, so nothing is ever lost; an
+    /// attribute that the history already holds with another value stays in the drawing too, and
+    /// the value of the history is the one that counts.
+    pub fn hand_attrs_over(
+        &mut self,
+        dag: &mut FeatureDag,
+        s: &SheetSettings,
+    ) -> Result<AttrMove, CadError> {
+        let mut taken: Vec<(Id, String, String)> = Vec::new();
+        for (node, info) in &self.parts {
+            for (k, v) in &info.attrs {
+                taken.push((*node, k.clone(), v.clone()));
+            }
+        }
+        let mut out = AttrMove::default();
+        for (node, k, v) in taken {
+            let there = dag.attr(node, &k).map(str::to_string);
+            let handed = match there {
+                Some(value) => value == v,
+                None => dag.set_attr(node, &k, &v, s).is_ok(),
+            };
+            if handed {
+                self.remove_attr(node, &k)?;
+                out.moved += 1;
+            } else {
+                out.left += 1;
+            }
+        }
+        Ok(out)
     }
 
     /// Makes a view a broken view with the range given, or an ordinary one with `None`. The layer

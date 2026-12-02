@@ -75,7 +75,7 @@ A note is a free text of one line (`sheet.note.max_chars`) with a leader to a vi
 
 ## Attributes of an object
 
-A part of the history can carry free attributes, pairs of a key and a value (`attr KEY VALUE` in the record `part`, sorted by key). The limits are all in the settings: the number per part (`sheet.attr.max_per_node`), the length of a key and of a value (`attr.key_max`, `attr.value_max`) and the characters (`attr.key_charset` for the keys, `attr.value_charset` = `printable` or `ascii` for the values). They feed the sheet in two optional ways: `sheet.bom.attr_columns` adds a column for each key to the table of the bill and to the comma separated values, and `sheet.titleblock.from_attr` (`field:key` pairs) fills a field of the title block that the drawing leaves empty from that attribute of the part the first view looks at (the only part of the bill when no view names a node). A value that the drawing gives for the field wins. `PHOENIX-CAD-063` says when an attribute is not valid. The attributes are kept in the drawing, by the id of the node, and not in the history file.
+A part of the history can carry free attributes, pairs of a key and a value (`attr KEY VALUE` in the record of its node of the history, sorted by key; see [HISTORY.md](HISTORY.md)). The limits are all in the settings: the number per part (`sheet.attr.max_per_node`), the length of a key and of a value (`attr.key_max`, `attr.value_max`) and the characters (`attr.key_charset` for the keys, `attr.value_charset` = `printable` or `ascii` for the values). They feed the sheet in two optional ways: `sheet.bom.attr_columns` adds a column for each key to the table of the bill and to the comma separated values, and `sheet.titleblock.from_attr` (`field:key` pairs) fills a field of the title block that the drawing leaves empty from that attribute of the part the first view looks at (the only part of the bill when no view names a node). A value that the drawing gives for the field wins. `PHOENIX-CAD-063` says when an attribute is not valid. The attributes are kept in the history, with the node, and not in the drawing. A drawing written before they moved (`drawing 2` with `attr` lines in the record `part`) is still read: the sheet shows those attributes, and the panel hands them over to the history when it keeps the project (the history is then written as version 2 and the drawing without them). An attribute that cannot be handed over (its node is not in the history, the history holds the key with another value, or the limits refuse it) stays in the drawing and is written back as it was, so none is lost; where the two disagree the history counts.
 
 ## Layers
 
@@ -92,7 +92,7 @@ The layers are `OUTLINE` (visible edges), `HIDDEN`, `CENTER`, `DIMENSION`, `TEXT
 The domain is optional (a program that does not know it keeps it byte for byte) and its text is in one canonical form with a version; the lines it does not know, those that start with `x-`, are kept where they were (in the head, or after the record they belong to). A text that is not in the canonical form is refused (`PHOENIX-CAD-054`), so what is read is what is written. The grammar is in the documentation of `plans::model`.
 
 ```text
-drawing 1                          (drawing 2 when the sheet has a break, a note or an attribute)
+drawing 1                          (drawing 2 when the sheet has a break, a note or, in a drawing written before the attributes moved to the history, an attribute)
 format A4
 orientation landscape
 scale auto
@@ -137,7 +137,7 @@ centre 1
 layer NOTE
 ```
 
-The text is written as `drawing 1` and stays readable by a program that knows that version only, until a break, a note or an attribute is used; then it is `drawing 2`. A text that says `drawing 1` and has one of them, or `drawing 2` and has none, is not in the one canonical form and is refused.
+The text is written as `drawing 1` and stays readable by a program that knows that version only, until a break or a note is used (or a drawing written before the attributes moved still holds one); then it is `drawing 2`. A text that says `drawing 1` and has one of them, or `drawing 2` and has none, is not in the one canonical form and is refused.
 
 ## The commands
 
@@ -157,7 +157,7 @@ The section `[sheet]` of `phoenix-cad-drawing.default.cfg` (printed by `eh3d-pho
 
 * The views are of solids of aligned prisms; a broken view is cut along one axis of the picture at a time, there is no section along a broken plane, no section across an axis that is not one of the three, and a section or a detail of a sketch view is not made. A section is cut across one axis at a time and its hatching is by material, not by pattern.
 * The tolerance is written on one line next to the value (`25.00 H7`), not stacked, and the table of ISO 286 that ships has not been checked against the standard; the sheet and the panel say so.
-* The dimension lines, the cut lines, the balloons and the notes are dragged in the picture of the panel; the views are not dragged. There is no symbol of roughness or of welding, only the free note, its leader and the centre mark. The attributes belong to the drawing, not to the history: they do not follow a node that is copied into another project.
+* The dimension lines, the cut lines, the balloons and the notes are dragged in the picture of the panel; the views are not dragged. There is no symbol of roughness or of welding, only the free note, its leader and the centre mark. The attributes belong to the part, so they are in the history and follow its node when it is copied into another project.
 * The angle of a dimension and the isometric projection use floating point, rounded to a micrometre on the sheet; the same program on another system could differ in the last micrometre.
 * The extension lines start at the box of the node, not at the edge of the face.
 * The PDF uses the font Helvetica of the viewer, which has no Japanese or Chinese glyph. When the language is Japanese or Chinese, the words the program writes on the PDF sheet (the title block, the legend) are in English; Japanese and Chinese text typed by a person (a value of the title block, a note, a revision) is still written as question marks. The SVG and the DXF carry every character. No font is embedded: that would need a font file or a new dependency, which is not done; the PDF stays for the Latin words, and a person who needs the others uses the SVG or the DXF.

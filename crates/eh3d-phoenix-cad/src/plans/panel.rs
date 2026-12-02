@@ -934,7 +934,9 @@ impl PlanState {
     }
 
     /// Keeps the sheet in the project file (the other domains are written back as they are, and the
-    /// numbers of the items of the bill are fixed).
+    /// numbers of the items of the bill are fixed). The free attributes that a sheet written before
+    /// they moved still holds are handed over to the history, which is written with them; what
+    /// cannot be handed over stays in the sheet.
     pub fn save(&mut self, lang: Lang) -> Result<(), CadError> {
         let (Some(path), Some(plan)) = (self.path.clone(), self.plan.clone()) else {
             return Err(CadError::Plan(
@@ -948,10 +950,21 @@ impl PlanState {
             let parts = super::bom::part_nodes(d, &self.cfg, self.sheet.max_parts)?;
             plan.assign_numbers(&parts);
         }
+        let mut dag = self.dag.clone();
+        let mut moved = 0;
+        if let Some(d) = dag.as_mut() {
+            moved = plan.hand_attrs_over(d, &self.sheet)?.moved;
+        }
         plan.validate(&self.sheet)?;
         doc.set_plan(&plan)?;
+        if let (true, Some(d)) = (moved > 0, &dag) {
+            doc.set_history(d)?;
+        }
         store::save_atomic(&path, &doc.to_bytes(), 1)?;
         self.plan = Some(plan);
+        if moved > 0 {
+            self.dag = dag;
+        }
         self.dirty = false;
         self.note = Some(line(
             fill(Msg::PlSaved.tr(lang), &[&path.display().to_string()]),

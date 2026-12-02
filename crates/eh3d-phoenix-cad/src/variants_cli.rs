@@ -235,6 +235,10 @@ pub fn run_variables(args: &[String]) -> Result<(String, bool), String> {
         out.push_str("variable,value_nm,sketch,constraint,broken\n");
     }
     for row in win.sheet() {
+        // the table of values is of lengths in nanometres; the text lists every variable
+        if row.kind != crate::vars::VarKind::Length && !a.has("--text") {
+            continue;
+        }
         let link = links.iter().find(|l| l.variable == row.name);
         let broken = link.and_then(|l| l.broken.as_deref());
         if a.has("--text") {

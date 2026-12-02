@@ -1122,7 +1122,12 @@ pub fn evaluate(
                             .iter()
                             .find(|(f, _)| f == other)
                             .map(|(_, k)| k.as_str())?;
-                        plan.attr(main_part?, key).map(str::to_string)
+                        let part = main_part?;
+                        model
+                            .dag
+                            .and_then(|d| d.attr(part, key))
+                            .or_else(|| plan.attr(part, key))
+                            .map(str::to_string)
                     })
                     .or_else(|| s.title_values.get(other).cloned())
                     .unwrap_or_default(),

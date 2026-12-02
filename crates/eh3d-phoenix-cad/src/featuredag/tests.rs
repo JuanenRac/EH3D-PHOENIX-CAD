@@ -567,7 +567,7 @@ fn a_file_that_is_not_a_history_is_refused_with_its_line() {
     let a = id(1).to_string();
     let cases: Vec<(String, &str)> = vec![
         (String::new(), "first line"),
-        ("history 2\n".to_string(), "first line"),
+        ("history 3\n".to_string(), "first line"),
         (good.replace("history 1", "history 1\n"), "empty"),
         (good.trim_end().to_string(), "line end"),
         (good.replace("parameter", "parametre"), "not understood"),
@@ -1109,4 +1109,206 @@ fn a_seeded_family_of_shells_always_splits_the_volume_of_the_input() {
         assert!(vo >= 60 * MM3, "case {case}");
         assert!(vi <= 60 * MM3, "case {case}");
     }
+}
+
+// ----- the free attributes of a node (version 2 of the text) -----
+
+fn sheet_settings() -> SheetSettings {
+    SheetSettings::defaults()
+}
+
+#[test]
+fn a_history_with_a_free_attribute_is_version_two_and_one_without_stays_as_it_was() {
+    let c = cfg();
+    let s = sheet_settings();
+    let mut d = plate();
+    let plain = d.to_bytes();
+    assert_eq!(d.version(), 1);
+    assert!(!d.has_attrs());
+    assert!(plain.starts_with(b"history 1\n"));
+    d.set_attr(id(10), "partno", "A-100", &s).unwrap();
+    d.set_attr(id(10), "finish", "anodised black", &s).unwrap();
+    // a parameter is a node too
+    d.set_attr(id(1), "note", "the width of the plate", &s)
+        .unwrap();
+    assert_eq!(d.version(), 2);
+    assert!(d.has_attrs());
+    let bytes = d.to_bytes();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(text.starts_with("history 2\ntip "), "{text}");
+    assert!(
+        text.contains("\nattr finish anodised black\nattr partno A-100\n"),
+        "{text}"
+    );
+    let back = FeatureDag::from_bytes(&bytes, HistorySettings::defaults(), &c).unwrap();
+    assert_eq!(back.to_bytes(), bytes);
+    assert_eq!(back.attr(id(10), "partno"), Some("A-100"));
+    assert_eq!(back.attrs(id(10)).unwrap().len(), 2);
+    assert_eq!(back.attr(id(1), "note"), Some("the width of the plate"));
+    assert_eq!(back.attr(id(11), "partno"), None);
+    assert!(back.attrs(id(99)).is_none());
+    assert_eq!(back.nodes(), d.nodes());
+    // taking them all away writes the text it had before
+    d.remove_attr(id(10), "partno").unwrap();
+    d.remove_attr(id(10), "finish").unwrap();
+    d.remove_attr(id(1), "note").unwrap();
+    assert_eq!(d.version(), 1);
+    assert_eq!(d.to_bytes(), plain);
+    assert_eq!(
+        d.remove_attr(id(10), "partno").unwrap_err().code(),
+        "PHOENIX-CAD-014"
+    );
+    assert_eq!(
+        d.remove_attr(id(99), "partno").unwrap_err().code(),
+        "PHOENIX-CAD-014"
+    );
+    // the history of a project with them is a domain like any other
+    let mut doc = Document::new();
+    let mut with = plate();
+    with.set_attr(id(10), "partno", "A-100", &s).unwrap();
+    doc.set_history(&with).unwrap();
+    let opened = Document::open(&doc.to_bytes(), 1 << 20, &[HISTORY_DOMAIN]).unwrap();
+    assert!(!opened.read_only);
+    let again = opened
+        .document
+        .history(HistorySettings::defaults(), &c)
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.attr(id(10), "partno"), Some("A-100"));
+}
+
+#[test]
+fn the_attributes_of_the_history_keep_the_limits_of_the_sheet() {
+    let s = sheet_settings();
+    let mut d = plate();
+    let code =
+        |d: &mut FeatureDag, k: &str, v: &str| d.set_attr(id(10), k, v, &s).unwrap_err().code();
+    assert_eq!(code(&mut d, "Part", "x"), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, "", "x"), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, "part no", "x"), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, &"k".repeat(25), "x"), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, "k", ""), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, "k", " x"), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, "k", "a\nb"), "PHOENIX-CAD-063");
+    assert_eq!(code(&mut d, "k", &"v".repeat(81)), "PHOENIX-CAD-063");
+    assert!(!d.has_attrs());
+    // there is no such node
+    assert_eq!(
+        d.set_attr(id(99), "k", "v", &s).unwrap_err().code(),
+        "PHOENIX-CAD-014"
+    );
+    // the most attributes of a node, and a node has its own count
+    let two = SheetSettings::with_user_config("[sheet]\nattr.max_per_node = 2\n").unwrap();
+    d.set_attr(id(10), "a", "1", &two).unwrap();
+    d.set_attr(id(10), "b", "1", &two).unwrap();
+    d.set_attr(id(10), "b", "2", &two).unwrap();
+    assert_eq!(
+        d.set_attr(id(10), "c", "1", &two).unwrap_err().code(),
+        "PHOENIX-CAD-063"
+    );
+    d.set_attr(id(11), "a", "1", &two).unwrap();
+    assert_eq!(d.attr(id(10), "b"), Some("2"));
+    // the whole history can be checked against other limits
+    assert!(d.validate_attrs(&two).is_ok());
+    let one = SheetSettings::with_user_config("[sheet]\nattr.max_per_node = 1\n").unwrap();
+    assert_eq!(
+        d.validate_attrs(&one).unwrap_err().code(),
+        "PHOENIX-CAD-063"
+    );
+    let ascii = SheetSettings::with_user_config("[sheet]\nattr.value_charset = ascii\n").unwrap();
+    d.set_attr(id(12), "diameter", "\u{d8}20", &s).unwrap();
+    assert!(d.validate_attrs(&s).is_ok());
+    assert_eq!(
+        d.validate_attrs(&ascii).unwrap_err().code(),
+        "PHOENIX-CAD-063"
+    );
+}
+
+#[test]
+fn a_history_text_with_a_bad_attribute_line_is_refused_with_its_line() {
+    let c = cfg();
+    let s = sheet_settings();
+    let mut d = plate();
+    d.set_attr(id(10), "partno", "A-100", &s).unwrap();
+    d.set_attr(id(10), "zeta", "z", &s).unwrap();
+    let good = String::from_utf8(d.to_bytes()).unwrap();
+    let parse = |t: &str| FeatureDag::from_bytes(t.as_bytes(), HistorySettings::defaults(), &c);
+    assert!(parse(&good).is_ok());
+    let line = "attr partno A-100\n";
+    assert!(good.contains(line));
+    let swapped = good.replacen(
+        "attr partno A-100\nattr zeta z\n",
+        "attr zeta z\nattr partno A-100\n",
+        1,
+    );
+    let long_key = format!("attr {} v\n", "k".repeat(65));
+    let long_value = format!("attr partno {}\n", "v".repeat(1001));
+    let cases: Vec<(String, &str)> = vec![
+        (
+            good.replacen(line, "attr partno A-100\nattr partno B\n", 1),
+            "given twice",
+        ),
+        (good.replacen(line, "attr partno\n", 1), "key and a value"),
+        (good.replacen(line, "attr partno A-100 \n", 1), "not valid"),
+        (good.replacen(line, "attr partno  A-100\n", 1), "not valid"),
+        (good.replacen(line, &long_key, 1), "not valid"),
+        (good.replacen(line, &long_value, 1), "not valid"),
+        (
+            good.replacen(line, "attr part\u{f8} A-100\n", 1),
+            "not valid",
+        ),
+        (
+            good.replacen(line, "attr partno A\u{1}100\n", 1),
+            "control character",
+        ),
+        (swapped, "canonical"),
+        (
+            good.replacen(line, "x-keep 1\nattr partno A-100\n", 1),
+            "after a line to keep",
+        ),
+        (good.replacen("history 2", "history 1", 1), "version 2"),
+        (
+            String::from_utf8(plate().to_bytes())
+                .unwrap()
+                .replacen("history 1", "history 2", 1),
+            "canonical",
+        ),
+        ("history 2\nattr k v\n".to_string(), "before any node"),
+        ("history 3\n".to_string(), "first line"),
+    ];
+    for (text, part) in cases {
+        let e = parse(&text).unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-051", "{text:?}: {e}");
+        assert!(e.to_string().contains(part), "{text:?}: {e}");
+    }
+    // the node of an attribute that is a parameter is read too
+    let a = id(1).to_string();
+    let on_parameter = format!("history 2\nparameter {a} width 40 mm\nattr note wide\n");
+    let read = parse(&on_parameter).unwrap();
+    assert_eq!(read.attr(id(1), "note"), Some("wide"));
+    assert_eq!(read.to_bytes(), on_parameter.as_bytes());
+}
+
+#[test]
+fn attributes_do_not_change_what_is_built_and_go_away_with_their_node() {
+    let c = cfg();
+    let s = sheet_settings();
+    let mut with = plate();
+    with.set_attr(id(10), "partno", "A-100", &s).unwrap();
+    let mut without = plate();
+    let a = with.rebuild(&c).unwrap();
+    let b = without.rebuild(&c).unwrap();
+    assert!(a.is_clean(), "{a:?}");
+    assert_eq!((a.computed(), a.reused()), (b.computed(), b.reused()));
+    assert_eq!(with.result(), without.result());
+    // changing only an attribute builds nothing again
+    with.set_attr(id(10), "partno", "A-101", &s).unwrap();
+    let r = with.rebuild(&c).unwrap();
+    assert_eq!((r.computed(), r.reused()), (0, 6));
+    // the node and its attributes go together
+    with.set_attr(id(12), "partno", "Z-1", &s).unwrap();
+    with.remove(id(12), &c).unwrap();
+    assert!(with.attrs(id(12)).is_none());
+    assert_eq!(with.attr(id(12), "partno"), None);
+    assert_eq!(with.attr(id(10), "partno"), Some("A-101"));
 }

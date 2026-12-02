@@ -49,6 +49,13 @@ pub const HARD_MAX_EXPONENT: u32 = 1024;
 /// The most digits of a number written in an expression.
 const MAX_DIGITS: u32 = 18;
 
+/// How many parts a plain number is kept in by a variable: billionths, like a length in
+/// nanometres and an angle in nano-degrees.
+pub const NUMBER_SCALE: i64 = 1_000_000_000;
+
+/// The largest absolute value of a plain number a variable keeps, in billionths (a million).
+pub const NUMBER_LIMIT_NANO: i64 = 1_000_000_000_000_000;
+
 /// The hard limits of the language, read from the settings file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExprLimits {
@@ -389,6 +396,52 @@ impl Value {
                 pos,
                 format!(
                     "a length was expected but the result is a {}",
+                    other.kind_name()
+                ),
+            )),
+        }
+    }
+
+    /// The value as a plain number in billionths, rounded half away from zero. A value that is not
+    /// a number, or is outside the range a variable can hold, is refused; `pos` is where the error
+    /// is reported.
+    pub fn to_number_nano(self, pos: usize) -> Result<i64, CadError> {
+        match self {
+            Value::Number(r) => {
+                let scaled = r
+                    .times(Rat::int(i128::from(NUMBER_SCALE)))
+                    .ok_or_else(|| overflow(pos))?;
+                let n = scaled.round_int().ok_or_else(|| overflow(pos))?;
+                let n = i64::try_from(n).map_err(|_| overflow(pos))?;
+                if n > -NUMBER_LIMIT_NANO && n < NUMBER_LIMIT_NANO {
+                    Ok(n)
+                } else {
+                    Err(CadError::ValueOutOfRange("number"))
+                }
+            }
+            other => Err(failure(
+                pos,
+                format!(
+                    "a number was expected but the result is a {}",
+                    other.kind_name()
+                ),
+            )),
+        }
+    }
+
+    /// The value as an [`Angle`], rounded half away from zero to the nano-degree. A value that is
+    /// not an angle, or is outside the range of angles, is refused; `pos` is where the error is
+    /// reported.
+    pub fn to_angle(self, pos: usize) -> Result<Angle, CadError> {
+        match self {
+            Value::Angle(r) => {
+                let nd = r.round_int().ok_or_else(|| overflow(pos))?;
+                Angle::new(i64::try_from(nd).map_err(|_| overflow(pos))?)
+            }
+            other => Err(failure(
+                pos,
+                format!(
+                    "an angle was expected but the result is a {}",
                     other.kind_name()
                 ),
             )),

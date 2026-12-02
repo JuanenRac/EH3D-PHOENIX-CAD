@@ -94,7 +94,7 @@ Anything else is refused with a message that says why and where. A length times 
 
 ## Names
 
-A name in an expression is looked up in this order: the parameters of the enclosure (`inner_length`, `inner_width`, `inner_height`, `wall`, `floor`, `lid`, `edge_margin`, `min_web`), then the variables, then the constants. A parameter that has no definition has its base value. A name that is none of them is refused with `PHOENIX-CAD-014` and the column.
+A name in an expression is looked up in this order: the parameters of the enclosure (`inner_length`, `inner_width`, `inner_height`, `wall`, `floor`, `lid`, `edge_margin`, `min_web`), then the variables, then the constants. A variable holds a length, a plain number or an angle, and a name that holds a number or an angle is that kind in the expression: `wall = 2 mm * turns` with `turns = 3`, or `inner_height = 20 mm * (slope / 30 deg)` with `slope = 60 deg`. A parameter is a length, so a variable of another kind can be used in its formula but cannot be the parameter itself, and a formula that ends in a number or an angle is refused with `PHOENIX-CAD-024`. A parameter that has no definition has its base value. A name that is none of them is refused with `PHOENIX-CAD-014` and the column.
 
 A parameter that is named by an expression gives the length it has after rounding, the one the enclosure uses: if `wall` is `10 mm / 3` (3 333 333 nm), then `wall * 3` is 9 999 999 nm.
 
@@ -152,4 +152,4 @@ min_web      = clamp(wall, 1.2 mm, 3 mm)
 
 ## In the project file
 
-The parameters are written in the critical domain `mechanical-parameters`: a header line, the eight base values in nanometres, the variables and one line for each defined parameter (`param wall expr 5 * nozzle`). An expression is written in its canonical form: the parentheses that are needed and a space around each operator, so reading it again gives the same expression. A file without the domain opens as before; a program that does not know the domain opens the file read-only.
+The parameters are written in the critical domain `mechanical-parameters`: a header line, the eight base values in nanometres, the variables and one line for each defined parameter (`param wall expr 5 * nozzle`). An expression is written in its canonical form: the parentheses that are needed and a space around each operator, so reading it again gives the same expression. A file without the domain opens as before; a program that does not know the domain opens the file read-only. A variable that holds a number or an angle is written as `variable NAME number BILLIONTHS` or `variable NAME angle NANODEGREES` and makes the text `parameters 2` and the domain `mechanical` version 7 (see [PROJECT_DOMAIN.md](PROJECT_DOMAIN.md)); a project with lengths only is written as before.

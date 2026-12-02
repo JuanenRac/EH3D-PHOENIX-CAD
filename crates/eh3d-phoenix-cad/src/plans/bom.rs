@@ -184,7 +184,14 @@ impl Plan {
                     attrs: s
                         .bom_attr_columns
                         .iter()
-                        .map(|k| self.attr(*id, k).unwrap_or_default().to_string())
+                        .map(|k| {
+                            // the history is where the attributes live; the drawing still holds
+                            // the ones of a project that was saved before they moved
+                            dag.attr(*id, k)
+                                .or_else(|| self.attr(*id, k))
+                                .unwrap_or_default()
+                                .to_string()
+                        })
                         .collect(),
                 }
             })
