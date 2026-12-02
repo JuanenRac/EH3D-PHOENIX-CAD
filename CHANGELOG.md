@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The tangent and the inverse trigonometric functions in expressions:** `tan(a)`, `asin(n)`, `acos(n)`, `atan(n)` and `atan2(y, x)` join `sin` and `cos`, so a parameter can follow an angle (`inner_height / tan(30 deg)`, `atan2(dy, dx)`). They use integers only: the tangent is the sine of the table over its cosine, and an angle is found to the nearest nano-degree, so `asin(1 / 2)` is exactly 30 degrees. The tangent of 90 degrees, a sine or cosine outside -1 to 1 and `atan2(0, 0)` are refused with `PHOENIX-CAD-024`. A project that uses them needs this version to open.
+
 - **Mesh files of a history with no T-junction:** the STL, OBJ, 3MF, PLY and OFF files of a solid of the history left an edge open to a strict reader wherever the corner of one rectangle fell inside an edge of another (a post on a plate, for instance). Such a rectangle is now written as a fan of triangles round its middle that uses every corner on its edges. These files have more triangles than before, which the limit `mesh.max_triangles` counts; a plain box is written as before. Solids that only touch along an edge or at a corner still share it between more than two triangles. No slicer has opened a file.
 
 - **A PDF sheet in Japanese or Chinese no longer shows question marks for the words of the program:** the font of the PDF has no such glyph, so the title block and the legend are written in English there. Text typed by a person in those writings is still shown as question marks; the SVG and DXF sheets are unchanged.

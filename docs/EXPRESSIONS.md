@@ -85,6 +85,11 @@ Anything else is refused with a message that says why and where. A length times 
 | `hypot(a, b)` | the hypotenuse of two lengths, rounded to the nearest nanometre like the rest of the library |
 | `sin(a)` | the sine of an angle, from the integer table of `units`: a number with nine decimals |
 | `cos(a)` | the cosine of an angle, the same table |
+| `tan(a)` | the tangent of an angle, the sine of the table over its cosine, as an exact fraction; the tangent of 90 or 270 degrees (a cosine of zero) is an error |
+| `asin(n)` | the angle from -90 to 90 degrees whose sine is the number `n`, which must be from -1 to 1; it is the nearest nano-degree (an exact ratio such as `1 / 2` gives exactly 30 degrees) |
+| `acos(n)` | the angle from 0 to 180 degrees whose cosine is the number `n`, which must be from -1 to 1 |
+| `atan(n)` | the angle between -90 and 90 degrees (both excluded) whose tangent is the number `n` |
+| `atan2(y, x)` | the direction of the point `(x, y)` from the positive side of the x axis, from -180 degrees (excluded) to 180 degrees (included); both arguments are numbers or both are lengths, and `atan2(0, 0)` is an error |
 | `if(condition, a, b)` | `a` when the condition is true, `b` when it is false |
 
 ## Names
