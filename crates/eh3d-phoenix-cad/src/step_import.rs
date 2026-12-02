@@ -4,16 +4,20 @@
 //! `FACETED_BREP`) and gives the triangles of each one, as the readers of the other interchange
 //! formats do. It reads what a turned or milled part is mostly made of: planes (`PLANE`),
 //! cylinders (`CYLINDRICAL_SURFACE`), cones (`CONICAL_SURFACE`) and spheres
-//! (`SPHERICAL_SURFACE`, as a cap, a belt or a whole ball) bounded by loops of straight
+//! (`SPHERICAL_SURFACE`, as a cap, a belt or a whole ball) and whole tori (`TOROIDAL_SURFACE`) bounded by loops of straight
 //! edges (`LINE`) and arcs of circles (`CIRCLE`) or by a `POLY_LOOP`, with holes in the planes as
 //! further bounds and with the voids of a `BREP_WITH_VOIDS`. The unit of the file (millimetre,
 //! centimetre, metre, micron or inch) is read from its length unit and every coordinate is rounded
 //! to a whole nanometre. A curve becomes straight pieces (`mesh.step_segments_per_turn` for each
 //! whole turn), so a curved face is flat pieces and its volume is that of the pieces; which shapes
 //! of a curved face are read is told in the module `step_curved`.
+//! A whole ball or a whole torus (one face, bounded by one vertex of the surface, the seam of the
+//! ball or the four seam edges of the torus) is only read when the sense of the face and of the
+//! shell put the material inside; the other side is refused with `PHOENIX-CAD-070` (see the module
+//! `step_round`, which also gives the exact volume, centre of mass and inertia of such a solid).
 //!
 //! Everything else is refused, in order, with the number and the name of the first entity that
-//! cannot be read: a face on a torus, a surface of revolution or of linear extrusion or
+//! cannot be read: a part of a torus, a surface of revolution or of linear extrusion or
 //! a B-spline surface, an edge on an ellipse or a B-spline curve, an open shell, and the solids
 //! that are not a boundary representation. Nothing is guessed and nothing is left out, so a file
 //! that is read is the whole of what it holds.
@@ -23,7 +27,7 @@
 //! `mesh.step_max_faces` and `mesh.max_triangles`), and a file that goes over a limit is refused
 //! before the rest of it is looked at.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -31,6 +35,7 @@ use crate::config::MeshSettings;
 use crate::interchange::Body;
 use crate::mesh::{Builder, Loop, Mesh, Role, P3};
 use crate::step_curved::{self, Corner, Frame, ON_NM};
+use crate::step_round::{self, ExactSolid, Round, RoundShape};
 
 /// The limits of a STEP file that is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -457,6 +462,39 @@ struct Reader<'a> {
     /// The corners that the edges may still give: a file cannot ask for more than its triangles
     /// could use, however often it names an edge.
     corners_left: Cell<usize>,
+    /// The whole ball or torus that the last face read was, for the exact values of a solid that
+    /// is nothing else.
+    round: RefCell<Option<Round>>,
+}
+
+/// Which side of its faces the material of a shell lies on, as the shell says.
+#[derive(Debug, Clone, Copy)]
+struct Side {
+    /// The shell is the outer one of a solid (not a void).
+    outer: bool,
+    /// The shell is an `ORIENTED_CLOSED_SHELL` turned round (`.F.`).
+    reversed: bool,
+    /// Whether the sense of the face and of the shell are both said as `.T.` or `.F.`.
+    known: bool,
+}
+
+/// Whether the normal of a whole ball or torus points away from its material, as the outer shell of
+/// a solid needs, or the file leaves the side undecided or on the wrong side (refused).
+fn check_side(what: &str, sense: bool, side: Side) -> Result<(), String> {
+    if !side.known {
+        return Err(step_round::side_refused(&format!(
+            "the sense of the face or of the shell is not said as .T. or .F., so the side of the material of the {what} is not known"
+        )));
+    }
+    let away = sense != side.reversed;
+    if side.outer && !away {
+        return Err(step_round::side_refused(&format!(
+            "the normal of the face turns towards the inside of the {what} (the sense of the face is {} and the shell is {}), so the material of the solid would lie outside it, without end; the file may be turned inside out, and that is not guessed",
+            if sense { ".T." } else { ".F." },
+            if side.reversed { "reversed" } else { "not reversed" }
+        )));
+    }
+    Ok(())
 }
 
 /// The names of the surfaces, curves and solids that are known and are not read, for the messages.
@@ -574,6 +612,53 @@ impl Reader<'_> {
         let e = self.typed(id, &["VERTEX_POINT"])?;
         let p = Self::reference(&e.args, 1, id, "VERTEX_POINT")?;
         self.point_nm(p)
+    }
+
+    /// Whether an argument says `.T.` or `.F.`.
+    fn said(args: &[Arg], at: usize) -> bool {
+        matches!(args.get(at), Some(Arg::Enum(f)) if f == "T" || f == "F")
+    }
+
+    /// The point of a loop that is a single vertex (`VERTEX_LOOP`), or `None` for any other loop.
+    fn vertex_loop(&self, id: usize) -> Result<Option<P3>, String> {
+        let e = self.entity(id)?;
+        if e.name != "VERTEX_LOOP" {
+            return Ok(None);
+        }
+        let v = Self::reference(&e.args, 1, id, "VERTEX_LOOP")?;
+        self.vertex(v).map(Some)
+    }
+
+    /// The name of the curve of an edge, looking through a `SURFACE_CURVE` to the curve in space.
+    fn curve_name(&self, edge: usize) -> Result<String, String> {
+        let ee = self.typed(edge, &["EDGE_CURVE"])?;
+        let curve = Self::reference(&ee.args, 3, edge, "EDGE_CURVE")?;
+        let c = self.entity(curve)?;
+        if matches!(
+            c.name.as_str(),
+            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
+        ) {
+            let inner = Self::reference(&c.args, 1, curve, &c.name)?;
+            return Ok(self.entity(inner)?.name.clone());
+        }
+        Ok(c.name.clone())
+    }
+
+    /// The edges of an `EDGE_LOOP` as the edge and whether it is walked the way it runs.
+    fn loop_edges(&self, id: usize) -> Result<Vec<(usize, bool)>, String> {
+        let e = self.typed(id, &["EDGE_LOOP"])?;
+        let mut out = Vec::new();
+        for o in Self::references(&e.args, 1, id, "EDGE_LOOP")? {
+            let oe = self.typed(o, &["ORIENTED_EDGE"])?;
+            let edge = Self::reference(&oe.args, 3, o, "ORIENTED_EDGE")?;
+            if !Self::said(&oe.args, 4) {
+                return Err(format!(
+                    "#{o}: the edge is not said to be walked as .T. or .F."
+                ));
+            }
+            out.push((edge, Self::flag(&oe.args, 4)));
+        }
+        Ok(out)
     }
 
     /// The corners of a loop in the order it is walked.
@@ -714,7 +799,7 @@ impl Reader<'_> {
             };
             return Err(format!(
                 "#{face}: the face lies on {kind} (#{surface}), and only planes, cylinders, \
-                 cones and spheres are read"
+                 cones, spheres and whole tori are read"
             ));
         }
         let placement = Self::reference(&e.args, 1, surface, "PLANE")?;
@@ -746,6 +831,7 @@ fn add_face(
     id: usize,
     faces_seen: &mut usize,
     limits: &StepLimits,
+    side: Side,
 ) -> Result<(), String> {
     *faces_seen += 1;
     if *faces_seen > limits.max_faces {
@@ -772,8 +858,16 @@ fn add_face(
             return add_curved_face(r, b, id, s, &bounds, sense)
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
+        let side = Side {
+            known: side.known && Reader::said(&e.args, 3),
+            ..side
+        };
         if kind == "SPHERICAL_SURFACE" {
-            return add_sphere_face(r, b, id, s, &bounds, sense)
+            return add_sphere_face(r, b, id, s, &bounds, sense, side)
+                .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
+        }
+        if kind == "TOROIDAL_SURFACE" {
+            return add_torus_face(r, b, id, s, &bounds, sense, side)
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
     }
@@ -907,6 +1001,7 @@ fn add_sphere_face(
     surface: usize,
     bounds: &[usize],
     sense: bool,
+    side: Side,
 ) -> Result<(), String> {
     let e = r.entity(surface)?;
     let placement = Reader::reference(&e.args, 1, surface, &e.name)?;
@@ -915,6 +1010,21 @@ fn add_sphere_face(
         return Err(format!("#{surface}: the sphere has no radius"));
     }
     let frame = r.frame(placement)?;
+    // a face whose only bound is one vertex is the whole sphere but for that point
+    if let [bound] = bounds {
+        let be = r.typed(*bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
+        let l = Reader::reference(&be.args, 1, *bound, &be.name)?;
+        if let Some(p) = r.vertex_loop(l)? {
+            let (angle, radial, height) = frame.coordinates(p);
+            if (radial.hypot(height) - radius).abs() > ON_NM {
+                return Err(step_round::round_refused(
+                    "the vertex that is the only bound is not on the sphere, so the bound does not say that the face is the whole sphere",
+                ));
+            }
+            let start = if radial > ON_NM { angle } else { 0.0 };
+            return whole_ball(r, b, &frame, radius, start, sense, side);
+        }
+    }
     let mut loops: Vec<Vec<Corner>> = Vec::with_capacity(bounds.len());
     let mut places: Vec<Vec<P3>> = Vec::with_capacity(bounds.len());
     for &bound in bounds {
@@ -948,14 +1058,7 @@ fn add_sphere_face(
     // a ball: the face has no bound but its seam, a half circle from one pole to the other that
     // is walked there and back
     if let Some(start) = step_curved::whole_sphere(&loops, radius) {
-        let triangles =
-            step_curved::sphere_whole(&frame, radius, start, r.segments, &mut |p| b.vertex(p));
-        for [one, two, three] in triangles {
-            // the pieces face away from the centre; a face of the other sense faces towards it
-            let (two, three) = if sense { (two, three) } else { (three, two) };
-            b.triangle(one, two, three).map_err(|e| e.to_string())?;
-        }
-        return Ok(());
+        return whole_ball(r, b, &frame, radius, start, sense, side);
     }
     for (corners, points) in loops.iter_mut().zip(&places) {
         for (corner, &p) in corners.iter_mut().zip(points) {
@@ -979,6 +1082,170 @@ fn add_sphere_face(
     Ok(())
 }
 
+/// Adds the triangles of a whole ball, if the sense of its face and of its shell put the material
+/// inside it.
+fn whole_ball(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    frame: &Frame,
+    radius: f64,
+    start: f64,
+    sense: bool,
+    side: Side,
+) -> Result<(), String> {
+    check_side("sphere", sense, side)?;
+    let triangles =
+        step_curved::sphere_whole(frame, radius, start, r.segments, &mut |p| b.vertex(p));
+    for [one, two, three] in triangles {
+        b.triangle(one, two, three).map_err(|e| e.to_string())?;
+    }
+    *r.round.borrow_mut() = Some(Round {
+        frame: *frame,
+        shape: RoundShape::Ball { radius_nm: radius },
+    });
+    Ok(())
+}
+
+/// The first corner of the four seam edges of a whole torus, checked: the loop walks one circle
+/// round the axis and one circle round the tube, then each backwards (`a b a' b'`), and every
+/// corner lies on the torus.
+fn torus_seam(
+    r: &Reader<'_>,
+    frame: &Frame,
+    (major, minor): (f64, f64),
+    l: usize,
+) -> Result<P3, String> {
+    let edges = r.loop_edges(l).map_err(|e| step_round::round_refused(&e))?;
+    let &[(a, fa), (c, fc), (a2, fa2), (c2, fc2)] = edges.as_slice() else {
+        return Err(step_round::round_refused(&format!(
+            "the bound has {} edges and only the four seam edges of a whole torus are read, so a part of a torus is refused (it has two sides that the file does not tell apart)",
+            edges.len()
+        )));
+    };
+    if a != a2 || c != c2 || a == c || fa == fa2 || fc == fc2 {
+        return Err(step_round::round_refused(
+            "the four edges of the bound are not the two seams of a torus, each walked there and back (a, b, a reversed, b reversed)",
+        ));
+    }
+    let (mut round_axis, mut round_tube) = (false, false);
+    for edge in [a, c] {
+        let curve = r
+            .curve_name(edge)
+            .map_err(|e| step_round::round_refused(&e))?;
+        if curve != "CIRCLE" {
+            return Err(step_round::round_refused(&format!(
+                "#{edge}: a seam of the torus lies on {}, and only circles are read",
+                if curve.is_empty() {
+                    "a curve"
+                } else {
+                    curve.as_str()
+                }
+            )));
+        }
+        let points = r.edge_points(edge)?;
+        let (mut level, mut meridian) = (true, true);
+        let Some(&begin) = points.first() else {
+            return Err(step_round::round_refused("a seam edge has no corners"));
+        };
+        let (angle0, radial0, height0) = frame.coordinates(begin);
+        for p in &points {
+            let (angle, radial, height) = frame.coordinates(*p);
+            if !step_round::on_torus(radial, height, major, minor) {
+                return Err(step_round::round_refused(&format!(
+                    "#{edge}: a corner of a seam is not on the torus"
+                )));
+            }
+            level &= (height - height0).abs() <= ON_NM && (radial - radial0).abs() <= ON_NM;
+            let apart = (angle - angle0).rem_euclid(TAU);
+            meridian &= apart.min(TAU - apart) * radial <= ON_NM;
+        }
+        match (level, meridian) {
+            (true, false) => round_axis = true,
+            (false, true) => round_tube = true,
+            _ => {
+                return Err(step_round::round_refused(&format!(
+                    "#{edge}: a seam of the torus is neither a circle round the axis nor a circle round the tube"
+                )))
+            }
+        }
+    }
+    if !round_axis || !round_tube {
+        return Err(step_round::round_refused(
+            "the two seams are both round the axis or both round the tube, so they do not cut the torus open into one piece",
+        ));
+    }
+    // the corners also tell whether the edges meet end to end and close
+    let corners = r.loop_points(l)?;
+    corners
+        .first()
+        .copied()
+        .ok_or_else(|| step_round::round_refused("the bound has no corners"))
+}
+
+/// Adds the triangles of a whole torus (a face on a `TOROIDAL_SURFACE` whose only bound is a vertex
+/// of the surface or its four seam edges) if the sense of its face and of its shell put the
+/// material inside the tube.
+fn add_torus_face(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    id: usize,
+    surface: usize,
+    bounds: &[usize],
+    sense: bool,
+    side: Side,
+) -> Result<(), String> {
+    let e = r.entity(surface)?;
+    let placement = Reader::reference(&e.args, 1, surface, &e.name)?;
+    let major = r.length(&e.args, 2, surface)?;
+    let minor = r.length(&e.args, 3, surface)?;
+    if minor <= ON_NM || major - minor <= ON_NM {
+        return Err(step_round::round_refused(
+            "the torus has no tube or no hole (its minor radius must be positive and smaller than its major radius by more than ten microns), and only such a torus is read",
+        ));
+    }
+    if major + minor > FAR_NM / 2.0 {
+        return Err(step_round::round_refused(
+            "the torus is larger than the files read can place",
+        ));
+    }
+    let frame = r.frame(placement)?;
+    let [bound] = bounds else {
+        return Err(step_round::round_refused(&format!(
+            "the face has {} bounds, and only a torus whose face has the one bound of the whole surface (a vertex on it, or its four seam edges) is read: a part of a torus has two sides that the file does not tell apart",
+            bounds.len()
+        )));
+    };
+    let be = r.typed(*bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
+    let l = Reader::reference(&be.args, 1, *bound, &be.name)?;
+    let first = match r.vertex_loop(l)? {
+        Some(p) => p,
+        None => torus_seam(r, &frame, (major, minor), l)?,
+    };
+    let (angle, radial, height) = frame.coordinates(first);
+    if !step_round::on_torus(radial, height, major, minor) {
+        return Err(step_round::round_refused(
+            "the corner of the bound is not on the torus, so the bound does not say that the face is the whole torus",
+        ));
+    }
+    check_side("torus", sense, side)?;
+    let start = (angle, height.atan2(radial - major));
+    let triangles = step_round::torus_whole(&frame, (major, minor), start, r.segments, &mut |p| {
+        b.vertex(p)
+    });
+    for [one, two, three] in triangles {
+        b.triangle(one, two, three)
+            .map_err(|e| format!("#{id}: {e}"))?;
+    }
+    *r.round.borrow_mut() = Some(Round {
+        frame,
+        shape: RoundShape::Torus {
+            major_nm: major,
+            minor_nm: minor,
+        },
+    });
+    Ok(())
+}
+
 /// The triangles of one shell, turned so that its normals point out of the material (`outward`)
 /// or into a void (`!outward`).
 fn shell_mesh(
@@ -991,7 +1258,14 @@ fn shell_mesh(
 ) -> Result<Mesh, String> {
     let mut id = shell;
     let mut e = r.entity(id)?;
+    let mut side = Side {
+        outer: outward,
+        reversed: false,
+        known: true,
+    };
     if e.name == "ORIENTED_CLOSED_SHELL" {
+        side.reversed = !Reader::flag(&e.args, 3);
+        side.known = Reader::said(&e.args, 3);
         id = Reader::reference(&e.args, 2, id, "ORIENTED_CLOSED_SHELL")?;
         e = r.entity(id)?;
     }
@@ -1017,7 +1291,7 @@ fn shell_mesh(
     }
     let mut builder = Builder::new(*triangles_left);
     for face in faces {
-        add_face(r, &mut builder, face, faces_seen, limits)?;
+        add_face(r, &mut builder, face, faces_seen, limits, side)?;
     }
     let mut mesh = builder.finish();
     *triangles_left = triangles_left.saturating_sub(mesh.triangles.len());
@@ -1043,6 +1317,24 @@ const OTHER_SOLIDS: [&str; 7] = [
 
 /// The solids of a STEP file with the unit read and the limits kept; see the module.
 pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
+    Ok(read_all(text, limits)?
+        .into_iter()
+        .map(|(b, _)| b)
+        .collect())
+}
+
+/// For each solid of `read_step`, in the same order, the exact volume, centre of mass and tensor of
+/// inertia of its round shape when the solid is nothing but a whole ball (`SPHERICAL_SURFACE`) or a
+/// whole torus (`TOROIDAL_SURFACE`) with no voids, and `None` for every other solid. The sides of
+/// the faces are checked as `read_step` checks them, so a file that one refuses the other refuses.
+pub fn read_step_exact(text: &str, limits: &StepLimits) -> Result<Vec<Option<ExactSolid>>, String> {
+    Ok(read_all(text, limits)?
+        .into_iter()
+        .map(|(_, x)| x)
+        .collect())
+}
+
+fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<(Body, Option<ExactSolid>)>, String> {
     if text.len() > limits.max_bytes {
         return Err(format!(
             "the file is larger than the {} KiB that the settings allow",
@@ -1059,6 +1351,7 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
         angle: angle_unit(&map),
         segments: limits.segments_per_turn,
         corners_left: Cell::new(limits.max_triangles.saturating_mul(6).saturating_add(64)),
+        round: RefCell::new(None),
     };
     let solids: Vec<usize> = map
         .iter()
@@ -1085,10 +1378,12 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
                 .to_owned(),
         );
     }
-    let mut bodies: Vec<Body> = Vec::new();
+    let mut bodies: Vec<(Body, Option<ExactSolid>)> = Vec::new();
     let (mut faces_seen, mut triangles_left) = (0usize, limits.max_triangles);
     for id in solids {
         let e = &map[&id];
+        *reader.round.borrow_mut() = None;
+        let faces_before = faces_seen;
         let name = match e.args.first() {
             Some(Arg::Text(t)) if !t.trim().is_empty() => t.trim().to_owned(),
             _ => "solid".to_owned(),
@@ -1118,7 +1413,13 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
                     .map(|t| [t[0] + base, t[1] + base, t[2] + base]),
             );
         }
-        bodies.push((name, mesh));
+        // a solid that is one whole round face, and nothing else, has exact values
+        let exact = if e.name == "MANIFOLD_SOLID_BREP" && faces_seen - faces_before == 1 {
+            reader.round.take().map(|round| round.exact())
+        } else {
+            None
+        };
+        bodies.push(((name, mesh), exact));
     }
     Ok(bodies)
 }
@@ -1762,6 +2063,41 @@ mod tests {
         assert!(
             error.contains("#25") && error.contains("not read"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn a_whole_sphere_whose_normal_turns_inward_has_its_material_outside_and_is_refused() {
+        // the sense of the face is .F. and the shell is not reversed: the material lies outside
+        let error = read_step(&ball_file("(0.,0.,-5.)", ".F."), &limits()).unwrap_err();
+        assert!(
+            error.contains("#25") && error.contains("[PHOENIX-CAD-070]"),
+            "{error}"
+        );
+        // the shell reversed puts the material back inside
+        let reversed = ball_file("(0.,0.,-5.)", ".F.").replace(
+            "#27=MANIFOLD_SOLID_BREP('ball',#26);",
+            "#28=ORIENTED_CLOSED_SHELL('',*,#26,.F.);\n#27=MANIFOLD_SOLID_BREP('ball',#28);",
+        );
+        let bodies = read_step(&reversed, &limits()).unwrap();
+        assert!(bodies[0].1.check_closed().is_ok());
+        assert!(volume_mm3(&bodies) > 0.0);
+    }
+
+    #[test]
+    fn a_hemisphere_is_read_closed_with_half_the_volume_and_has_no_exact_values_of_a_ball() {
+        let pi = std::f64::consts::PI;
+        let text = cap_file(5.0, 0.0, false);
+        let bodies = read_step(&text, &limits()).unwrap();
+        assert!(bodies[0].1.check_closed().is_ok());
+        let half = 2.0 * pi * 125.0 / 3.0;
+        let got = volume_mm3(&bodies);
+        assert!(got < half && got > 0.97 * half, "{got} against {half}");
+        // the exact values are for a solid that is one whole round face and nothing else
+        assert_eq!(read_step_exact(&text, &limits()).unwrap(), vec![None]);
+        assert_eq!(
+            read_step_exact(&sphere_file("dome"), &limits()).unwrap(),
+            vec![None]
         );
     }
 
