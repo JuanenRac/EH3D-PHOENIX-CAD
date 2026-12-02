@@ -746,6 +746,36 @@ impl Enclosure {
         }
     }
 
+    /// The spread (see [`Piece`]) of a slot of the given length and width along its length and
+    /// across it. The slot is a rectangle of sides `2a` and `2r` (`2r` the width, `2a` the length
+    /// less the width) with a half circle of radius `r` at each end, so about its centre the sum
+    /// of `x^2` over the area is `4/3 r a^3 + pi r^4 / 4 + 8/3 a r^3 + pi a^2 r^2` along the
+    /// length and `4/3 a r^3 + pi r^4 / 4` across it, and the area is `4 a r + pi r^2`; the
+    /// spread is 192 times the quotient. It is worked out in floating point (only sums, products
+    /// and one quotient, the same on every machine) and rounded to the unit of the square of a half
+    /// nanometre, which is far under what a figure of the moments can show. `None` when the slot is
+    /// shorter than it is wide, has no width or the numbers are too large for the sums.
+    fn slot_spreads(length: i128, width: i128) -> Option<(i128, i128)> {
+        if width <= 0 || length < width || length > 1 << 60 {
+            return None;
+        }
+        let r = width as f64 / 2.0;
+        let a = (length - width) as f64 / 2.0;
+        let (r2, a2) = (r * r, a * a);
+        let area = 4.0 * a * r + std::f64::consts::PI * r2;
+        let along = 4.0 / 3.0 * r * a2 * a
+            + std::f64::consts::PI * r2 * r2 / 4.0
+            + 8.0 / 3.0 * a * r2 * r
+            + std::f64::consts::PI * a2 * r2;
+        let across = 4.0 / 3.0 * a * r2 * r + std::f64::consts::PI * r2 * r2 / 4.0;
+        let (along, across) = (192.0 * along / area, 192.0 * across / area);
+        let limit = 1e36;
+        if !(along.is_finite() && across.is_finite() && along < limit && across < limit) {
+            return None;
+        }
+        Some((along.round() as i128, across.round() as i128))
+    }
+
     /// A cone cut off that starts on the face of `place` with the diameter `wide` and narrows to
     /// `narrow` after `depth` nanometres into the material, with its own centre and its exact
     /// variances: along the axis the centre lies `depth (w^2 + 2 w n + 3 n^2) / (4 (w^2 + w n +
@@ -892,11 +922,24 @@ impl Enclosure {
                     let (su, sv) = hole.style.footprint(hole.diameter);
                     pieces.push(Self::hole_piece(&place, true, n(t), whole, (su, sv), false));
                 }
-                HoleStyle::Oval { .. } => {
-                    // approximated: the slot is taken as the rectangle that holds it
+                HoleStyle::Oval { length, vertical } => {
+                    // a slot is a rectangle between two half circles: its own variances along and
+                    // across it; if they cannot be worked out it is taken as the rectangle that
+                    // holds it and the figure says it is not exact
                     let (su, sv) = hole.style.footprint(hole.diameter);
-                    pieces.push(Self::hole_piece(&place, true, n(t), whole, (su, sv), false));
-                    exact = false;
+                    let mut piece = Self::hole_piece(&place, true, n(t), whole, (su, sv), false);
+                    if let Some((along, across)) = Self::slot_spreads(n(length), d) {
+                        let (spread_u, spread_v) = if vertical {
+                            (across, along)
+                        } else {
+                            (along, across)
+                        };
+                        piece.spread[place.across[0].0] = spread_u;
+                        piece.spread[place.across[1].0] = spread_v;
+                    } else {
+                        exact = false;
+                    }
+                    pieces.push(piece);
                 }
             }
         }
@@ -1004,10 +1047,11 @@ impl Enclosure {
     /// with the recess of a counterbore), so that every part is a box, a cylinder or a cone cut
     /// off whose moments are exact. Some things are left out or approximated, and then `exact` is
     /// false: the treatment of the edges is not taken from the solid (the volume is the one
-    /// without it), a slot is taken as the rectangle that holds it, and a hole that is not wholly
-    /// in the thin part of its face is as long as that part. The countersinks (a cone cut off),
-    /// the posts (a cylinder with its bore and a foot that is a cone cut off), the centring lip (a
-    /// box less a box) and the holes of the lid fixing are part of the solid and exact. The
+    /// without it), and a hole that is not wholly in the thin part of its face is as long as that
+    /// part. The countersinks (a cone cut off), the slots (a rectangle between two half
+    /// circles, with the variances worked out for the whole shape), the posts (a cylinder with its
+    /// bore and a foot that is a cone cut off), the centring lip (a box less a box) and the holes
+    /// of the lid fixing are part of the solid and exact. The
     /// extrusions and pockets of the sketches and the cooling fins are not part of the solid, so a
     /// model that has any of them is never exact.
     pub fn mass_properties(&self, density_kg_m3: u32) -> Result<MassProperties, CadError> {
@@ -1546,12 +1590,106 @@ mod tests {
             4_000_000,
             Face::Front,
         );
+        // a slot is a rectangle between two half circles with its own moments
         let m = props(&slot);
-        assert!(!m.exact);
+        assert!(m.exact);
         // the volume is still the one of the slot
         assert_eq!(m.volume_nm3, slot.material_volume_with_holes().unwrap().nm3);
         // a hole that reaches the floor is as long as the thin part, and the figure says so
         assert!(!props(&with_hole(0, Face::Front, 50, 3, 6)).exact);
+    }
+
+    /// The spread of a slot by summing small squares: `(along, across)`, 192 times the variance.
+    fn slot_by_squares(length: f64, width: f64) -> (f64, f64) {
+        let (r, a) = (width / 2.0, (length - width) / 2.0);
+        let (nx, ny) = (2000, 800);
+        let (mut area, mut sx, mut sy) = (0.0, 0.0, 0.0);
+        for i in 0..nx {
+            let x = (f64::from(i) + 0.5) / f64::from(nx) * length - length / 2.0;
+            for j in 0..ny {
+                let y = (f64::from(j) + 0.5) / f64::from(ny) * width - width / 2.0;
+                let beyond = (x.abs() - a).max(0.0);
+                if beyond * beyond + y * y <= r * r {
+                    area += 1.0;
+                    sx += x * x;
+                    sy += y * y;
+                }
+            }
+        }
+        (192.0 * sx / area, 192.0 * sy / area)
+    }
+
+    #[test]
+    fn the_spread_of_a_slot_is_the_one_of_its_shape() {
+        for (length, width) in [
+            (10_000_000i64, 4_000_000i64),
+            (4_000_000, 4_000_000),
+            (25_000_000, 3_000_000),
+            (6_000_000, 5_000_000),
+        ] {
+            let (along, across) =
+                Enclosure::slot_spreads(i128::from(length), i128::from(width)).unwrap();
+            let (want_along, want_across) = slot_by_squares(length as f64, width as f64);
+            for (got, want) in [(along, want_along), (across, want_across)] {
+                let got = got as f64;
+                assert!(
+                    (got - want).abs() / want < 0.01,
+                    "{length} x {width}: {got} against {want}"
+                );
+            }
+            // the slot is longer than it is wide, so it spreads more along its length
+            assert!(along >= across);
+        }
+        // as long as it is wide it is a circle, whose spread is 12 times the square of its
+        // diameter in both directions
+        let (along, across) = Enclosure::slot_spreads(4_000_000, 4_000_000).unwrap();
+        assert_eq!((along, across), (192_000_000_000_000, 192_000_000_000_000));
+        // no width, shorter than wide, or numbers too large to sum
+        for (length, width) in [(5i128, 0i128), (3, 4), (-1, -2), (i128::MAX, 4)] {
+            assert_eq!(Enclosure::slot_spreads(length, width), None);
+        }
+    }
+
+    #[test]
+    fn a_slot_as_long_as_it_is_wide_has_the_moments_of_a_round_hole_and_a_long_one_does_not() {
+        let round = props(&styled(HoleStyle::Plain, 4_000_000, Face::Front));
+        for vertical in [false, true] {
+            let short = props(&styled(
+                HoleStyle::Oval {
+                    length: Length::new(4_000_000).unwrap(),
+                    vertical,
+                },
+                4_000_000,
+                Face::Front,
+            ));
+            assert!(short.exact);
+            assert_eq!(short.volume_nm3, round.volume_nm3);
+            assert_eq!(short.centre, round.centre);
+            assert_eq!(tensor(&short), tensor(&round));
+        }
+        // a long slot is exact too, and the box is lighter by the slot, so it is not the same
+        // figure as the box with the round hole; along u (X on the front face) and along v (Z)
+        // it is the same slot turned, so the moments swap between the axes
+        let along_u = props(&styled(
+            HoleStyle::Oval {
+                length: mm(10),
+                vertical: false,
+            },
+            4_000_000,
+            Face::Front,
+        ));
+        let along_v = props(&styled(
+            HoleStyle::Oval {
+                length: mm(10),
+                vertical: true,
+            },
+            4_000_000,
+            Face::Front,
+        ));
+        assert!(along_u.exact);
+        assert_eq!(along_u.volume_nm3, along_v.volume_nm3);
+        assert_ne!(tensor(&along_u), tensor(&along_v));
+        assert!(along_u.volume_nm3 < round.volume_nm3);
     }
 
     #[test]
