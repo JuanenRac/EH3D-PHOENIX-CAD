@@ -82,6 +82,17 @@ impl Frame {
             (self.origin[k] + radius * (cosine * self.x[k] + sine * self.y[k])).round() + 0.0
         })
     }
+
+    /// The point at an angle about the axis, a distance from it and a height along it, rounded to
+    /// a whole nanometre.
+    fn point(&self, angle: f64, radial: f64, height: f64) -> P3 {
+        let (sine, cosine) = angle.sin_cos();
+        [0, 1, 2].map(|k| {
+            (self.origin[k] + radial * (cosine * self.x[k] + sine * self.y[k]) + height * self.z[k])
+                .round()
+                + 0.0
+        })
+    }
 }
 
 /// The corners of an arc from `a` to `b` on the circle of a frame: counter-clockwise about the
@@ -396,6 +407,143 @@ pub(crate) fn band(bounds: &[Vec<Corner>], widest: f64) -> Result<Vec<[u32; 3]>,
     zip(&lower, &turned, widest)
 }
 
+const SPHERE_SHAPE: &str = "has a shape that is not read (a cap bounded by one circle about \
+                            the axis of the sphere, or the zone between two such circles)";
+
+fn sphere_shape() -> String {
+    SPHERE_SHAPE.to_owned()
+}
+
+/// The height of a bound whose corners all lie on one circle about the axis of a sphere.
+fn level(bound: &[Corner]) -> Result<f64, String> {
+    let first = bound.first().ok_or_else(sphere_shape)?;
+    for c in bound {
+        if c.angle.is_none() || (c.height - first.height).abs() > ON_NM {
+            return Err(sphere_shape());
+        }
+    }
+    Ok(bound.iter().map(|c| c.height).sum::<f64>() / bound.len() as f64)
+}
+
+/// A ring of new corners on a sphere at the polar angle `theta` (from the axis), one for each
+/// piece of a whole turn, the first at the angle `start`.
+fn sphere_ring(
+    frame: &Frame,
+    radius: f64,
+    (start, theta): (f64, f64),
+    pieces: u32,
+    vertex: &mut dyn FnMut(P3) -> u32,
+) -> Vec<Corner> {
+    let (radial, height) = (radius * theta.sin(), radius * theta.cos());
+    (0..pieces)
+        .map(|i| {
+            let angle = start + TAU * f64::from(i) / f64::from(pieces);
+            Corner {
+                id: vertex(frame.point(angle, radial, height)),
+                angle: Some(angle),
+                height,
+            }
+        })
+        .collect()
+}
+
+/// The triangles of a face on a sphere given by its bounds, counter-clockwise seen from outside
+/// the sphere. The face is a cap bounded by one circle about the axis of the sphere (the side of
+/// the circle that it takes is the one on its left when it is walked with the face outward, or
+/// on its right when the face is `sense == false`) or the zone between two such circles. The
+/// face is cut into rings, a new one for each piece of a whole turn of latitude, whose corners
+/// `vertex` makes; the corners that are not on a circle of the bounds lie on the sphere.
+pub(crate) fn sphere_band(
+    frame: &Frame,
+    radius: f64,
+    bounds: &[Vec<Corner>],
+    sense: bool,
+    segments: u32,
+    widest: f64,
+    vertex: &mut dyn FnMut(P3) -> u32,
+) -> Result<Vec<[u32; 3]>, String> {
+    let pieces = segments.max(3);
+    let polar = |height: f64| (height / radius).clamp(-1.0, 1.0).acos();
+    // how many rings to make between two polar angles
+    let rings_between = |from: f64, to: f64| -> u32 {
+        ((to - from).abs() / (TAU / f64::from(pieces)) - 1.0e-6)
+            .ceil()
+            .max(1.0) as u32
+    };
+    let start = bounds
+        .first()
+        .and_then(|b| b.first())
+        .and_then(|c| c.angle)
+        .ok_or_else(sphere_shape)?;
+    let mut rings: Vec<Vec<Corner>> = Vec::new();
+    // the point where a cap ends, with whether it lies above the rings
+    let mut pole: Option<(u32, bool)> = None;
+    match bounds {
+        [one, two] => {
+            let (a, b) = (level(one)?, level(two)?);
+            if (a - b).abs() <= ON_NM {
+                return Err(sphere_shape());
+            }
+            let (low, high) = if a < b { (one, two) } else { (two, one) };
+            let (from, to) = (polar(a.max(b)), polar(a.min(b)));
+            let count = rings_between(from, to);
+            rings.push(low.clone());
+            for i in 1..count {
+                let theta = to - (to - from) * f64::from(i) / f64::from(count);
+                rings.push(sphere_ring(frame, radius, (start, theta), pieces, vertex));
+            }
+            rings.push(high.clone());
+        }
+        [one] => {
+            let height = level(one)?;
+            if height.abs() >= radius - ON_NM {
+                return Err(sphere_shape());
+            }
+            let counter_clockwise = match turns(&unwrap(one)?) {
+                1 => true,
+                -1 => false,
+                _ => return Err(sphere_shape()),
+            };
+            let north = counter_clockwise == sense;
+            let (from, to) = (polar(height), if north { 0.0 } else { PI });
+            let count = rings_between(from, to);
+            rings.push(one.clone());
+            for i in 1..count {
+                let theta = from + (to - from) * f64::from(i) / f64::from(count);
+                rings.push(sphere_ring(frame, radius, (start, theta), pieces, vertex));
+            }
+            let at = frame.point(0.0, 0.0, if north { radius } else { -radius });
+            pole = Some((vertex(at), north));
+        }
+        _ => return Err(sphere_shape()),
+    }
+    let mut out = Vec::new();
+    for pair in rings.windows(2) {
+        out.extend(band(pair, widest)?);
+    }
+    if let (Some((tip, above)), Some(last)) = (pole, rings.last()) {
+        let chain = ring(unwrap(last)?)?;
+        for w in chain.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if b.u < a.u - SAME || b.u - a.u > widest {
+                return Err(sphere_shape());
+            }
+            if a.id == b.id {
+                continue;
+            }
+            out.push(if above {
+                [a.id, b.id, tip]
+            } else {
+                [b.id, a.id, tip]
+            });
+        }
+    }
+    if out.is_empty() {
+        return Err(sphere_shape());
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -464,6 +612,51 @@ mod tests {
             assert_eq!(sides.values().filter(|&&n| n == 1).count(), 16);
             assert!(sides.values().all(|&n| n <= 2));
         }
+    }
+
+    #[test]
+    fn a_cap_of_a_sphere_is_rings_and_a_fan_and_other_shapes_are_refused() {
+        let f = frame();
+        let radius = 5.0e6;
+        let ring: Vec<Corner> = (0..8).map(|k| at(k, 45.0 * f64::from(k), 3.0e6)).collect();
+        let widest = 2.5 * TAU / 8.0;
+        let mut made: Vec<P3> = Vec::new();
+        let mut vertex = |p: P3| {
+            made.push(p);
+            99 + made.len() as u32
+        };
+        // counter-clockwise about the axis with the face outward: the cap is the one above
+        let cap = std::slice::from_ref(&ring);
+        let out = sphere_band(&f, radius, cap, true, 8, widest, &mut vertex).unwrap();
+        // 53 degrees of latitude in steps of 45: one ring of 8 between the circle and the pole,
+        // so a band of 16 triangles and a fan of 8
+        assert_eq!(out.len(), 16 + 8);
+        assert_eq!(made.len(), 9);
+        assert_eq!(made[8], [0.0, 0.0, radius]);
+        assert!(made[..8].iter().all(|p| p[2] > 3.0e6 && p[2] < radius));
+        // the other sense takes the cap below
+        let mut below: Vec<P3> = Vec::new();
+        let mut vertex = |p: P3| {
+            below.push(p);
+            99 + below.len() as u32
+        };
+        sphere_band(&f, radius, cap, false, 8, widest, &mut vertex).unwrap();
+        assert_eq!(below[below.len() - 1], [0.0, 0.0, -radius]);
+        // no bound, three bounds, two circles at one height and a circle at the pole
+        let mut none = |_: P3| 0u32;
+        assert!(sphere_band(&f, radius, &[], true, 8, widest, &mut none).is_err());
+        let three = [ring.clone(), ring.clone(), ring.clone()];
+        assert!(sphere_band(&f, radius, &three, true, 8, widest, &mut none).is_err());
+        let same = [ring.clone(), ring.clone()];
+        assert!(sphere_band(&f, radius, &same, true, 8, widest, &mut none).is_err());
+        let polar: Vec<Corner> = ring
+            .iter()
+            .map(|c| Corner {
+                height: 5.0e6,
+                ..*c
+            })
+            .collect();
+        assert!(sphere_band(&f, radius, &[polar], true, 8, widest, &mut none).is_err());
     }
 
     #[test]
