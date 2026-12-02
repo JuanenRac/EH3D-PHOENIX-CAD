@@ -4,7 +4,7 @@
 //! `FACETED_BREP`) and gives the triangles of each one, as the readers of the other interchange
 //! formats do. It reads what a turned or milled part is mostly made of: planes (`PLANE`),
 //! cylinders (`CYLINDRICAL_SURFACE`), cones (`CONICAL_SURFACE`) and spheres
-//! (`SPHERICAL_SURFACE`, as a cap or a belt) bounded by loops of straight
+//! (`SPHERICAL_SURFACE`, as a cap, a belt or a whole ball) bounded by loops of straight
 //! edges (`LINE`) and arcs of circles (`CIRCLE`) or by a `POLY_LOOP`, with holes in the planes as
 //! further bounds and with the voids of a `BREP_WITH_VOIDS`. The unit of the file (millimetre,
 //! centimetre, metre, micron or inch) is read from its length unit and every coordinate is rounded
@@ -916,6 +916,7 @@ fn add_sphere_face(
     }
     let frame = r.frame(placement)?;
     let mut loops: Vec<Vec<Corner>> = Vec::with_capacity(bounds.len());
+    let mut places: Vec<Vec<P3>> = Vec::with_capacity(bounds.len());
     for &bound in bounds {
         let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
         let l = Reader::reference(&be.args, 1, bound, &be.name)?;
@@ -928,20 +929,39 @@ fn add_sphere_face(
             points.pop();
         }
         let mut corners = Vec::with_capacity(points.len());
-        for p in points {
+        for &p in &points {
             let (angle, radial, height) = frame.coordinates(p);
             if (radial.hypot(height) - radius).abs() > ON_NM {
                 return Err(format!("a corner of #{id} is not on the surface"));
             }
+            // the vertex is made once it is known what shape the face is
             corners.push(Corner {
-                id: b.vertex(p),
+                id: 0,
                 angle: (radial > ON_NM).then_some(angle),
                 height,
             });
         }
         loops.push(corners);
+        places.push(points);
     }
     let widest = 2.5 * TAU / f64::from(r.segments.max(3));
+    // a ball: the face has no bound but its seam, a half circle from one pole to the other that
+    // is walked there and back
+    if let Some(start) = step_curved::whole_sphere(&loops, radius) {
+        let triangles =
+            step_curved::sphere_whole(&frame, radius, start, r.segments, &mut |p| b.vertex(p));
+        for [one, two, three] in triangles {
+            // the pieces face away from the centre; a face of the other sense faces towards it
+            let (two, three) = if sense { (two, three) } else { (three, two) };
+            b.triangle(one, two, three).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    for (corners, points) in loops.iter_mut().zip(&places) {
+        for (corner, &p) in corners.iter_mut().zip(points) {
+            corner.id = b.vertex(p);
+        }
+    }
     let triangles = step_curved::sphere_band(
         &frame,
         radius,
@@ -1691,6 +1711,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A ball of radius 5 about the origin with the axis up, written by hand: one face on the
+    /// sphere whose only bound is its seam, a half circle through `(5, 0, 0)` from the north pole
+    /// to the place of `south`, walked there and back.
+    fn ball_file(south: &str, sense: &str) -> String {
+        let data = [
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));".to_owned(),
+            "#3=DIRECTION('',(0.,0.,1.));".to_owned(),
+            "#4=DIRECTION('',(1.,0.,0.));".to_owned(),
+            "#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);".to_owned(),
+            "#6=DIRECTION('',(0.,1.,0.));".to_owned(),
+            "#7=AXIS2_PLACEMENT_3D('',#1,#6,#4);".to_owned(),
+            "#8=CIRCLE('',#7,5.);".to_owned(),
+            "#10=CARTESIAN_POINT('',(0.,0.,5.));".to_owned(),
+            "#11=VERTEX_POINT('',#10);".to_owned(),
+            format!("#12=CARTESIAN_POINT('',{south});"),
+            "#13=VERTEX_POINT('',#12);".to_owned(),
+            "#14=EDGE_CURVE('',#11,#13,#8,.T.);".to_owned(),
+            "#20=ORIENTED_EDGE('',*,*,#14,.T.);".to_owned(),
+            "#21=ORIENTED_EDGE('',*,*,#14,.F.);".to_owned(),
+            "#22=EDGE_LOOP('',(#20,#21));".to_owned(),
+            "#23=FACE_OUTER_BOUND('',#22,.T.);".to_owned(),
+            "#24=SPHERICAL_SURFACE('',#5,5.);".to_owned(),
+            format!("#25=ADVANCED_FACE('',(#23),#24,{sense});"),
+            "#26=CLOSED_SHELL('',(#25));".to_owned(),
+            "#27=MANIFOLD_SOLID_BREP('ball',#26);".to_owned(),
+        ];
+        let refs: Vec<&str> = data.iter().map(String::as_str).collect();
+        file(MM, &refs)
+    }
+
+    #[test]
+    fn a_whole_sphere_with_only_its_seam_is_read_closed_with_its_volume() {
+        let pi = std::f64::consts::PI;
+        let bodies = read_step(&ball_file("(0.,0.,-5.)", ".T."), &limits()).unwrap();
+        let mesh = &bodies[0].1;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        // the pieces lie inside the sphere: a little less than the ball, never more
+        let exact = 4.0 * pi * 125.0 / 3.0;
+        let got = volume_mm3(&bodies);
+        assert!(got < exact && got > 0.97 * exact, "{got} against {exact}");
+    }
+
+    #[test]
+    fn a_seam_that_does_not_reach_both_poles_is_not_a_whole_sphere() {
+        // the half circle ends on the equator, so it bounds nothing that is read
+        let error = read_step(&ball_file("(5.,0.,0.)", ".T."), &limits()).unwrap_err();
+        assert!(
+            error.contains("#25") && error.contains("not read"),
+            "{error}"
+        );
     }
 
     #[test]
