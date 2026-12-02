@@ -10,7 +10,9 @@ use crate::export::Format;
 use crate::lang::{fill, Msg};
 use crate::suite_cli;
 use crate::tools_cli::Args;
+use crate::vars::VarKind;
 use crate::window::{error_text, StepChoice, Window};
+use crate::CadError;
 
 const WITH_VALUE: [&str; 12] = [
     "--keep",
@@ -199,15 +201,31 @@ pub fn run(args: &[String]) -> Result<(String, bool), String> {
 
 /// `variables PROJECT`: the variables with their values and the drawing they follow; `--follow`
 /// makes one follow a reference dimension of a sketch of the project and `--stop` takes the link
-/// away. The answer is no when a link is broken.
+/// away. `--add NAME --value TEXT [--kind length|number|angle]` adds a variable and `--set NAME
+/// --value TEXT` changes one (read as the kind it holds), each as one change of the project. The
+/// answer is no when a link is broken.
 pub fn run_variables(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--follow", "--sketch", "--constraint", "--stop", "--config"],
+        &[
+            "--follow",
+            "--sketch",
+            "--constraint",
+            "--stop",
+            "--add",
+            "--set",
+            "--value",
+            "--kind",
+            "--config",
+        ],
         &["--text"],
     )?;
     let project = a.only_word("project file")?.to_owned();
-    if a.value("--follow").is_some() && a.value("--stop").is_some() {
+    let actions = ["--follow", "--stop", "--add", "--set"]
+        .iter()
+        .filter(|name| a.value(name).is_some())
+        .count();
+    if actions > 1 {
         return Err("variables does one thing at a time".to_owned());
     }
     for option in ["--sketch", "--constraint"] {
@@ -215,8 +233,35 @@ pub fn run_variables(args: &[String]) -> Result<(String, bool), String> {
             return Err(format!("{option} goes with --follow"));
         }
     }
+    if a.value("--value").is_some() && a.value("--add").is_none() && a.value("--set").is_none() {
+        return Err("--value goes with --add or --set".to_owned());
+    }
+    if a.value("--kind").is_some() && a.value("--add").is_none() {
+        return Err("--kind goes with --add".to_owned());
+    }
     let settings = suite_cli::settings(a.value("--config"))?;
     let mut win = suite_cli::window(Path::new(&project), a.lang, &settings)?;
+    if let Some(name) = a.value("--add") {
+        let kind = match a.value("--kind").unwrap_or("length") {
+            "length" => VarKind::Length,
+            "number" => VarKind::Number,
+            "angle" => VarKind::Angle,
+            word => return Err(format!("{word}: the kind is length, number or angle")),
+        };
+        let value = a.value("--value").ok_or("--add needs --value")?;
+        win.add_variable_kind(name, value, kind);
+        let done = !win.status.is_problem();
+        return saved(win, done);
+    }
+    if let Some(name) = a.value("--set") {
+        let value = a.value("--value").ok_or("--set needs --value")?;
+        if win.mech.vars.get_value(name.trim()).is_none() {
+            return Err(error_text(&CadError::UnknownName(name.to_owned()), a.lang));
+        }
+        win.set_variable(name, value);
+        let done = !win.status.is_problem();
+        return saved(win, done);
+    }
     if let Some(name) = a.value("--follow") {
         let (Some(sketch), Some(constraint)) = (a.value("--sketch"), a.value("--constraint"))
         else {
@@ -479,6 +524,103 @@ mod tests {
         ] {
             assert!(variables(&words).is_err(), "{words:?}");
         }
+        assert_eq!(std::fs::read(&p).unwrap(), before);
+    }
+
+    #[test]
+    fn numbers_and_angles_are_added_and_set_from_the_command_line() {
+        let (_folder, p) = project("scalars");
+        let variables = |words: &[&str]| {
+            run_variables(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())
+        };
+        variables(&[&p, "--add", "turns", "--value", "2.5", "--kind", "number"]).unwrap();
+        variables(&[&p, "--add", "slope", "--value", "45", "--kind", "angle"]).unwrap();
+        variables(&[&p, "--add", "depth", "--value", "5 mm"]).unwrap();
+        let (text, ok) = variables(&[&p, "--text"]).unwrap();
+        assert!(ok);
+        assert!(text.contains("turns = 2.5\n"), "{text}");
+        assert!(text.contains("slope = 45 deg\n"), "{text}");
+        assert!(text.contains("depth = 5"), "{text}");
+        // the table of nanometres keeps to the lengths
+        let (table, _) = variables(&[&p]).unwrap();
+        assert!(table.contains("depth,5000000,"), "{table}");
+        assert!(
+            !table.contains("turns") && !table.contains("slope"),
+            "{table}"
+        );
+        // a change is read as the kind the variable holds and is kept in the file
+        variables(&[&p, "--set", "slope", "--value", "30"]).unwrap();
+        variables(&[&p, "--set", "turns", "--value", "turns * 2"]).unwrap();
+        variables(&[&p, "--set", "depth", "--value", "7 mm"]).unwrap();
+        let (text, _) = variables(&[&p, "--text"]).unwrap();
+        assert!(text.contains("slope = 30 deg\n"), "{text}");
+        assert!(text.contains("turns = 5\n"), "{text}");
+        assert!(text.contains("depth = 7"), "{text}");
+    }
+
+    #[test]
+    fn a_refused_variable_change_says_why_and_leaves_the_file() {
+        let (_folder, p) = project("scalars-refused");
+        let variables = |words: &[&str]| {
+            run_variables(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>())
+        };
+        variables(&[&p, "--add", "turns", "--value", "2", "--kind", "number"]).unwrap();
+        let before = std::fs::read(&p).unwrap();
+        for words in [
+            vec![
+                p.as_str(),
+                "--add",
+                "turns",
+                "--value",
+                "3",
+                "--kind",
+                "number",
+            ],
+            vec![
+                p.as_str(),
+                "--add",
+                "2fast",
+                "--value",
+                "3",
+                "--kind",
+                "angle",
+            ],
+            vec![
+                p.as_str(),
+                "--add",
+                "big",
+                "--value",
+                "2000000",
+                "--kind",
+                "number",
+            ],
+            vec![p.as_str(), "--add", "x", "--value", "1", "--kind", "area"],
+            vec![p.as_str(), "--add", "x"],
+            vec![p.as_str(), "--set", "turns"],
+            vec![p.as_str(), "--set", "turns", "--value", "3 mm"],
+            vec![p.as_str(), "--set", "width", "--value", "turns"],
+            vec![p.as_str(), "--set", "none", "--value", "1"],
+            vec![
+                p.as_str(),
+                "--set",
+                "turns",
+                "--value",
+                "1",
+                "--kind",
+                "number",
+            ],
+            vec![p.as_str(), "--value", "1"],
+            vec![p.as_str(), "--kind", "angle"],
+            vec![p.as_str(), "--add", "x", "--value", "1", "--set", "turns"],
+        ] {
+            assert!(variables(&words).is_err(), "{words:?}");
+        }
+        assert!(variables(&[&p, "--set", "none", "--value", "1"])
+            .unwrap_err()
+            .contains("PHOENIX-CAD-014"));
+        assert!(variables(&[&p, "--set", "turns", "--value", "3 mm"])
+            .unwrap_err()
+            .contains("PHOENIX-CAD-024"));
         assert_eq!(std::fs::read(&p).unwrap(), before);
     }
 
