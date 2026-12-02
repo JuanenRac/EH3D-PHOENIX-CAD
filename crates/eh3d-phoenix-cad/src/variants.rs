@@ -484,7 +484,7 @@ mod tests {
     fn a_domain_that_is_not_well_formed_is_refused() {
         for text in [
             "",
-            "PHOENIX-CAD-VARIANTS 3\n",
+            "PHOENIX-CAD-VARIANTS 4\n",
             "PHOENIX-CAD-VARIANTS 1\nvariant a\noff set-lid\n",
             "PHOENIX-CAD-VARIANTS 2\noff set-lid\n",
             "PHOENIX-CAD-VARIANTS 2\nvariant a\noff set-lid\non set-lid\n",
