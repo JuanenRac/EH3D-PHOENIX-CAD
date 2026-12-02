@@ -17,6 +17,8 @@ The final state (the box with its holes, posts and lid) is always derived: `Mech
 
 The file is the envelope of `project.rs` (a header and named domains, each critical or optional, with its length). The domain is named `mechanical` and is **critical**: a program that does not understand it opens the project read-only, because a step changes the geometry.
 
+The free attributes of the parts are not in this domain: they are in the domain `history`, which is version 2 when a node has one (see [HISTORY.md](HISTORY.md)).
+
 The older domain `mechanical-parameters` (only the parameters) is still read. A project that has only that one is read as a recipe without steps and without a board; the first time the new domain is written the older one is taken away. When both are in a file the new one counts.
 
 A domain this program does not know (another name, or this name in a newer version) is read, kept and written back **byte for byte**; the program never edits or rewrites it. The sketches of the project are in one of those domains, `sketch`, which this program does know: see *The domain `sketch`* below.

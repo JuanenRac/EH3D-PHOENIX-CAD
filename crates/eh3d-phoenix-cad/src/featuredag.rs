@@ -28,15 +28,21 @@
 //!   does not know (those that start with `x-`) kept as they are.
 //!
 //! ```text
-//! history 1
+//! history 1                          (`history 2` when a node has a free attribute)
 //! tip <id>
 //! parameter <id> <name> <expression>
 //! feature <id> <operation> <name>
 //! input <id>
 //! param <key> <expression>
 //! suppressed 1
+//! attr <key> <value>                 (a free attribute of the node, sorted by key; version 2)
 //! x-<anything>
 //! ```
+//!
+//! A node can carry free attributes, pairs of a key and a value (a part number, a finish). They
+//! belong to the part, so they travel with the node and not with a drawing of it. A history without
+//! any is written as version 1, byte for byte what it always was; the first attribute makes it
+//! version 2, which a program that reads only version 1 does not read.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,6 +51,8 @@ use crate::enclosure::Id;
 use crate::expr::{parse, Constants, ExprLimits, Names, Value};
 use crate::graph::{fnv64, Cache, Graph, NodeState};
 use crate::messages;
+use crate::plans::model::valid_attr;
+use crate::plans::settings::SheetSettings;
 use crate::prism::{Boolean, Limits, Prism, Solid};
 use crate::project::Document;
 use crate::vars::check_name;
@@ -58,6 +66,32 @@ pub const HISTORY_DOMAIN: &str = "history";
 
 /// The first line of the domain; the number is the version of its text.
 const HEADER: &str = "history 1";
+
+/// The first line of a history in which a node has a free attribute.
+const HEADER_2: &str = "history 2";
+
+/// The most attributes of one node that a text of the history holds: the largest number the
+/// settings of the sheet can allow, so whatever the sheet accepts is a text that can be read.
+const ATTR_MAX_PER_NODE: usize = 256;
+
+/// The longest key of an attribute that a text of the history holds (the largest the sheet allows).
+const ATTR_KEY_MAX: usize = 64;
+
+/// The longest value, in characters, of an attribute that a text of the history holds.
+const ATTR_VALUE_MAX: usize = 1000;
+
+/// Whether a key and a value can be written in the text of the history and read back: a key of
+/// printable ASCII with no space, a value of one line with no space at either end and no control
+/// character, both not empty and not longer than the largest limits of the settings of the sheet.
+fn attr_shape_ok(key: &str, value: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= ATTR_KEY_MAX
+        && key.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        && !value.is_empty()
+        && value.chars().count() <= ATTR_VALUE_MAX
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+}
 
 /// The settings of the history, with their types.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,6 +284,9 @@ pub struct Node {
     pub name: String,
     /// What it is.
     pub kind: Kind,
+    /// Its free attributes, by key: pairs of text that belong to the part (a part number, a
+    /// finish), kept in the history and not in a drawing.
+    pub attrs: BTreeMap<String, String>,
     /// The lines of its record that this program does not know (they start with `x-`).
     pub extra: Vec<String>,
 }
@@ -692,6 +729,7 @@ impl FeatureDag {
                     id,
                     name: name.to_string(),
                     kind: Kind::Parameter { expr },
+                    attrs: BTreeMap::new(),
                     extra: Vec::new(),
                 },
             );
@@ -734,6 +772,7 @@ impl FeatureDag {
                         params: map,
                         suppressed: false,
                     },
+                    attrs: BTreeMap::new(),
                     extra: Vec::new(),
                 },
             );
@@ -813,6 +852,82 @@ impl FeatureDag {
             node.extra.push(line.to_string());
             Ok(())
         })
+    }
+
+    /// The version of the text this history is written in: 2 when a node has a free attribute,
+    /// else 1.
+    pub fn version(&self) -> u32 {
+        if self.has_attrs() {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Whether some node has a free attribute.
+    pub fn has_attrs(&self) -> bool {
+        self.nodes.values().any(|n| !n.attrs.is_empty())
+    }
+
+    /// The free attributes of a node, by key, or `None` when there is no such node.
+    pub fn attrs(&self, id: Id) -> Option<&BTreeMap<String, String>> {
+        self.nodes.get(&id).map(|n| &n.attrs)
+    }
+
+    /// The value of a free attribute of a node.
+    pub fn attr(&self, id: Id, key: &str) -> Option<&str> {
+        self.nodes
+            .get(&id)
+            .and_then(|n| n.attrs.get(key))
+            .map(String::as_str)
+    }
+
+    /// Sets a free attribute of a node, or changes its value. The key, the value and the number
+    /// of attributes of the node are under the limits of the settings of the sheet, and an attribute
+    /// that breaks one is `PHOENIX-CAD-063` and changes nothing.
+    pub fn set_attr(
+        &mut self,
+        id: Id,
+        key: &str,
+        value: &str,
+        s: &SheetSettings,
+    ) -> Result<(), CadError> {
+        valid_attr(key, value, s)?;
+        let node = self.nodes.get_mut(&id).ok_or_else(|| missing(id))?;
+        if !node.attrs.contains_key(key) && node.attrs.len() >= s.attr.max_per_node {
+            return Err(CadError::PlanAttr(format!(
+                "more than {} attributes in a part",
+                s.attr.max_per_node
+            )));
+        }
+        node.attrs.insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    /// Takes a free attribute of a node away; the node and the key must be there.
+    pub fn remove_attr(&mut self, id: Id, key: &str) -> Result<(), CadError> {
+        let node = self.nodes.get_mut(&id).ok_or_else(|| missing(id))?;
+        if node.attrs.remove(key).is_none() {
+            return Err(CadError::UnknownName(key.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Checks every attribute of the history against the limits of the settings of the sheet (the
+    /// text of the history keeps only what its own largest limits allow).
+    pub fn validate_attrs(&self, s: &SheetSettings) -> Result<(), CadError> {
+        for n in self.nodes.values() {
+            if n.attrs.len() > s.attr.max_per_node {
+                return Err(CadError::PlanAttr(format!(
+                    "{}: more than {} attributes in a part",
+                    n.name, s.attr.max_per_node
+                )));
+            }
+            for (k, v) in &n.attrs {
+                valid_attr(k, v, s)?;
+            }
+        }
+        Ok(())
     }
 
     /// Takes a node away. A node that another one uses is refused (`PHOENIX-CAD-016`); the tip
@@ -990,7 +1105,7 @@ impl FeatureDag {
     /// The text of the history in its one canonical form: the same history gives the same bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
-        out.push_str(HEADER);
+        out.push_str(if self.has_attrs() { HEADER_2 } else { HEADER });
         out.push('\n');
         if let Some(t) = self.tip {
             out.push_str(&format!("tip {t}\n"));
@@ -1018,6 +1133,9 @@ impl FeatureDag {
                     }
                 }
             }
+            for (k, v) in &n.attrs {
+                out.push_str(&format!("attr {k} {v}\n"));
+            }
             for line in &n.extra {
                 out.push_str(line);
                 out.push('\n');
@@ -1043,11 +1161,13 @@ impl FeatureDag {
         }
         let text = std::str::from_utf8(bytes).map_err(|_| bad("the history is not text"))?;
         let mut lines = text.split('\n');
-        if lines.next() != Some(HEADER) {
-            return Err(bad(
-                "the first line is not `history 1` (a newer version is not read)",
-            ));
-        }
+        let version = match lines.next() {
+            Some(HEADER) => 1,
+            Some(HEADER_2) => 2,
+            _ => return Err(bad(
+                "the first line is not `history 1` or `history 2` (a newer version is not read)",
+            )),
+        };
         let mut dag = FeatureDag::new(settings);
         let mut last: Option<Id> = None;
         let lines: Vec<&str> = lines.collect();
@@ -1119,6 +1239,7 @@ impl FeatureDag {
                             id,
                             name: name.to_string(),
                             kind,
+                            attrs: BTreeMap::new(),
                             extra: Vec::new(),
                         },
                     );
@@ -1163,6 +1284,28 @@ impl FeatureDag {
                                 )));
                             }
                         }
+                    }
+                }
+                "attr" => {
+                    if version == 1 {
+                        return Err(bad(format!("line {at}: attr is a line of version 2")));
+                    }
+                    let Some(node) = last.and_then(|l| dag.nodes.get_mut(&l)) else {
+                        return Err(bad(format!("line {at}: attr before any node")));
+                    };
+                    if !node.extra.is_empty() {
+                        return Err(bad(format!("line {at}: attr after a line to keep")));
+                    }
+                    let Some((k, v)) = rest.split_once(' ') else {
+                        return Err(bad(format!(
+                            "line {at}: an attribute needs a key and a value"
+                        )));
+                    };
+                    if !attr_shape_ok(k, v) || node.attrs.len() >= ATTR_MAX_PER_NODE {
+                        return Err(bad(format!("line {at}: the attribute is not valid")));
+                    }
+                    if node.attrs.insert(k.to_string(), v.to_string()).is_some() {
+                        return Err(bad(format!("line {at}: the attribute {k} is given twice")));
                     }
                 }
                 w if w.starts_with("x-") => {

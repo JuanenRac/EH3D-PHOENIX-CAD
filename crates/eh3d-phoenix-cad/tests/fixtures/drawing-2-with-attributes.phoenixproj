@@ -1,0 +1,23 @@
+PHOENIX-CAD-PROJECT 1
+domain drawing optional 161
+drawing 2
+format A4
+orientation landscape
+scale 1:1
+projection third
+nextitem 1
+part 018bcfe5-6800-7002-8000-000000000002
+attr finish anodised
+attr partno A-100
+
+domain history critical 188
+history 1
+tip 018bcfe5-6800-7002-8000-000000000002
+feature 018bcfe5-6800-7002-8000-000000000002 box bar
+param sx 40 mm
+param sy 20 mm
+param sz 10 mm
+param x 0 mm
+param y 0 mm
+param z 0 mm
+

@@ -37,17 +37,18 @@ A feature depends on its inputs and on the parameters its expressions name; a pa
 The history is the critical domain `history` of the project file (`Document::set_history`, `Document::history`). A program that does not know the domain opens the project read-only. The text is written in one canonical form, so the same history gives the same bytes and a text that is not in that form is refused:
 
 ```text
-history 1
+history 1                    (history 2 when a node has a free attribute)
 tip <id>
 parameter <id> <name> <expression>
 feature <id> <operation> <name>
 input <id>
 param <key> <expression>
 suppressed 1
+attr <key> <value>           (version 2: a free attribute of the node, sorted by key)
 x-<anything>
 ```
 
-The nodes are listed by id; the ids are UUID v7 and never change, so a node keeps its identity when it is renamed or moved. The expressions are written in their canonical form, the keys of a feature by name. A line that starts with `x-` belongs to a newer program: it is read, kept in the record it follows and written back where it was. A damaged file is `PHOENIX-CAD-051` with the number of the line; a cycle in a file is `PHOENIX-CAD-013`. The format is plain text, as every domain of this project is: the canonical JSON of the shared container is not used here.
+The nodes are listed by id; the ids are UUID v7 and never change, so a node keeps its identity when it is renamed or moved. The expressions are written in their canonical form, the keys of a feature by name. A line `attr KEY VALUE` is a free attribute of the node it follows (a parameter or a feature), after its `input`, `param` and `suppressed` lines and before the lines kept; the key is printable ASCII with no space, the value is one line with no space at either end, and the text is `history 2` exactly when some node has one (a history without any is written as `history 1`, byte for byte what it was before). A program that reads only version 1 meets the domain as one of a newer version: it opens the project read-only and does not write over it (`PHOENIX-CAD-051`, in the eight languages). The limits of the keys, the values and their number are those of `sheet.attr.*` of the settings of the sheet, checked when an attribute is set (`PHOENIX-CAD-063`); the text itself holds up to the largest the settings can allow (256 attributes of a node, 64 characters of a key and 1000 of a value). A drawing written before the attributes moved still holds them: see [DRAWING.md](DRAWING.md). A line that starts with `x-` belongs to a newer program: it is read, kept in the record it follows and written back where it was. A damaged file is `PHOENIX-CAD-051` with the number of the line; a cycle in a file is `PHOENIX-CAD-013`. The format is plain text, as every domain of this project is: the canonical JSON of the shared container is not used here.
 
 ## The solids
 

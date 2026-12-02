@@ -48,8 +48,8 @@ mod tests;
 
 pub use measure::{Issue, Model};
 pub use model::{
-    Axis, Balloon, Detail, DetailShape, Dim, DimKind, Place, Plan, Ref, Revision, SectionCut,
-    SheetScale, Side, Source, Tol, View, ViewKind, DRAWING_DOMAIN,
+    AttrMove, Axis, Balloon, Detail, DetailShape, Dim, DimKind, Place, Plan, Ref, Revision,
+    SectionCut, SheetScale, Side, Source, Tol, View, ViewKind, DRAWING_DOMAIN,
 };
 pub use scene::{evaluate, Evaluation};
 pub use settings::SheetSettings;
