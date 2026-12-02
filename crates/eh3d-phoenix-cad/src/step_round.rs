@@ -697,7 +697,7 @@ mod reading_tests {
             let place = random_place(&mut state);
             let shell =
                 [Shell::Plain, Shell::Forward, Shell::Reversed][(next(&mut state) % 3) as usize];
-            let sense = if next(&mut state) % 2 == 0 {
+            let sense = if next(&mut state).is_multiple_of(2) {
                 ".T."
             } else {
                 ".F."
@@ -706,7 +706,7 @@ mod reading_tests {
             let big = between(&mut state, 6.0, 40.0);
             let small = between(&mut state, 1.0, big - 1.5);
             let radius = between(&mut state, 2.0, 30.0);
-            let bound = if next(&mut state) % 2 == 0 {
+            let bound = if next(&mut state).is_multiple_of(2) {
                 Bound::Vertex
             } else {
                 Bound::Seams
