@@ -243,20 +243,99 @@ impl Enclosure {
         })
     }
 
+    /// The volume that the posts, the centring lip and the holes of the lid fixing add to the box
+    /// or take from it: what is added, what is taken away, and whether the figure is exact. A foot
+    /// of a post is a cone cut off whose volume is exact, but it is not exact once its moments are
+    /// summed (see [`Enclosure::mass_properties`]); here it is exact only when it is absent, so
+    /// the two figures say the same thing. A hole of the lid that is not wholly in the lid is as
+    /// long as the lid is thick and the figure says it is not exact.
+    fn mounting_volume(&self) -> Result<(i128, i128, bool), CadError> {
+        let overflow = || CadError::Overflow("volume");
+        let (mut added, mut removed, mut exact) = (0i128, 0i128, true);
+        for post in self.posts().values() {
+            let pillar = match post.base {
+                Some(base) => {
+                    exact = false;
+                    let rest = Length::new(post.height.get() - base.height.get())?;
+                    frustum_volume_nm3(base.diameter, post.outer_diameter, base.height)?
+                        .checked_add(cylinder_volume_nm3(post.outer_diameter, rest)?)
+                        .ok_or_else(overflow)?
+                }
+                None => cylinder_volume_nm3(post.outer_diameter, post.height)?,
+            };
+            added = added.checked_add(pillar).ok_or_else(overflow)?;
+            let bore = cylinder_volume_nm3(post.bore_diameter, post.bore_depth)?;
+            removed = removed.checked_add(bore).ok_or_else(overflow)?;
+        }
+        if let Some(rings) = self.lip_rings() {
+            let (outer, inner, depth) = rings?;
+            let ring = (outer.0 * outer.1 - inner.0 * inner.1)
+                .checked_mul(depth)
+                .ok_or_else(overflow)?;
+            added = added.checked_add(ring).ok_or_else(overflow)?;
+        }
+        for hole in self.derived_lid_holes()? {
+            let v = hole_volume_nm3(hole.diameter, hole.style, self.params().lid)?;
+            removed = removed.checked_add(v).ok_or_else(overflow)?;
+            exact &= self.hole_in_thin_part(&hole);
+        }
+        Ok((added, removed, exact))
+    }
+
+    /// The rectangles of the centring lip, when there is one: the outer size, the inner size (both
+    /// along X and along Y, in nanometres) and how far the ring hangs below the lid.
+    #[allow(clippy::type_complexity)]
+    fn lip_rings(&self) -> Option<Result<((i128, i128), (i128, i128), i128), CadError>> {
+        let lid = self.lid()?;
+        let lip = lid.lip.as_ref()?;
+        let p = self.params();
+        let c = i128::from(lid.clearance.get());
+        let t = i128::from(lip.thickness.get());
+        let outer = (
+            i128::from(p.inner_length.get()) - 2 * c,
+            i128::from(p.inner_width.get()) - 2 * c,
+        );
+        let inner = (outer.0 - 2 * t, outer.1 - 2 * t);
+        if inner.0 <= 0 || inner.1 <= 0 {
+            return Some(Err(CadError::LidFixing(
+                "the lip is as thick as the opening is wide".into(),
+            )));
+        }
+        Some(Ok((outer, inner, i128::from(lip.depth.get()))))
+    }
+
     /// The volume of material: the outer box, minus the inner space, minus the treatment of the
-    /// edges, minus the holes, plus the extrusions and minus the pockets. The posts, the centring
-    /// lip and the holes of the lid fixing are not counted, and a model that has any of them says
-    /// it is not exact; neither is one with an extrusion or a pocket, whose volume comes from the
-    /// area of an outline that may have arcs (a rounded figure).
+    /// edges, minus the holes (those of the lid fixing among them), plus the posts with their
+    /// bores and the centring lip, plus the extrusions and minus the pockets. A model with an
+    /// extrusion or a pocket is not exact: its volume comes from the area of an outline that may
+    /// have arcs (a rounded figure).
     pub fn material_volume_with_holes(&self) -> Result<Volume, CadError> {
         let holes = self.holes_volume()?;
         let edges = self.edging_volume()?;
         let (added, removed) = self.features_volume_nm3();
+        let (mount_added, mount_removed, mount_exact) = self.mounting_volume()?;
         Ok(Volume {
-            nm3: self.material_volume_nm3() - edges.nm3 - holes.nm3 + added - removed,
-            exact: holes.exact && edges.exact && !self.has_mounting() && self.features().is_empty(),
+            nm3: self.material_volume_nm3() - edges.nm3 - holes.nm3 + added - removed + mount_added
+                - mount_removed,
+            exact: holes.exact && edges.exact && mount_exact && self.features().is_empty(),
         })
     }
+}
+
+/// The volume of a cone cut off, from a diameter at the floor to a smaller one, in cubic
+/// nanometres: pi h (D^2 + D d + d^2) / 12.
+fn frustum_volume_nm3(wide: Length, narrow: Length, height: Length) -> Result<i128, CadError> {
+    let (w, n, h) = (
+        i128::from(wide.get()),
+        i128::from(narrow.get()),
+        i128::from(height.get()),
+    );
+    let sum = w * w + w * n + n * n;
+    let num = sum
+        .checked_mul(h)
+        .and_then(|x| x.checked_mul(PI_NUM))
+        .ok_or(CadError::Overflow("volume"))?;
+    div_round_half_away(num, 12 * PI_DEN)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -684,7 +763,8 @@ impl Enclosure {
                 [n(p.inner_length), n(p.inner_width), n(p.inner_height)],
             )?,
         ];
-        for hole in self.holes().values() {
+        let lid_holes = self.derived_lid_holes()?;
+        for hole in self.holes().values().chain(lid_holes.iter()) {
             let place = self.hole_place(hole);
             let t = self.thin_depth(hole.face);
             let d = n(hole.diameter);
@@ -736,7 +816,98 @@ impl Enclosure {
                 }
             }
         }
+        exact &= self.post_pieces(&mut pieces)?;
+        self.lip_pieces(&mut pieces)?;
         Ok((pieces, exact))
+    }
+
+    /// The posts: a cylinder each with its bore taken out. A foot is a cone cut off, taken as a
+    /// cylinder of its mean diameter (with the exact volume of the cone), and then the figure is
+    /// not exact. Returns whether every post is exact.
+    fn post_pieces(&self, pieces: &mut Vec<Piece>) -> Result<bool, CadError> {
+        let n = |l: Length| i128::from(l.get());
+        let mut exact = true;
+        let wall = n(self.params().wall);
+        let floor = n(self.params().floor);
+        for post in self.posts().values() {
+            let at = |z: i128| Place {
+                axis: 2,
+                inward_is_up: true,
+                face_at: z,
+                across: [(0, wall + n(post.x)), (1, wall + n(post.y))],
+            };
+            let (d, h) = (n(post.outer_diameter), n(post.height));
+            match post.base {
+                Some(base) => {
+                    let (bd, bh) = (n(base.diameter), n(base.height));
+                    let foot = frustum_volume_nm3(base.diameter, post.outer_diameter, base.height)?;
+                    let mean = (bd + d) / 2;
+                    pieces.push(Self::hole_piece(
+                        &at(floor),
+                        false,
+                        bh,
+                        foot,
+                        (mean, mean),
+                        true,
+                    ));
+                    let rest = Length::new(post.height.get() - base.height.get())?;
+                    let volume = cylinder_volume_nm3(post.outer_diameter, rest)?;
+                    pieces.push(Self::hole_piece(
+                        &at(floor + bh),
+                        false,
+                        h - bh,
+                        volume,
+                        (d, d),
+                        true,
+                    ));
+                    exact = false;
+                }
+                None => {
+                    let volume = cylinder_volume_nm3(post.outer_diameter, post.height)?;
+                    pieces.push(Self::hole_piece(&at(floor), false, h, volume, (d, d), true));
+                }
+            }
+            let (b, depth) = (n(post.bore_diameter), n(post.bore_depth));
+            let volume = cylinder_volume_nm3(post.bore_diameter, post.bore_depth)?;
+            pieces.push(Self::hole_piece(
+                &at(floor + h - depth),
+                true,
+                depth,
+                volume,
+                (b, b),
+                true,
+            ));
+        }
+        Ok(exact)
+    }
+
+    /// The centring lip under the lid: the ring is a box less the box inside it, both exact.
+    fn lip_pieces(&self, pieces: &mut Vec<Piece>) -> Result<(), CadError> {
+        let Some(rings) = self.lip_rings() else {
+            return Ok(());
+        };
+        let (outer, inner, depth) = rings?;
+        let p = self.params();
+        let n = |l: Length| i128::from(l.get());
+        let c = n(self.lid().map_or(Length::ZERO, |l| l.clearance));
+        let thickness = n(self
+            .lid()
+            .and_then(|l| l.lip)
+            .map_or(Length::ZERO, |l| l.thickness));
+        let (_, _, z) = p.outer();
+        let low = n(z) - n(p.lid) - depth;
+        let start = n(p.wall) + c;
+        pieces.push(box_piece(
+            false,
+            [start, start, low],
+            [outer.0, outer.1, depth],
+        )?);
+        pieces.push(box_piece(
+            true,
+            [start + thickness, start + thickness, low],
+            [inner.0, inner.1, depth],
+        )?);
+        Ok(())
     }
 
     /// The volume, the mass, the centre of mass and the moments of inertia of the enclosure for a
@@ -748,9 +919,10 @@ impl Enclosure {
     /// treatment of the edges is not taken from the solid (the volume is the one without it), a
     /// countersink is taken as a cylinder of its mean diameter, a slot as the rectangle that holds
     /// it, and a hole that is not wholly in the thin part of its face is as long as that part. The
-    /// posts, the centring lip, the holes of the lid fixing, the extrusions and pockets of the
-    /// sketches and the cooling fins are not part of the solid, so a model that has any of them
-    /// is never exact.
+    /// posts (a cylinder with its bore), the centring lip (a box less a box) and the holes of the
+    /// lid fixing are part of the solid and exact; the foot of a post is taken as a cylinder of its
+    /// mean diameter. The extrusions and pockets of the sketches and the cooling fins are not part
+    /// of the solid, so a model that has any of them is never exact.
     pub fn mass_properties(&self, density_kg_m3: u32) -> Result<MassProperties, CadError> {
         let fail = || CadError::Overflow("mass properties");
         let (pieces, exact) = self.mass_pieces()?;
@@ -786,10 +958,7 @@ impl Enclosure {
                 xz: signed(&raw.products[1])?,
                 yz: signed(&raw.products[2])?,
             },
-            exact: exact
-                && !self.has_mounting()
-                && self.features().is_empty()
-                && self.fins().is_empty(),
+            exact: exact && self.features().is_empty() && self.fins().is_empty(),
         })
     }
 }
@@ -1298,6 +1467,96 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_of_the_mass_is_the_volume_of_the_solid_of_triangles_with_everything_on_it() {
+        use crate::mount::{Base, BoreKind, Lid, LidFixing, Lip, Post};
+        let um = |v: i64| Length::new(v * 1000).unwrap();
+        let post = |name: &str, x: i64, y: i64, base: Option<Base>| Post {
+            name: name.into(),
+            board_hole: None,
+            x: mm(x),
+            y: mm(y),
+            outer_diameter: mm(8),
+            height: mm(6),
+            kind: BoreKind::Insert,
+            bore_diameter: um(4_200),
+            bore_depth: mm(5),
+            base,
+        };
+        let foot = Some(Base {
+            diameter: mm(12),
+            height: mm(2),
+        });
+        let lid = |fixing: LidFixing, style: HoleStyle, lip: Option<Lip>| Lid {
+            fixing,
+            screw: "M3".into(),
+            hole_diameter: um(3_400),
+            style,
+            clearance: um(200),
+            lip,
+        };
+        let ring = Some(Lip {
+            thickness: um(1_200),
+            depth: mm(4),
+        });
+        let sunk = HoleStyle::Countersunk {
+            head_diameter: um(6_300),
+        };
+        let cases: [(Vec<Post>, Option<Lid>); 5] = [
+            (vec![post("a", 12, 12, None)], None),
+            (vec![post("a", 12, 12, foot), post("b", 80, 40, None)], None),
+            (
+                vec![post("a", 12, 12, None), post("b", 80, 40, foot)],
+                Some(lid(LidFixing::Posts, HoleStyle::Plain, None)),
+            ),
+            (
+                Vec::new(),
+                Some(lid(LidFixing::Corners { inset: mm(7) }, sunk, ring)),
+            ),
+            (
+                vec![post("a", 20, 20, None)],
+                Some(lid(LidFixing::Auto { inset: mm(6) }, sunk, ring)),
+            ),
+        ];
+        for (n, (posts, fixing)) in cases.into_iter().enumerate() {
+            let mut e = Enclosure::new(params(3)).unwrap();
+            for (k, p) in posts.into_iter().enumerate() {
+                e.apply(Operation::AddPost {
+                    id: ObjectId::from_parts(1_700_000_000_000, 1 + k as u16, 1 + k as u64)
+                        .unwrap(),
+                    post: p,
+                })
+                .unwrap();
+            }
+            if let Some(l) = fixing {
+                e.apply(Operation::SetLid(Some(l))).unwrap();
+            }
+            let by_mass = e.mass_properties(1240).unwrap().volume_nm3 as f64;
+            let by_solid = crate::solid::enclosure_volume_nm3(&e).unwrap();
+            let relative = (by_mass - by_solid).abs() / by_solid;
+            assert!(relative < 1.0e-9, "case {n}: {by_mass} against {by_solid}");
+            // the volume of material is the same figure
+            let by_volume = e.material_volume_with_holes().unwrap().nm3 as f64;
+            assert!((by_volume - by_mass).abs() <= 1.0, "case {n}");
+        }
+    }
+
+    #[test]
+    fn a_cone_cut_off_with_equal_ends_is_a_cylinder_and_a_wider_foot_holds_more() {
+        for (d, h) in [(8, 6), (3, 1), (25, 40)] {
+            assert_eq!(
+                frustum_volume_nm3(mm(d), mm(d), mm(h)).unwrap(),
+                cylinder_volume_nm3(mm(d), mm(h)).unwrap()
+            );
+        }
+        let narrow = frustum_volume_nm3(mm(9), mm(8), mm(2)).unwrap();
+        let wide = frustum_volume_nm3(mm(12), mm(8), mm(2)).unwrap();
+        assert!(narrow > cylinder_volume_nm3(mm(8), mm(2)).unwrap());
+        assert!(wide > narrow);
+        // pi * 2 * (144 + 96 + 64) / 12 = 159.17 cubic millimetres
+        assert_eq!(wide / (MM3 / 100), 15_917);
+    }
+
+    #[test]
     fn the_mass_follows_the_density_and_the_moments_follow_the_mass() {
         let e = Enclosure::new(params(3)).unwrap();
         let light = e.mass_properties(1000).unwrap();
@@ -1312,11 +1571,12 @@ mod tests {
     }
 
     #[test]
-    fn posts_and_the_lid_fixing_are_not_in_the_figures_and_the_figures_say_so() {
-        use crate::mount::{BoreKind, Lid, LidFixing, Post};
+    fn posts_and_the_lid_fixing_are_in_the_figures_and_a_foot_is_said_to_be_approximate() {
+        use crate::mount::{Base, BoreKind, Lid, LidFixing, Lip, Post};
         let plain = Enclosure::new(params(3)).unwrap();
         assert!(plain.material_volume_with_holes().unwrap().exact);
         assert!(plain.mass_properties(1240).unwrap().exact);
+        let um = |v: i64| Length::new(v * 1000).unwrap();
         let post = Post {
             name: "p".into(),
             board_hole: None,
@@ -1325,7 +1585,7 @@ mod tests {
             outer_diameter: mm(8),
             height: mm(6),
             kind: BoreKind::Insert,
-            bore_diameter: Length::new(4_200_000).unwrap(),
+            bore_diameter: um(4_200),
             bore_depth: mm(5),
             base: None,
         };
@@ -1333,28 +1593,97 @@ mod tests {
         with_post
             .apply(Operation::AddPost {
                 id: ObjectId::from_parts(1_700_000_000_000, 1, 1).unwrap(),
-                post,
+                post: post.clone(),
             })
             .unwrap();
-        // the volume is still the one of the box: the post is left out, and it is said
+        // the post adds a pillar and loses its bore
+        let pillar = cylinder_volume_nm3(mm(8), mm(6)).unwrap();
+        let bore = cylinder_volume_nm3(um(4_200), mm(5)).unwrap();
         let v = with_post.material_volume_with_holes().unwrap();
-        assert_eq!(v.nm3, plain.material_volume_nm3());
-        assert!(!v.exact);
-        assert!(!with_post.mass_properties(1240).unwrap().exact);
+        assert_eq!(v.nm3, plain.material_volume_nm3() + pillar - bore);
+        assert!(v.exact);
+        let m = props(&with_post);
+        assert!(m.exact);
+        assert_eq!(m.volume_nm3, v.nm3);
+        // the pillar stands at 27 mm from the left and 17 mm from the front, so the centre moves
+        // towards the front left corner and down towards the floor
+        let empty = props(&plain);
+        assert!(m.centre.0 < empty.centre.0 && m.centre.1 < empty.centre.1);
+        assert!(m.inertia.xy != 0);
+        // the same post with a foot: the volume of the cone is exact and the moments are not
+        let mut footed = plain.clone();
+        footed
+            .apply(Operation::AddPost {
+                id: ObjectId::from_parts(1_700_000_000_000, 1, 1).unwrap(),
+                post: Post {
+                    base: Some(Base {
+                        diameter: mm(12),
+                        height: mm(2),
+                    }),
+                    ..post
+                },
+            })
+            .unwrap();
+        let f = footed.material_volume_with_holes().unwrap();
+        assert!(!f.exact && f.nm3 > v.nm3);
+        let fm = props(&footed);
+        assert!(!fm.exact);
+        assert_eq!(fm.volume_nm3, f.nm3);
+        // the lid fixing: four plain holes of 3.4 mm through the lid, at the corners
+        let fixing = |lip: Option<Lip>| Lid {
+            fixing: LidFixing::Corners { inset: mm(6) },
+            screw: "M3".into(),
+            hole_diameter: um(3_400),
+            style: HoleStyle::Plain,
+            clearance: um(200),
+            lip,
+        };
         let mut with_lid = plain.clone();
         with_lid
-            .apply(Operation::SetLid(Some(Lid {
-                fixing: LidFixing::Auto { inset: mm(6) },
-                screw: "M3".into(),
-                hole_diameter: Length::new(3_400_000).unwrap(),
-                style: HoleStyle::Plain,
-                clearance: Length::new(200_000).unwrap(),
-                lip: None,
-            })))
+            .apply(Operation::SetLid(Some(fixing(None))))
             .unwrap();
-        assert!(!with_lid.mass_properties(1240).unwrap().exact);
-        // taking the fixing away makes the figures exact again
+        let screws = 4 * cylinder_volume_nm3(um(3_400), mm(3)).unwrap();
+        let l = with_lid.material_volume_with_holes().unwrap();
+        assert_eq!(l.nm3, plain.material_volume_nm3() - screws);
+        assert!(l.exact);
+        let lm = props(&with_lid);
+        assert!(lm.exact);
+        assert_eq!(lm.volume_nm3, l.nm3);
+        // four equal holes at the corners keep the centre in X and Y and lower it in Z
+        assert_eq!(lm.centre.0, empty.centre.0);
+        assert_eq!(lm.centre.1, empty.centre.1);
+        assert!(lm.centre.2 < empty.centre.2);
+        // a countersunk head is approximated and the figure says so
+        let mut sunk = plain.clone();
+        let mut countersunk = fixing(None);
+        countersunk.style = HoleStyle::Countersunk {
+            head_diameter: um(6_300),
+        };
+        sunk.apply(Operation::SetLid(Some(countersunk))).unwrap();
+        assert!(!props(&sunk).exact);
+        // the lip: a ring 1.2 mm thick and 3 mm deep, 0.2 mm inside the walls
+        let mut with_lip = plain.clone();
+        with_lip
+            .apply(Operation::SetLid(Some(fixing(Some(Lip {
+                thickness: um(1_200),
+                depth: mm(3),
+            })))))
+            .unwrap();
+        // 99.6 x 59.6 outside and 97.2 x 57.2 inside, 3 mm deep: 1128.96 cubic millimetres
+        let ring = 112_896 * MM3 / 100;
+        let w = with_lip.material_volume_with_holes().unwrap();
+        assert_eq!(w.nm3, plain.material_volume_nm3() - screws + ring);
+        assert!(w.exact);
+        let wm = props(&with_lip);
+        assert!(wm.exact);
+        assert_eq!(wm.volume_nm3, w.nm3);
+        assert_eq!(wm.centre.0, empty.centre.0);
+        assert_eq!(wm.centre.1, empty.centre.1);
+        // the ring hangs inside the box, high above the middle of the material: the centre rises
+        // against the box with the screw holes only
+        assert!(wm.centre.2 > lm.centre.2);
+        // taking the fixing away makes the figures those of the box again
         with_lid.apply(Operation::SetLid(None)).unwrap();
-        assert!(with_lid.mass_properties(1240).unwrap().exact);
+        assert_eq!(props(&with_lid), empty);
     }
 }
