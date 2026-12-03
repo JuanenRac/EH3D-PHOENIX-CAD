@@ -1490,4 +1490,85 @@ mod tests {
             let _ = read_step(&text[..cut], &limits());
         }
     }
+
+    /// A short hash of a file's bytes (FNV-1a), to tell a file apart without naming it.
+    fn short_hash(bytes: &[u8]) -> String {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in bytes {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{:08x}", h >> 32)
+    }
+
+    /// The STEP files under a folder, to a depth of eight folders, in a fixed order.
+    fn step_files(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<std::path::PathBuf> =
+            read.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                if depth < 8 {
+                    step_files(&path, depth + 1, out);
+                }
+            } else if path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("step") || x.eq_ignore_ascii_case("stp"))
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Reads every STEP file under the folder named by `EH3D_CORPUS` and tells how many are read
+    /// whole, how many are read but not closed, and how many are refused, by code. It names no file:
+    /// a refused file is told by its code and a short hash of its bytes.
+    #[test]
+    #[ignore = "necesita EH3D_CORPUS"]
+    fn the_step_files_of_a_private_corpus_are_counted_by_how_they_are_read() {
+        let Some(folder) = std::env::var_os("EH3D_CORPUS") else {
+            println!("SALTADO: EH3D_CORPUS no esta definida");
+            return;
+        };
+        let mut files = Vec::new();
+        step_files(std::path::Path::new(&folder), 0, &mut files);
+        let l = limits();
+        let (mut whole, mut open, mut unreadable) = (0usize, 0usize, 0usize);
+        let mut refused_by_code: std::collections::BTreeMap<String, usize> =
+            std::collections::BTreeMap::new();
+        for path in &files {
+            let Ok(bytes) = std::fs::read(path) else {
+                unreadable += 1;
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            match read_step(&text, &l) {
+                Ok(bodies) => {
+                    if bodies.iter().all(|b| b.1.check_closed().is_ok()) {
+                        whole += 1;
+                    } else {
+                        open += 1;
+                        println!("CON AVISO {}: a solid is not closed", short_hash(&bytes));
+                    }
+                }
+                Err(why) => {
+                    let code = why
+                        .find("[PHOENIX-CAD-")
+                        .and_then(|at| why.get(at + 1..at + 1 + "PHOENIX-CAD-000".len()))
+                        .unwrap_or("SIN-CODIGO")
+                        .to_owned();
+                    println!("RECHAZADO {code} {}", short_hash(&bytes));
+                    *refused_by_code.entry(code).or_insert(0) += 1;
+                }
+            }
+        }
+        println!(
+            "CORPUS files={} whole={whole} open={open} unreadable={unreadable} refused={:?}",
+            files.len(),
+            refused_by_code
+        );
+    }
 }

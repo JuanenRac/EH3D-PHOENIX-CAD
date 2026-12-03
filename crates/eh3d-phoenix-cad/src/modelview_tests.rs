@@ -129,6 +129,50 @@ fn a_step_file_of_the_cube_is_shown_as_the_same_solid() {
 }
 
 #[test]
+fn the_names_of_a_step_solid_are_kept_and_told_in_each_language_and_a_mesh_has_none() {
+    let text = faceted_step(&[("cube", &cube())], Schema::Ap214).unwrap();
+    let mut read = solid(load("part.step", text.as_bytes(), &options(), Lang::En).unwrap());
+    assert_eq!(read.names.len(), 1);
+    assert_eq!(read.names[0].label, "cube");
+    // a file of triangles has no such names, and so nothing is told
+    let plain = cube_solid();
+    assert!(plain.names.is_empty());
+    assert_eq!(facts(&Content::Solid(plain), None, Lang::En).len(), 3);
+    // every name of a solid is told, a dash for one that is missing, and a long list of places is cut
+    read.names = vec![crate::step_import::StepNames {
+        solid: "Body".to_owned(),
+        representation: "Rep".to_owned(),
+        product: "Bracket".to_owned(),
+        product_id: "B-1".to_owned(),
+        definition: String::new(),
+        occurrences: ["A / x", "B / x", "C / x", "D / x", "E / x"]
+            .map(str::to_owned)
+            .to_vec(),
+        label: "A / x".to_owned(),
+    }];
+    let said = facts(&Content::Solid(read.clone()), None, Lang::En);
+    let line = said.last().unwrap();
+    assert_eq!(
+        line,
+        "Names in the file of solid A / x: solid Body, representation Rep, product Bracket (B-1), definition -, placed as A / x; B / x; C / x (+2)."
+    );
+    for lang in Lang::ALL {
+        let other = facts(&Content::Solid(read.clone()), None, lang);
+        let line = other.last().unwrap();
+        assert!(
+            line.contains("Bracket") && line.contains("B-1") && line.contains("(+2)"),
+            "{lang:?}: {line}"
+        );
+    }
+    // a solid with no name but the one shown says nothing more
+    read.names = vec![crate::step_import::StepNames {
+        label: "solid".to_owned(),
+        ..Default::default()
+    }];
+    assert_eq!(facts(&Content::Solid(read), None, Lang::En).len(), 3);
+}
+
+#[test]
 fn an_open_surface_has_no_volume_and_says_how_many_edges_are_open() {
     let mut open = cube();
     open.triangles.pop();

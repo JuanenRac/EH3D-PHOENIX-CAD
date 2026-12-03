@@ -29,6 +29,7 @@ use crate::projection::{rotate, Camera, Point3};
 use crate::section::PreviewLine;
 use crate::sketch::settings::SketchSettings;
 use crate::sketch::{Element, ElementId, SketchPlane};
+use crate::step_import::StepNames;
 use crate::stlread::ReadWarning;
 use crate::suitewin::IMPORT_EXTENSIONS;
 use crate::uiconfig::ModelViewSettings;
@@ -122,6 +123,9 @@ pub struct Solid {
     pub volume_mm3: Option<f64>,
     /// What the reader left out or did not expect.
     pub warnings: Vec<ReadWarning>,
+    /// Every name that a STEP file gives each solid, in the order of the solids; empty for any
+    /// other format.
+    pub names: Vec<StepNames>,
     /// The limit that stopped the drawing, when the file has more triangles than it.
     pub over_limit: Option<usize>,
 }
@@ -297,6 +301,7 @@ fn solid_of(read: interchange::Read, options: &ViewOptions) -> Result<Solid, Str
         closed: true,
         volume_mm3: None,
         warnings: read.warnings,
+        names: read.names,
         over_limit: (count > options.max_triangles).then_some(options.max_triangles),
     };
     let sharp_cosine = options.edge_angle.to_radians().cos();
@@ -429,6 +434,67 @@ fn millimetres(value: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
+/// The most solids whose names are told, one line each.
+const MOST_NAME_LINES: usize = 100;
+
+/// The most paths of occurrences that a line of names tells.
+const MOST_PATHS_TOLD: usize = 3;
+
+/// A name, or a dash when the file gives none.
+fn or_dash(text: &str) -> &str {
+    if text.is_empty() {
+        "-"
+    } else {
+        text
+    }
+}
+
+/// For each solid that has a name besides the one shown, a line with all of them: the solid, its
+/// representation, its product with the identifier, its definition and where it is placed.
+fn names_text(names: &[StepNames], lang: Lang) -> Vec<String> {
+    names
+        .iter()
+        .filter(|n| {
+            !(n.solid.is_empty()
+                && n.representation.is_empty()
+                && n.product.is_empty()
+                && n.product_id.is_empty()
+                && n.definition.is_empty()
+                && n.occurrences.is_empty())
+        })
+        .take(MOST_NAME_LINES)
+        .map(|n| {
+            let placed: Vec<&str> = n
+                .occurrences
+                .iter()
+                .take(MOST_PATHS_TOLD)
+                .map(String::as_str)
+                .collect();
+            let more = n.occurrences.len().saturating_sub(MOST_PATHS_TOLD);
+            let mut told = if placed.is_empty() {
+                "-".to_owned()
+            } else {
+                placed.join("; ")
+            };
+            if more > 0 {
+                told.push_str(&format!(" (+{more})"));
+            }
+            fill(
+                Msg::MvNames.tr(lang),
+                &[
+                    &n.label,
+                    or_dash(&n.solid),
+                    or_dash(&n.representation),
+                    or_dash(&n.product),
+                    or_dash(&n.product_id),
+                    or_dash(&n.definition),
+                    &told,
+                ],
+            )
+        })
+        .collect()
+}
+
 /// What is told about what was read, one line each. With the inner space of the box (length,
 /// width and height in millimetres) a solid is also said to fit in it or not.
 pub fn facts(content: &Content, inner: Option<Point3>, lang: Lang) -> Vec<String> {
@@ -469,6 +535,7 @@ pub fn facts(content: &Content, inner: Option<Point3>, lang: Lang) -> Vec<String
                     .iter()
                     .map(|w| crate::mesh_cli::warning_text(w, lang)),
             );
+            out.extend(names_text(&solid.names, lang));
         }
         Content::Flat(flat) => {
             let [x, y] = flat.size.map(millimetres);
