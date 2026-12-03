@@ -756,7 +756,7 @@ fn add_surface_face(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{read_step, StepLimits};
+    use super::super::{read_step, read_step_noted, StepLimits};
 
     fn limits() -> StepLimits {
         StepLimits::from_settings(&crate::config::Settings::defaults().mesh)
@@ -2014,6 +2014,67 @@ mod tests {
         assert!(again[0].mesh.check_closed().is_ok());
     }
 
+    /// The warnings that the reader of interchange files gives for a STEP file.
+    fn warned(text: &str) -> Vec<crate::stlread::ReadWarning> {
+        let bytes = text.as_bytes();
+        let limits = crate::interchange::ReadLimits::shipped();
+        crate::interchange::read_file_checked("part.step", bytes, &limits)
+            .unwrap()
+            .warnings
+    }
+
+    #[test]
+    fn a_face_on_a_surface_of_revolution_or_of_extrusion_is_read_with_one_stable_warning() {
+        use crate::stlread::ReadWarning::UnverifiedSweptSurface;
+        let swept = vec![
+            "#30=SURFACE_OF_REVOLUTION('',#9,#31);".to_owned(),
+            "#31=AXIS1_PLACEMENT('',#1,#3);".to_owned(),
+        ];
+        let revolved = file(&ring(swept));
+        assert!(read_step_noted(&revolved, &limits()).unwrap().1);
+        assert_eq!(warned(&revolved), vec![UnverifiedSweptSurface]);
+        assert_eq!(warned(&revolved)[0].name(), "unverified_swept_surface");
+        // the mesh is the one that the reader gave before the warning existed
+        assert_eq!(
+            read_step_noted(&revolved, &limits()).unwrap().0,
+            read_step(&revolved, &limits()).unwrap()
+        );
+        let top = [
+            "#500=CARTESIAN_POINT('',(0.,0.,10.));",
+            "#501=CARTESIAN_POINT('',(10.,0.,10.));",
+            "#502=CARTESIAN_POINT('',(20.,0.,10.));",
+            "#503=B_SPLINE_CURVE_WITH_KNOTS('',2,(#500,#501,#502),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);",
+            "#504=DIRECTION('',(0.,1.,0.));",
+            "#505=VECTOR('',#504,20.);",
+            "#300=SURFACE_OF_LINEAR_EXTRUSION('top',#503,#505);",
+        ]
+        .map(str::to_owned);
+        assert_eq!(warned(&file(&block(&top))), vec![UnverifiedSweptSurface]);
+    }
+
+    #[test]
+    fn a_step_file_with_no_swept_face_has_no_such_warning() {
+        let flat = file(&block(&flat_top(10.0)));
+        assert!(!read_step_noted(&flat, &limits()).unwrap().1);
+        assert!(warned(&flat).is_empty());
+        let patch = rational_patch(30, &tube(), "3,2,2,2,3", "0.,0.25,0.5,0.75,1.");
+        assert!(warned(&file(&ring(patch))).is_empty());
+        assert!(warned(&file(&sphere_belt())).is_empty());
+    }
+
+    #[test]
+    fn the_warning_about_a_swept_face_is_told_in_all_eight_languages() {
+        use crate::lang::Lang;
+        let w = crate::stlread::ReadWarning::UnverifiedSweptSurface;
+        let mut seen = std::collections::BTreeSet::new();
+        for lang in Lang::ALL {
+            let text = crate::mesh_cli::warning_text(&w, lang);
+            assert!(text.contains("STEP"), "{text}");
+            assert!(seen.insert(text), "{lang:?} repeats another language");
+        }
+        assert_eq!(seen.len(), 8);
+    }
+
     #[test]
     fn a_file_cut_short_inside_a_closed_rational_patch_is_refused_and_does_not_panic() {
         for text in [
@@ -2083,6 +2144,7 @@ mod tests {
         step_files(std::path::Path::new(&folder), 0, &mut files);
         let l = limits();
         let (mut whole, mut open, mut unreadable) = (0usize, 0usize, 0usize);
+        let mut swept = 0usize;
         let mut refused_by_code: std::collections::BTreeMap<String, usize> =
             std::collections::BTreeMap::new();
         for path in &files {
@@ -2091,8 +2153,12 @@ mod tests {
                 continue;
             };
             let text = String::from_utf8_lossy(&bytes);
-            match read_step(&text, &l) {
-                Ok(bodies) => {
+            match read_step_noted(&text, &l) {
+                Ok((bodies, has_swept)) => {
+                    if has_swept {
+                        swept += 1;
+                        println!("REVOLUCION {}", short_hash(&bytes));
+                    }
                     if bodies.iter().all(|b| b.mesh.check_closed().is_ok()) {
                         whole += 1;
                     } else {
@@ -2112,7 +2178,7 @@ mod tests {
             }
         }
         println!(
-            "CORPUS files={} whole={whole} open={open} unreadable={unreadable} refused={:?}",
+            "CORPUS files={} whole={whole} open={open} unreadable={unreadable} swept_warning={swept} refused={:?}",
             files.len(),
             refused_by_code
         );

@@ -1269,10 +1269,18 @@ fn run_mesh_info(args: &[String]) -> Result<bool, String> {
     };
     let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let name = file.to_string_lossy();
-    let limits = eh3d_phoenix_cad::step_import::StepLimits::from_settings(&settings.mesh);
-    let bodies = eh3d_phoenix_cad::interchange::read_file_bytes_limited(&name, &bytes, &limits)
+    let limits = eh3d_phoenix_cad::interchange::ReadLimits::from_settings(&settings.mesh);
+    let read = eh3d_phoenix_cad::interchange::read_file_checked(&name, &bytes, &limits)
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    let bodies = read.bodies;
     println!("{}: {} solids", file.display(), bodies.len());
+    for w in &read.warnings {
+        println!(
+            "{}: {}",
+            w.name(),
+            eh3d_phoenix_cad::mesh_cli::warning_text(w, Lang::En)
+        );
+    }
     let mut all_closed = true;
     for eh3d_phoenix_cad::interchange::Body {
         name: solid, mesh, ..

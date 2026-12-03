@@ -22,6 +22,9 @@ pub enum ReadWarning {
     BinaryWithSolidHeader,
     /// Something of the file is not read (what).
     Ignored(String),
+    /// A STEP file has faces on a surface of revolution or of linear extrusion, read as the
+    /// surfaces say, but whose sense and parametrisation have not been checked against real files.
+    UnverifiedSweptSurface,
 }
 
 impl ReadWarning {
@@ -33,6 +36,7 @@ impl ReadWarning {
             ReadWarning::NonFinite(_) => "non_finite",
             ReadWarning::BinaryWithSolidHeader => "binary_with_solid_header",
             ReadWarning::Ignored(_) => "ignored",
+            ReadWarning::UnverifiedSweptSurface => "unverified_swept_surface",
         }
     }
 }

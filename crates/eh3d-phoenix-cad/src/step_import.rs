@@ -490,6 +490,9 @@ struct Reader<'a> {
     /// The whole ball or torus that the last face read was, for the exact values of a solid that
     /// is nothing else.
     round: RefCell<Option<Round>>,
+    /// Whether a face on a surface of revolution or of linear extrusion was read, whose sense and
+    /// parametrisation are only checked against files written for the tests.
+    swept: Cell<bool>,
 }
 
 /// Which side of its faces the material of a shell lies on, as the shell says.
@@ -901,8 +904,10 @@ fn add_face(
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
         if kind == "SURFACE_OF_REVOLUTION" || kind == "SURFACE_OF_LINEAR_EXTRUSION" {
-            return spline::add_swept_face(r, b, id, s, &bounds, sense, limits)
-                .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
+            spline::add_swept_face(r, b, id, s, &bounds, sense, limits)
+                .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"))?;
+            r.swept.set(true);
+            return Ok(());
         }
         if spline::is_surface(r.entity(s)?) {
             let what = if kind.is_empty() {
@@ -1361,10 +1366,15 @@ const OTHER_SOLIDS: [&str; 7] = [
 /// The solids of a STEP file with the unit read and the limits kept; see the module. Each solid
 /// carries every name that the file gives it (see the module `names`).
 pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
-    Ok(read_all(text, limits)?
-        .into_iter()
-        .map(|(b, _)| b)
-        .collect())
+    Ok(read_step_noted(text, limits)?.0)
+}
+
+/// The solids of `read_step` and whether any face of them lies on a `SURFACE_OF_REVOLUTION` or a
+/// `SURFACE_OF_LINEAR_EXTRUSION`, whose sense and parametrisation have not been checked against
+/// real files (only against files written for the tests), so that the report can say so.
+pub fn read_step_noted(text: &str, limits: &StepLimits) -> Result<(Vec<Body>, bool), String> {
+    let (solids, swept) = read_all(text, limits)?;
+    Ok((solids.into_iter().map(|(b, _)| b).collect(), swept))
 }
 
 /// For each solid of `read_step`, in the same order, every name the file gives it and the name
@@ -1372,6 +1382,7 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
 /// refused here with the same message.
 pub fn read_step_names(text: &str, limits: &StepLimits) -> Result<Vec<StepNames>, String> {
     Ok(read_all(text, limits)?
+        .0
         .into_iter()
         .map(|(b, _)| b.names.unwrap_or_default())
         .collect())
@@ -1383,6 +1394,7 @@ pub fn read_step_names(text: &str, limits: &StepLimits) -> Result<Vec<StepNames>
 /// the faces are checked as `read_step` checks them, so a file that one refuses the other refuses.
 pub fn read_step_exact(text: &str, limits: &StepLimits) -> Result<Vec<Option<ExactSolid>>, String> {
     Ok(read_all(text, limits)?
+        .0
         .into_iter()
         .map(|(_, x)| x)
         .collect())
@@ -1390,7 +1402,7 @@ pub fn read_step_exact(text: &str, limits: &StepLimits) -> Result<Vec<Option<Exa
 
 type Solid = (Body, Option<ExactSolid>);
 
-fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<Solid>, String> {
+fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, bool), String> {
     if text.len() > limits.max_bytes {
         return Err(format!(
             "the file is larger than the {} KiB that the settings allow",
@@ -1409,6 +1421,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<Solid>, String> {
         spline: limits.spline,
         corners_left: Cell::new(limits.max_triangles.saturating_mul(6).saturating_add(64)),
         round: RefCell::new(None),
+        swept: Cell::new(false),
     };
     let solids: Vec<usize> = map
         .iter()
@@ -1483,7 +1496,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<Solid>, String> {
             exact,
         ));
     }
-    Ok(bodies)
+    Ok((bodies, reader.swept.get()))
 }
 
 #[cfg(test)]
