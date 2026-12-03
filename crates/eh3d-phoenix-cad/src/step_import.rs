@@ -31,10 +31,10 @@
 //! different from the others, as the module `names` tells: see [`read_step_names`].
 //!
 //! Everything else is refused, in order, with the number and the name of the first entity that
-//! cannot be read: a part of a torus, a surface of revolution or of linear extrusion, an edge on an
-//! ellipse, a B-spline without its knots, an open shell, and the solids that are not a boundary
-//! representation. Nothing is guessed and nothing is left out, so a file that is read is the whole
-//! of what it holds.
+//! cannot be read: a part of a torus, a surface of revolution or of linear extrusion of a line or of
+//! a curve that is neither a B-spline nor a circle, an edge on an ellipse, a B-spline without its
+//! knots, an open shell, and the solids that are not a boundary representation. Nothing is guessed
+//! and nothing is left out, so a file that is read is the whole of what it holds.
 //!
 //! The size of the file, the number of its entities, the number of its faces and the number of
 //! triangles are limited by the settings (`mesh.step_max_kib`, `mesh.step_max_entities`,
