@@ -460,6 +460,110 @@ impl Curve {
     }
 }
 
+/// The knots of one whole turn of a circle as a rational quadratic B-spline (four arcs of a
+/// quarter turn, each between two corners of a square), as the parameters go from 0 to 1.
+const TURN_KNOTS: [f64; 12] = [
+    0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+];
+
+/// The nine control points of a whole turn of a circle, as the offsets along the two axes of its
+/// plane (in units of the radius) and the weight of each: the corners of the square that holds the
+/// circle have the weight of a half of the square root of two, the middles of its sides one.
+const TURN_NET: [(f64, f64, f64); 9] = [
+    (1.0, 0.0, 1.0),
+    (1.0, 1.0, std::f64::consts::FRAC_1_SQRT_2),
+    (0.0, 1.0, 1.0),
+    (-1.0, 1.0, std::f64::consts::FRAC_1_SQRT_2),
+    (-1.0, 0.0, 1.0),
+    (-1.0, -1.0, std::f64::consts::FRAC_1_SQRT_2),
+    (0.0, -1.0, 1.0),
+    (1.0, -1.0, std::f64::consts::FRAC_1_SQRT_2),
+    (1.0, 0.0, 1.0),
+];
+
+fn cross(a: P3, b: P3) -> P3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+impl Curve {
+    /// How many control points the curve has.
+    pub(crate) fn control_count(&self) -> usize {
+        self.points.len()
+    }
+
+    /// A whole circle of the radius `radius` about `centre`, in the plane of the directions `x`
+    /// and `y` (unit, at right angles): an exact rational curve that starts at the point of `x`
+    /// and goes round towards `y`, its parameter going from 0 to 1.
+    pub(crate) fn circle(centre: P3, x: P3, y: P3, radius: f64) -> Curve {
+        let points = TURN_NET
+            .iter()
+            .map(|&(cx, cy, w)| {
+                let p: P3 = [0, 1, 2].map(|k| centre[k] + radius * (cx * x[k] + cy * y[k]));
+                [p[0] * w, p[1] * w, p[2] * w, w]
+            })
+            .collect();
+        Curve::new(2, TURN_KNOTS.to_vec(), points)
+    }
+
+    /// The surface of linear extrusion of the curve along `by` (in nanometres): `u` runs along the
+    /// curve and `v` from 0 to 1 along `by`, so that every point of the surface is a point of the
+    /// curve moved by `v * by`. It is exact, and rational when the curve is.
+    pub(crate) fn extruded(&self, by: P3) -> Surface {
+        let mut points = Vec::with_capacity(self.points.len() * 2);
+        for h in &self.points {
+            points.push(*h);
+            points.push([
+                h[0] + h[3] * by[0],
+                h[1] + h[3] * by[1],
+                h[2] + h[3] * by[2],
+                h[3],
+            ]);
+        }
+        Surface::new(
+            (self.degree, 1),
+            (self.knots.clone(), vec![0.0, 0.0, 1.0, 1.0]),
+            (self.points.len(), 2),
+            points,
+        )
+    }
+
+    /// The surface of revolution of the curve about the line through `origin` along `axis`: `u`
+    /// is the angle, from 0 to 1 for one whole turn counter-clockwise about the axis (the curve is
+    /// where `u` is 0), and `v` runs along the curve. It is exact: the circle that each control
+    /// point draws is the rational curve of a whole turn. `None` when the axis has no direction.
+    pub(crate) fn revolved(&self, origin: P3, axis: P3) -> Option<Surface> {
+        let length = dot(axis, axis).sqrt();
+        if !(length.is_finite() && length > 0.0) {
+            return None;
+        }
+        let a = axis.map(|v| v / length);
+        let mut points = Vec::with_capacity(TURN_NET.len() * self.points.len());
+        for &(cx, cy, f) in &TURN_NET {
+            for h in &self.points {
+                let w = h[3];
+                let q: P3 = [h[0] / w, h[1] / w, h[2] / w];
+                let along = dot(sub(q, origin), a);
+                let foot: P3 = [0, 1, 2].map(|k| origin[k] + along * a[k]);
+                let r = sub(q, foot);
+                let s = cross(a, r);
+                let p: P3 = [0, 1, 2].map(|k| foot[k] + cx * r[k] + cy * s[k]);
+                let wf = w * f;
+                points.push([p[0] * wf, p[1] * wf, p[2] * wf, wf]);
+            }
+        }
+        Some(Surface::new(
+            (2, self.degree),
+            (TURN_KNOTS.to_vec(), self.knots.clone()),
+            (TURN_NET.len(), self.points.len()),
+            points,
+        ))
+    }
+}
+
 /// A rational B-spline surface: a net of control points, `points[i * nv + j]` for the row `i`
 /// along `u` and the column `j` along `v`.
 #[derive(Debug, Clone)]
