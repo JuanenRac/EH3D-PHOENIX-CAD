@@ -187,7 +187,9 @@ impl<'a, 'm> Index<'a, 'm> {
         };
         for (id, e) in map {
             let name = e.name.as_str();
-            if name.ends_with("SHAPE_REPRESENTATION") {
+            if name.ends_with("SHAPE_REPRESENTATION")
+                && name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+            {
                 if let Some(Arg::List(items)) = e.args.get(1) {
                     for item in items {
                         if let Arg::Ref(solid) = item {
