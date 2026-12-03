@@ -37,6 +37,10 @@ pub const DEGREE_CAP: u32 = 32;
 /// The most rounds of splitting the edges of a face.
 const ROUNDS: usize = 24;
 
+/// How near two points are for a surface to close on itself or a place to be a pole, in
+/// nanometres, whatever the settings allow a corner to be off its surface.
+const CLOSE_NM: f64 = 1000.0;
+
 /// The deepest splitting of the parameters of a curve.
 const DEPTH: usize = 30;
 
@@ -504,6 +508,7 @@ impl Surface {
     /// of the range of `u` are the same along the whole of `v` (to within `on_nm`), and likewise
     /// along `v`. A parameter outside the range of a closed direction then goes round it.
     pub(crate) fn with_closure(mut self, on_nm: f64) -> Surface {
+        let on_nm = on_nm.min(CLOSE_NM);
         let (ru, rv) = self.domain();
         let (mut closed_u, mut closed_v) = (true, true);
         for k in 0..=8u8 {
@@ -533,6 +538,7 @@ impl Surface {
     /// Whether the parameters are at a pole of a closed surface: a place where the whole of one
     /// parameter is the same point, so that the other parameter says nothing.
     pub(crate) fn is_pole(&self, uv: [f64; 2], on_nm: f64) -> bool {
+        let on_nm = on_nm.min(CLOSE_NM);
         let (ru, rv) = self.domain();
         let mut pole = false;
         if self.closed.0 {
