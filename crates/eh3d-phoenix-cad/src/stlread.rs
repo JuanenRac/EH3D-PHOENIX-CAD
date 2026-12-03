@@ -25,6 +25,9 @@ pub enum ReadWarning {
     /// A STEP file has faces on a surface of revolution or of linear extrusion, read as the
     /// surfaces say, but whose sense and parametrisation have not been checked against real files.
     UnverifiedSweptSurface,
+    /// A STEP file was read with the parts of its assemblies moved to the places that their
+    /// occurrences give them, which has only been checked against files written for the tests.
+    UnverifiedPlacement,
 }
 
 impl ReadWarning {
@@ -37,6 +40,7 @@ impl ReadWarning {
             ReadWarning::BinaryWithSolidHeader => "binary_with_solid_header",
             ReadWarning::Ignored(_) => "ignored",
             ReadWarning::UnverifiedSweptSurface => "unverified_swept_surface",
+            ReadWarning::UnverifiedPlacement => "unverified_placement",
         }
     }
 }

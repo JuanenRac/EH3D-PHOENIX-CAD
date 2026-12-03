@@ -58,6 +58,7 @@ pub fn warning_text(w: &ReadWarning, lang: crate::lang::Lang) -> String {
         ReadWarning::BinaryWithSolidHeader => Msg::ReadWarnBinarySolid.tr(lang).to_owned(),
         ReadWarning::Ignored(what) => fill(Msg::ReadWarnIgnored.tr(lang), &[what]),
         ReadWarning::UnverifiedSweptSurface => Msg::ReadWarnUnverifiedSwept.tr(lang).to_owned(),
+        ReadWarning::UnverifiedPlacement => Msg::ReadWarnUnverifiedPlacement.tr(lang).to_owned(),
     }
 }
 

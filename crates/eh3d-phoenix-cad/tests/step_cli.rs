@@ -252,6 +252,32 @@ fn the_limits_of_the_settings_refuse_a_step_file_with_their_name() {
 }
 
 #[test]
+fn the_switch_that_places_the_parts_of_an_assembly_is_0_or_1_and_off_in_the_shipped_file() {
+    let dir = Scratch::new("place");
+    let out = plate_step(&dir);
+    let config = dir.file("place.cfg");
+    fs::write(&config, "[mesh]\nstep_place_occurrences = 2\n").unwrap();
+    let (code, _, err) = run(&["mesh-info", &out, "--config", &config]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("mesh.step_place_occurrences must be 0 or 1"),
+        "{err}"
+    );
+    // on, a file with no assembly is read as it is
+    fs::write(&config, "[mesh]\nstep_place_occurrences = 1\n").unwrap();
+    let (on_code, on, _) = run(&["mesh-info", &out, "--config", &config]);
+    let (off_code, off, _) = run(&["mesh-info", &out]);
+    assert_eq!((on_code, off_code), (0, 0));
+    assert_eq!(on, off);
+    let (code, defaults, _) = run(&["config"]);
+    assert_eq!(code, 0);
+    assert!(
+        defaults.contains("step_place_occurrences = 0"),
+        "{defaults}"
+    );
+}
+
+#[test]
 fn a_face_that_cannot_be_read_is_refused_by_name_and_a_stp_file_is_read() {
     let dir = Scratch::new("refuse");
     let plate = plate_step(&dir);

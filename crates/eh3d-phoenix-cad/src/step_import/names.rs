@@ -23,7 +23,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Arg, Entity};
+use super::place::Affine;
+use super::{Arg, Entity, Reader};
+
+/// A name and a motion: of one occurrence while a chain of occurrences is walked, and of a whole
+/// path once it is made. The motion is `None` when the file does not say it in a way that is read.
+type Step = (String, Option<Affine>);
 
 /// The most levels of an assembly that are followed from a part up to the top.
 pub const MAX_DEPTH: usize = 32;
@@ -35,7 +40,7 @@ pub const MAX_PATHS: usize = 64;
 const MAX_CHARS: usize = 200;
 
 /// Every name that a STEP file gives to one solid, as written, and the name shown for it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct StepNames {
     /// The name of the solid itself; empty when it has none.
     pub solid: String,
@@ -51,6 +56,11 @@ pub struct StepNames {
     /// product down (`Rack / Left shelf / Bolt`), in the order of the file; empty when the solid is
     /// not placed by any.
     pub occurrences: Vec<String>,
+    /// For each path of `occurrences`, in the same order, the motion that carries the solid from
+    /// its own frame to the frame of the top product, made of the `ITEM_DEFINED_TRANSFORMATION` of
+    /// each occurrence on the path; `None` when an occurrence of the path has no transformation
+    /// that this reader takes or the chain does not reach a top product (see the module `place`).
+    pub placements: Vec<Option<Affine>>,
     /// The name shown for the solid, different from that of every other solid of the file.
     pub label: String,
     /// The colour the file gives the solid (red, green and blue from 0 to 255); `None` when it
@@ -140,8 +150,17 @@ pub(super) fn reference(arg: Option<&Arg>) -> Option<usize> {
 }
 
 /// What the entities say about who holds what, found in one pass over them.
-struct Index<'a> {
-    map: &'a BTreeMap<usize, Entity>,
+struct Index<'a, 'm> {
+    map: &'m BTreeMap<usize, Entity>,
+    /// The reader of the file, for the frames of the placements.
+    reader: &'a Reader<'m>,
+    /// For anything a `PRODUCT_DEFINITION_SHAPE` is of (a product definition or an occurrence),
+    /// the shape definitions that say so.
+    on_shape: BTreeMap<usize, Vec<usize>>,
+    /// For a shape definition of an occurrence, the relationships that give its transformation.
+    relations: BTreeMap<usize, Vec<usize>>,
+    /// For a product definition, the representations that are its shape.
+    reps_of: BTreeMap<usize, Vec<usize>>,
     /// For a solid, the representations that list it.
     holders: BTreeMap<usize, Vec<usize>>,
     /// For a representation, the shape definitions that use it.
@@ -152,10 +171,15 @@ struct Index<'a> {
     placed: BTreeMap<usize, Vec<usize>>,
 }
 
-impl<'a> Index<'a> {
-    fn new(map: &'a BTreeMap<usize, Entity>) -> Index<'a> {
+impl<'a, 'm> Index<'a, 'm> {
+    fn new(reader: &'a Reader<'m>) -> Index<'a, 'm> {
+        let map = reader.map;
         let mut index = Index {
             map,
+            reader,
+            on_shape: BTreeMap::new(),
+            relations: BTreeMap::new(),
+            reps_of: BTreeMap::new(),
             holders: BTreeMap::new(),
             shapes: BTreeMap::new(),
             definitions: BTreeMap::new(),
@@ -163,7 +187,9 @@ impl<'a> Index<'a> {
         };
         for (id, e) in map {
             let name = e.name.as_str();
-            if name.ends_with("SHAPE_REPRESENTATION") {
+            if name.ends_with("SHAPE_REPRESENTATION")
+                && name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+            {
                 if let Some(Arg::List(items)) = e.args.get(1) {
                     for item in items {
                         if let Arg::Ref(solid) = item {
@@ -180,6 +206,13 @@ impl<'a> Index<'a> {
             } else if name == "PRODUCT_DEFINITION_SHAPE" {
                 if let Some(definition) = reference(e.args.get(2)) {
                     index.definitions.insert(*id, definition);
+                    index.on_shape.entry(definition).or_default().push(*id);
+                }
+            } else if name == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" {
+                if let (Some(relation), Some(shape)) =
+                    (reference(e.args.first()), reference(e.args.get(1)))
+                {
+                    index.relations.entry(shape).or_default().push(relation);
                 }
             } else if matches!(
                 name,
@@ -192,6 +225,18 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        let mut reps_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (representation, shapes) in &index.shapes {
+            for shape in shapes {
+                if let Some(definition) = index.definitions.get(shape) {
+                    reps_of
+                        .entry(*definition)
+                        .or_default()
+                        .push(*representation);
+                }
+            }
+        }
+        index.reps_of = reps_of;
         index
     }
 
@@ -232,9 +277,76 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// The motion that the file gives one occurrence: from the frame of the part it places to the
+    /// frame of the assembly that holds it. The `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` of the
+    /// shape definition of the occurrence names a relationship between two representations with an
+    /// `ITEM_DEFINED_TRANSFORMATION` of two placements; each placement belongs to the
+    /// representation that comes at its own place in the relationship, and the one whose
+    /// representation is the shape of the part (the related product definition of the occurrence)
+    /// is the frame of the part, the other the frame in the assembly. When the representations are
+    /// not those of the part and of the assembly, or the transformation is of another kind, the
+    /// file does not say it in a way that is read and there is no motion.
+    fn occurrence_transform(&self, occurrence: usize) -> Option<Affine> {
+        let o = self.map.get(&occurrence)?;
+        let parent = reference(o.args.get(3))?;
+        let child = reference(o.args.get(4))?;
+        let child_reps = self.reps_of.get(&child)?;
+        let parent_reps = self.reps_of.get(&parent)?;
+        self.on_shape
+            .get(&occurrence)?
+            .iter()
+            .flat_map(|shape| self.relations.get(shape).into_iter().flatten())
+            .find_map(|relation| self.relation_transform(*relation, child_reps, parent_reps))
+    }
+
+    /// The motion of one relationship written as an entity of several names
+    /// (`REPRESENTATION_RELATIONSHIP` with `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`).
+    fn relation_transform(
+        &self,
+        relation: usize,
+        child_reps: &[usize],
+        parent_reps: &[usize],
+    ) -> Option<Affine> {
+        let e = self.map.get(&relation)?;
+        let (mut ends, mut transformation) = (None, None);
+        for part in &e.args {
+            if let Arg::Typed(name, args) = part {
+                match name.as_str() {
+                    "REPRESENTATION_RELATIONSHIP" => {
+                        ends = Some((reference(args.get(2))?, reference(args.get(3))?));
+                    }
+                    "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" => {
+                        transformation = reference(args.first());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let ((first, second), transformation) = (ends?, self.map.get(&transformation?)?);
+        if transformation.name != "ITEM_DEFINED_TRANSFORMATION" {
+            return None;
+        }
+        let item_1 = self
+            .reader
+            .frame(reference(transformation.args.get(2))?)
+            .ok()?;
+        let item_2 = self
+            .reader
+            .frame(reference(transformation.args.get(3))?)
+            .ok()?;
+        let first_is_child = child_reps.contains(&first) && parent_reps.contains(&second);
+        let second_is_child = child_reps.contains(&second) && parent_reps.contains(&first);
+        match (first_is_child, second_is_child) {
+            (true, false) => Some(Affine::between(&item_1, &item_2)),
+            (false, true) => Some(Affine::between(&item_2, &item_1)),
+            _ => None,
+        }
+    }
+
     /// Keeps a path: the name of the product at the top (when there is one) and the names of the
-    /// occurrences, the last one placed first in `trail`.
-    fn emit(&self, top: Option<usize>, trail: &[String], out: &mut Vec<String>) {
+    /// occurrences, the last one placed first in `trail`, with the motion of the whole chain when
+    /// it is `complete` (it reaches a top product) and every occurrence of it has one.
+    fn emit(&self, top: Option<usize>, trail: &[Step], complete: bool, out: &mut Vec<Step>) {
         if out.len() >= MAX_PATHS {
             return;
         }
@@ -247,12 +359,22 @@ impl<'a> Index<'a> {
             trail
                 .iter()
                 .rev()
-                .map(String::as_str)
+                .map(|(name, _)| name.as_str())
                 .filter(|s| !s.is_empty()),
         );
-        if !parts.is_empty() {
-            out.push(parts.join(" / "));
+        if parts.is_empty() {
+            return;
         }
+        let motion = if complete {
+            trail
+                .iter()
+                .try_fold(Affine::IDENTITY, |motion, (_, step)| {
+                    (*step).map(|step| motion.then(&step))
+                })
+        } else {
+            None
+        };
+        out.push((parts.join(" / "), motion));
     }
 
     /// The paths of the occurrences from the top down to a product definition: the name of the top
@@ -262,9 +384,9 @@ impl<'a> Index<'a> {
     fn paths(
         &self,
         definition: usize,
-        trail: &mut Vec<String>,
+        trail: &mut Vec<Step>,
         seen: &mut Vec<usize>,
-        out: &mut Vec<String>,
+        out: &mut Vec<Step>,
     ) {
         if out.len() >= MAX_PATHS {
             return;
@@ -272,7 +394,7 @@ impl<'a> Index<'a> {
         let above: &[usize] = self.placed.get(&definition).map_or(&[][..], Vec::as_slice);
         if above.is_empty() || seen.len() >= MAX_DEPTH {
             if !trail.is_empty() {
-                self.emit(Some(definition), trail, out);
+                self.emit(Some(definition), trail, above.is_empty(), out);
             }
             return;
         }
@@ -281,10 +403,13 @@ impl<'a> Index<'a> {
                 .map
                 .get(&occurrence)
                 .and_then(|o| reference(o.args.get(3)));
-            trail.push(self.occurrence_name(occurrence));
+            trail.push((
+                self.occurrence_name(occurrence),
+                self.occurrence_transform(occurrence),
+            ));
             match parent {
-                None => self.emit(None, trail, out),
-                Some(p) if seen.contains(&p) => self.emit(Some(definition), trail, out),
+                None => self.emit(None, trail, false, out),
+                Some(p) if seen.contains(&p) => self.emit(Some(definition), trail, false, out),
                 Some(p) => {
                     seen.push(p);
                     self.paths(p, trail, seen, out);
@@ -297,8 +422,9 @@ impl<'a> Index<'a> {
 }
 
 /// The names of the solids given, in the same order, with the labels shown made different.
-pub(super) fn solid_names(map: &BTreeMap<usize, Entity>, solids: &[usize]) -> Vec<StepNames> {
-    let index = Index::new(map);
+pub(super) fn solid_names(reader: &Reader<'_>, solids: &[usize]) -> Vec<StepNames> {
+    let map = reader.map;
+    let index = Index::new(reader);
     let styles = super::style::solid_styles(map, solids);
     let mut out: Vec<StepNames> = Vec::with_capacity(solids.len());
     for (solid, style) in solids.iter().zip(styles) {
@@ -331,7 +457,9 @@ pub(super) fn solid_names(map: &BTreeMap<usize, Entity>, solids: &[usize]) -> Ve
             let (product, product_id) = index.product_of(d);
             names.product = product;
             names.product_id = product_id;
-            index.paths(d, &mut Vec::new(), &mut vec![d], &mut names.occurrences);
+            let mut found: Vec<Step> = Vec::new();
+            index.paths(d, &mut Vec::new(), &mut vec![d], &mut found);
+            (names.occurrences, names.placements) = found.into_iter().unzip();
         }
         names.label = shown(&names);
         out.push(names);
@@ -341,7 +469,7 @@ pub(super) fn solid_names(map: &BTreeMap<usize, Entity>, solids: &[usize]) -> Ve
 }
 
 /// The name shown for a solid, before the repeats are told apart.
-fn shown(n: &StepNames) -> String {
+pub(super) fn shown(n: &StepNames) -> String {
     if let Some(path) = n.occurrences.first() {
         let ends_with_own = path
             .rsplit(" / ")
@@ -361,7 +489,7 @@ fn shown(n: &StepNames) -> String {
 
 /// Gives each label that repeats an earlier one a number after it, ` (2)`, ` (3)`..., going on
 /// when that name is taken too.
-fn make_different(names: &mut [StepNames]) {
+pub(super) fn make_different(names: &mut [StepNames]) {
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut next: BTreeMap<String, usize> = BTreeMap::new();
     for n in names.iter_mut() {
