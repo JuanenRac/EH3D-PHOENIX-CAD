@@ -304,6 +304,18 @@ pub struct MeshSettings {
     pub step_max_faces: u32,
     /// The straight pieces that stand for a whole turn of a circle of a STEP file that is read.
     pub step_segments_per_turn: u32,
+    /// The highest degree of a B-spline curve or surface of a STEP file that is read.
+    pub step_spline_max_degree: u32,
+    /// The most control points of one B-spline curve or surface of a STEP file that is read.
+    pub step_spline_max_control: u32,
+    /// The most knots (with their repeats) of one direction of a B-spline of a STEP file that is read.
+    pub step_spline_max_knots: u32,
+    /// The most straight pieces of one B-spline curve of a STEP file that is read.
+    pub step_spline_max_pieces: u32,
+    /// How far, in micrometres, a straight piece or a triangle may be from a B-spline of a STEP file that is read.
+    pub step_spline_tolerance_um: u32,
+    /// How far, in micrometres, a corner of a face may be from its B-spline surface or curve.
+    pub step_spline_on_um: u32,
     /// The largest file of triangles that is read (STL, OBJ, 3MF, PLY, OFF or DXF), in kibibytes;
     /// it is also the most that one entry of a 3MF package may hold once unpacked.
     pub read_max_kib: u32,
@@ -320,6 +332,16 @@ impl MeshSettings {
     pub const STEP_ENTITIES_CAP: u32 = 50_000_000;
     /// The most faces of a STEP file that can be asked for.
     pub const STEP_FACES_CAP: u32 = 10_000_000;
+    /// The most control points of a B-spline that can be asked for.
+    pub const SPLINE_CONTROL_CAP: u32 = 4_000_000;
+    /// The most knots of a B-spline that can be asked for.
+    pub const SPLINE_KNOTS_CAP: u32 = 1_000_000;
+    /// The most straight pieces of a B-spline curve that can be asked for.
+    pub const SPLINE_PIECES_CAP: u32 = 100_000;
+    /// The widest tolerance of a B-spline that can be asked for, in micrometres (ten centimetres).
+    pub const SPLINE_TOLERANCE_CAP_UM: u32 = 100_000;
+    /// The farthest that a corner may be from its B-spline that can be asked for, in micrometres (a metre).
+    pub const SPLINE_ON_CAP_UM: u32 = 1_000_000;
     /// The most kibibytes of a file of triangles that can be asked for.
     pub const READ_KIB_CAP: u32 = 4_194_304;
     /// The most triangles of a file that can be asked for.
@@ -397,6 +419,48 @@ impl MeshSettings {
                 "mesh.step_segments_per_turn must be from 8 to 720".into(),
             ));
         }
+        let step_spline_max_degree = c.number("mesh.step_spline_max_degree")?;
+        if !(1..=crate::step_spline::DEGREE_CAP).contains(&step_spline_max_degree) {
+            return Err(CadError::Config(format!(
+                "mesh.step_spline_max_degree must be from 1 to {}",
+                crate::step_spline::DEGREE_CAP
+            )));
+        }
+        let step_spline_max_control = c.number("mesh.step_spline_max_control")?;
+        if !(4..=Self::SPLINE_CONTROL_CAP).contains(&step_spline_max_control) {
+            return Err(CadError::Config(format!(
+                "mesh.step_spline_max_control must be from 4 to {}",
+                Self::SPLINE_CONTROL_CAP
+            )));
+        }
+        let step_spline_max_knots = c.number("mesh.step_spline_max_knots")?;
+        if !(4..=Self::SPLINE_KNOTS_CAP).contains(&step_spline_max_knots) {
+            return Err(CadError::Config(format!(
+                "mesh.step_spline_max_knots must be from 4 to {}",
+                Self::SPLINE_KNOTS_CAP
+            )));
+        }
+        let step_spline_max_pieces = c.number("mesh.step_spline_max_pieces")?;
+        if !(4..=Self::SPLINE_PIECES_CAP).contains(&step_spline_max_pieces) {
+            return Err(CadError::Config(format!(
+                "mesh.step_spline_max_pieces must be from 4 to {}",
+                Self::SPLINE_PIECES_CAP
+            )));
+        }
+        let step_spline_tolerance_um = c.number("mesh.step_spline_tolerance_um")?;
+        if !(1..=Self::SPLINE_TOLERANCE_CAP_UM).contains(&step_spline_tolerance_um) {
+            return Err(CadError::Config(format!(
+                "mesh.step_spline_tolerance_um must be from 1 to {}",
+                Self::SPLINE_TOLERANCE_CAP_UM
+            )));
+        }
+        let step_spline_on_um = c.number("mesh.step_spline_on_um")?;
+        if !(1..=Self::SPLINE_ON_CAP_UM).contains(&step_spline_on_um) {
+            return Err(CadError::Config(format!(
+                "mesh.step_spline_on_um must be from 1 to {}",
+                Self::SPLINE_ON_CAP_UM
+            )));
+        }
         let read_max_kib = c.number("mesh.read_max_kib")?;
         if !(1..=Self::READ_KIB_CAP).contains(&read_max_kib) {
             return Err(CadError::Config(format!(
@@ -428,6 +492,12 @@ impl MeshSettings {
             step_max_entities,
             step_max_faces,
             step_segments_per_turn,
+            step_spline_max_degree,
+            step_spline_max_control,
+            step_spline_max_knots,
+            step_spline_max_pieces,
+            step_spline_tolerance_um,
+            step_spline_on_um,
             read_max_kib,
             read_max_triangles,
             zip_max_entries,
@@ -1882,6 +1952,12 @@ markup_percent = 1000
                 step_max_entities: 1_000_000,
                 step_max_faces: 100_000,
                 step_segments_per_turn: 72,
+                step_spline_max_degree: 12,
+                step_spline_max_control: 100_000,
+                step_spline_max_knots: 4096,
+                step_spline_max_pieces: 2000,
+                step_spline_tolerance_um: 10,
+                step_spline_on_um: 100,
                 read_max_kib: 524_288,
                 read_max_triangles: 5_000_000,
                 zip_max_entries: 1000,
