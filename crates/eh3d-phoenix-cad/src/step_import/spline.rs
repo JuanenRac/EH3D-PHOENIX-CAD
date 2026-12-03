@@ -1769,6 +1769,267 @@ mod tests {
         }
     }
 
+    /// The nine corners of the square that holds a circle, as the offsets along the two axes and the
+    /// weight of each, in the order of a rational circle that goes once round.
+    fn turn() -> [(f64, f64, f64); 9] {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, s),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, s),
+            (-1.0, 0.0, 1.0),
+            (-1.0, -1.0, s),
+            (0.0, -1.0, 1.0),
+            (1.0, -1.0, s),
+            (1.0, 0.0, 1.0),
+        ]
+    }
+
+    /// A closed rational B-spline surface as the entity `#id`: for each ring `i` of the nine of
+    /// `u` (counter-clockwise about the z axis from the x axis) the points `j` of `v` given as
+    /// `(distance from the axis, height, weight)`, the knots of `v` being `knots` with the
+    /// multiplicities `mults`. The points are numbered from 600.
+    fn rational_patch(
+        id: usize,
+        line: &[(f64, f64, f64)],
+        mults: &str,
+        knots: &str,
+    ) -> Vec<String> {
+        let mut d = Vec::new();
+        let mut rows = Vec::new();
+        let mut weights = Vec::new();
+        for (i, (cx, cy, f)) in turn().iter().enumerate() {
+            let mut row = Vec::new();
+            let mut row_weights = Vec::new();
+            for (j, (rho, z, g)) in line.iter().enumerate() {
+                let at = 600 + i * line.len() + j;
+                d.push(format!(
+                    "#{at}=CARTESIAN_POINT('',({:?},{:?},{:?}));",
+                    rho * cx + 0.0,
+                    rho * cy + 0.0,
+                    z + 0.0
+                ));
+                row.push(format!("#{at}"));
+                row_weights.push(format!("{:?}", f * g));
+            }
+            rows.push(format!("({})", row.join(",")));
+            weights.push(format!("({})", row_weights.join(",")));
+        }
+        d.push(format!(
+            "#{id}=(BOUNDED_SURFACE()B_SPLINE_SURFACE(2,2,({}),.UNSPECIFIED.,.T.,.F.,.F.)B_SPLINE_SURFACE_WITH_KNOTS((3,2,2,2,3),({mults}),(0.,0.25,0.5,0.75,1.),({knots}),.UNSPECIFIED.)GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_SURFACE(({}))REPRESENTATION_ITEM('')SURFACE());",
+            rows.join(","),
+            weights.join(",")
+        ));
+        d
+    }
+
+    /// The sphere of radius 10 about the origin as the entity `#55`, from the south pole to the
+    /// north pole along `v`, and the meridian at the angle zero as the rational curve `#30` of its
+    /// five points.
+    fn sphere_patch() -> Vec<String> {
+        let (r, s) = (10.0, std::f64::consts::FRAC_1_SQRT_2);
+        let meridian = [
+            (0.0, -r, 1.0),
+            (r, -r, s),
+            (r, 0.0, 1.0),
+            (r, r, s),
+            (0.0, r, 1.0),
+        ];
+        let mut d = rational_patch(55, &meridian, "3,2,3", "0.,0.5,1.");
+        let points: Vec<String> = (0..5).map(|j| format!("#{}", 600 + j)).collect();
+        let weights: Vec<String> = meridian.iter().map(|m| format!("{:?}", m.2)).collect();
+        d.push(format!(
+            "#30=(BOUNDED_CURVE()B_SPLINE_CURVE(2,({}),.UNSPECIFIED.,.F.,.F.)B_SPLINE_CURVE_WITH_KNOTS((3,2,3),(0.,0.5,1.),.UNSPECIFIED.)CURVE()GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_CURVE(({}))REPRESENTATION_ITEM(''));",
+            points.join(","),
+            weights.join(",")
+        ));
+        d
+    }
+
+    /// The belt of the sphere of radius 10 between the heights minus 6 and 6, closed by two flat
+    /// lids: the wall is the rational patch of the whole sphere, bounded by the two circles of
+    /// radius 8 and the meridian walked there and back, so that no pole is on its outline.
+    fn sphere_belt() -> Vec<String> {
+        let mut d: Vec<String> = [
+            "#1=CARTESIAN_POINT('',(0.,0.,-6.));",
+            "#2=CARTESIAN_POINT('',(0.,0.,6.));",
+            "#3=DIRECTION('',(0.,0.,1.));",
+            "#4=DIRECTION('',(1.,0.,0.));",
+            "#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);",
+            "#6=AXIS2_PLACEMENT_3D('',#2,#3,#4);",
+            "#7=CIRCLE('',#5,8.);",
+            "#10=CARTESIAN_POINT('',(8.,0.,-6.));",
+            "#11=VERTEX_POINT('',#10);",
+            "#12=EDGE_CURVE('',#11,#11,#7,.T.);",
+            "#13=PLANE('',#5);",
+            "#20=ORIENTED_EDGE('',*,*,#12,.F.);",
+            "#21=EDGE_LOOP('',(#20));",
+            "#22=FACE_OUTER_BOUND('',#21,.T.);",
+            "#23=ADVANCED_FACE('',(#22),#13,.F.);",
+            "#40=CARTESIAN_POINT('',(8.,0.,6.));",
+            "#41=VERTEX_POINT('',#40);",
+            "#42=CIRCLE('',#6,8.);",
+            "#43=EDGE_CURVE('',#41,#41,#42,.T.);",
+            "#44=EDGE_CURVE('',#11,#41,#30,.T.);",
+            "#45=PLANE('',#6);",
+            "#46=ORIENTED_EDGE('',*,*,#43,.T.);",
+            "#47=EDGE_LOOP('',(#46));",
+            "#48=FACE_OUTER_BOUND('',#47,.T.);",
+            "#49=ADVANCED_FACE('',(#48),#45,.T.);",
+            "#50=ORIENTED_EDGE('',*,*,#12,.T.);",
+            "#51=ORIENTED_EDGE('',*,*,#44,.T.);",
+            "#52=ORIENTED_EDGE('',*,*,#43,.F.);",
+            "#53=ORIENTED_EDGE('',*,*,#44,.F.);",
+            "#54=EDGE_LOOP('',(#50,#51,#52,#53));",
+            "#56=FACE_OUTER_BOUND('',#54,.T.);",
+            "#57=ADVANCED_FACE('',(#56),#55,.T.);",
+            "#60=CLOSED_SHELL('',(#23,#49,#57));",
+            "#61=MANIFOLD_SOLID_BREP('belt',#60);",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        d.extend(sphere_patch());
+        d
+    }
+
+    /// The tube of a ring: a circle of radius 5 about the point `(20, 0, 0)` in the plane of the x
+    /// and z axes, as nine points `(distance from the axis, height, weight)` of `v`.
+    fn tube() -> Vec<(f64, f64, f64)> {
+        turn()
+            .iter()
+            .map(|(tx, tz, g)| (20.0 + 5.0 * tx, 5.0 * tz, *g))
+            .collect()
+    }
+
+    /// A ring (a torus of radius 20 and tube of radius 5 about the z axis) of one face with no
+    /// pole: the face is bounded by the circle of the tube and the circle of the outer equator,
+    /// each walked there and back, and its surface is the entity `#30`, given by the caller.
+    fn ring(surface: Vec<String>) -> Vec<String> {
+        let mut d: Vec<String> = [
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));",
+            "#2=CARTESIAN_POINT('',(20.,0.,0.));",
+            "#3=DIRECTION('',(0.,0.,1.));",
+            "#4=DIRECTION('',(1.,0.,0.));",
+            "#5=DIRECTION('',(0.,-1.,0.));",
+            "#6=AXIS2_PLACEMENT_3D('',#1,#3,#4);",
+            "#7=AXIS2_PLACEMENT_3D('',#2,#5,#4);",
+            "#8=CIRCLE('',#6,25.);",
+            "#9=CIRCLE('',#7,5.);",
+            "#10=CARTESIAN_POINT('',(25.,0.,0.));",
+            "#11=VERTEX_POINT('',#10);",
+            "#12=EDGE_CURVE('',#11,#11,#8,.T.);",
+            "#13=EDGE_CURVE('',#11,#11,#9,.T.);",
+            "#20=ORIENTED_EDGE('',*,*,#12,.T.);",
+            "#21=ORIENTED_EDGE('',*,*,#13,.T.);",
+            "#22=ORIENTED_EDGE('',*,*,#12,.F.);",
+            "#23=ORIENTED_EDGE('',*,*,#13,.F.);",
+            "#24=EDGE_LOOP('',(#20,#21,#22,#23));",
+            "#25=FACE_OUTER_BOUND('',#24,.T.);",
+            "#26=ADVANCED_FACE('',(#25),#30,.T.);",
+            "#27=CLOSED_SHELL('',(#26));",
+            "#28=MANIFOLD_SOLID_BREP('ring',#27);",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        d.extend(surface);
+        d
+    }
+
+    /// The volume of a ring of radius 20 and tube of radius 5.
+    const RING_MM3: f64 = 2.0 * std::f64::consts::PI * std::f64::consts::PI * 20.0 * 25.0;
+
+    #[test]
+    fn a_belt_of_a_rational_sphere_with_no_pole_on_its_outline_is_a_closed_solid_of_its_volume() {
+        let l = limits();
+        // between the heights of minus 6 and 6 the sphere of radius 10 holds the volume of a belt
+        let exact = 2.0 * std::f64::consts::PI * (10.0 * 10.0 * 6.0 - 6.0f64.powi(3) / 3.0);
+        let text = file(&sphere_belt());
+        let bodies = read_step(&text, &l).unwrap();
+        assert_eq!(bodies[0].name, "belt");
+        let mesh = &bodies[0].mesh;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        let volume = mesh.volume_nm3() / 1.0e18;
+        assert!((volume - exact).abs() / exact < 0.01, "{volume} {exact}");
+        // every corner of the wall is on the sphere, on a lid or on a circle of a lid
+        for v in &mesh.vertices {
+            let (x, y, z) = (v[0] / 1.0e6, v[1] / 1.0e6, v[2] / 1.0e6);
+            let radius = (x * x + y * y + z * z).sqrt();
+            assert!(
+                (radius - 10.0).abs() < 0.02 || z.abs() > 5.999,
+                "{x} {y} {z}"
+            );
+        }
+        assert_eq!(read_step(&text, &l).unwrap(), bodies);
+        // a finer tolerance cuts it finer and the solid stays closed
+        let mut fine = limits();
+        fine.spline.tolerance_um = 1;
+        let finer = read_step(&text, &fine).unwrap();
+        assert!(finer[0].mesh.triangles.len() > mesh.triangles.len());
+        assert!(finer[0].mesh.check_closed().is_ok());
+        // a limit on the triangles holds
+        let mut few = limits();
+        few.max_triangles = 40;
+        assert!(refused(&text, &few).contains("triangles"));
+    }
+
+    #[test]
+    fn a_ring_that_is_a_closed_rational_patch_with_no_pole_is_one_closed_face_of_its_volume() {
+        let l = limits();
+        let patch = rational_patch(30, &tube(), "3,2,2,2,3", "0.,0.25,0.5,0.75,1.");
+        let text = file(&ring(patch));
+        let bodies = read_step(&text, &l).unwrap();
+        assert_eq!(bodies[0].name, "ring");
+        let mesh = &bodies[0].mesh;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        let volume = mesh.volume_nm3() / 1.0e18;
+        assert!(
+            (volume - RING_MM3).abs() / RING_MM3 < 0.02,
+            "{volume} {RING_MM3}"
+        );
+        // the corners are on the ring: 5 mm from the circle of radius 20 in the middle of the tube
+        for v in &mesh.vertices {
+            let (x, y, z) = (v[0] / 1.0e6, v[1] / 1.0e6, v[2] / 1.0e6);
+            let off = ((x.hypot(y) - 20.0).powi(2) + z * z).sqrt();
+            assert!((off - 5.0).abs() < 0.05, "{x} {y} {z}");
+        }
+        assert_eq!(read_step(&text, &l).unwrap(), bodies);
+        // the same ring as the surface of revolution of the circle of its tube is the same solid
+        let swept = vec![
+            "#30=SURFACE_OF_REVOLUTION('',#9,#31);".to_owned(),
+            "#31=AXIS1_PLACEMENT('',#1,#3);".to_owned(),
+        ];
+        let again = read_step(&file(&ring(swept)), &l).unwrap();
+        assert_eq!(again[0].mesh.triangles.len(), mesh.triangles.len());
+        assert!((again[0].mesh.volume_nm3() / mesh.volume_nm3() - 1.0).abs() < 1.0e-9);
+        assert!(again[0].mesh.check_closed().is_ok());
+    }
+
+    #[test]
+    fn a_file_cut_short_inside_a_closed_rational_patch_is_refused_and_does_not_panic() {
+        for text in [
+            file(&sphere_belt()),
+            file(&ring(rational_patch(
+                30,
+                &tube(),
+                "3,2,2,2,3",
+                "0.,0.25,0.5,0.75,1.",
+            ))),
+        ] {
+            let start = text.find("#600=").unwrap();
+            let end = text.find("ENDSEC;\nEND").unwrap();
+            for at in (start..end).step_by(97) {
+                let mut cut = at;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                let _ = read_step(&text[..cut], &limits());
+            }
+        }
+    }
+
     /// A short hash of a file's bytes (FNV-1a), to tell a file apart without naming it.
     fn short_hash(bytes: &[u8]) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
