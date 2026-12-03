@@ -495,6 +495,43 @@ fn names_text(names: &[StepNames], lang: Lang) -> Vec<String> {
         .collect()
 }
 
+/// The most layers of a solid that a line of colour and layers tells.
+const MOST_LAYERS_TOLD: usize = 5;
+
+/// For each solid that has a colour, a layer or a face with a colour of its own, a line with them:
+/// the colour as `#RRGGBB` (a dash when the solid has none) and the layers.
+fn style_text(names: &[StepNames], lang: Lang) -> Vec<String> {
+    names
+        .iter()
+        .filter(|n| n.colour.is_some() || !n.layers.is_empty() || n.coloured_faces > 0)
+        .take(MOST_NAME_LINES)
+        .map(|n| {
+            let colour = n.colour.map_or_else(
+                || "-".to_owned(),
+                |[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"),
+            );
+            let mut layers = if n.layers.is_empty() {
+                "-".to_owned()
+            } else {
+                n.layers
+                    .iter()
+                    .take(MOST_LAYERS_TOLD)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            let more = n.layers.len().saturating_sub(MOST_LAYERS_TOLD);
+            if more > 0 {
+                layers.push_str(&format!(" (+{more})"));
+            }
+            fill(
+                Msg::MvStyle.tr(lang),
+                &[&n.label, &colour, &layers, &n.coloured_faces.to_string()],
+            )
+        })
+        .collect()
+}
+
 /// What is told about what was read, one line each. With the inner space of the box (length,
 /// width and height in millimetres) a solid is also said to fit in it or not.
 pub fn facts(content: &Content, inner: Option<Point3>, lang: Lang) -> Vec<String> {
@@ -536,6 +573,7 @@ pub fn facts(content: &Content, inner: Option<Point3>, lang: Lang) -> Vec<String
                     .map(|w| crate::mesh_cli::warning_text(w, lang)),
             );
             out.extend(names_text(&solid.names, lang));
+            out.extend(style_text(&solid.names, lang));
         }
         Content::Flat(flat) => {
             let [x, y] = flat.size.map(millimetres);

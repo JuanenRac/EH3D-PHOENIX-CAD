@@ -53,11 +53,18 @@ pub struct StepNames {
     pub occurrences: Vec<String>,
     /// The name shown for the solid, different from that of every other solid of the file.
     pub label: String,
+    /// The colour the file gives the solid (red, green and blue from 0 to 255); `None` when it
+    /// gives none that can be read (see the module `style`).
+    pub colour: Option<[u8; 3]>,
+    /// The layers of the file that the solid is on, in the order of the file.
+    pub layers: Vec<String>,
+    /// How many faces of the solid have a colour of their own.
+    pub coloured_faces: usize,
 }
 
 /// The text of an argument, as written, with the escapes of STEP read, the control characters
 /// taken out, trimmed and cut to [`MAX_CHARS`] characters.
-fn text(arg: Option<&Arg>) -> String {
+pub(super) fn text(arg: Option<&Arg>) -> String {
     match arg {
         Some(Arg::Text(t)) => clean(&decode(t)),
         _ => String::new(),
@@ -125,7 +132,7 @@ fn decode(text: &str) -> String {
     out
 }
 
-fn reference(arg: Option<&Arg>) -> Option<usize> {
+pub(super) fn reference(arg: Option<&Arg>) -> Option<usize> {
     match arg {
         Some(Arg::Ref(r)) => Some(*r),
         _ => None,
@@ -292,12 +299,16 @@ impl<'a> Index<'a> {
 /// The names of the solids given, in the same order, with the labels shown made different.
 pub(super) fn solid_names(map: &BTreeMap<usize, Entity>, solids: &[usize]) -> Vec<StepNames> {
     let index = Index::new(map);
+    let styles = super::style::solid_styles(map, solids);
     let mut out: Vec<StepNames> = Vec::with_capacity(solids.len());
-    for solid in solids {
+    for (solid, style) in solids.iter().zip(styles) {
         let mut names = StepNames {
             solid: map
                 .get(solid)
                 .map_or_else(String::new, |e| text(e.args.first())),
+            colour: style.colour,
+            layers: style.layers,
+            coloured_faces: style.coloured_faces,
             ..StepNames::default()
         };
         let held = index.holders.get(solid).map_or(&[][..], Vec::as_slice);
@@ -371,17 +382,17 @@ fn make_different(names: &mut [StepNames]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::{read_step, read_step_names, StepLimits};
     use super::*;
 
-    fn limits() -> StepLimits {
+    pub(in crate::step_import) fn limits() -> StepLimits {
         StepLimits::from_settings(&crate::config::Settings::defaults().mesh)
     }
 
     /// A tetrahedron as a `FACETED_BREP` named `name`, with its entities numbered from `base`;
     /// the number of the solid is `base + 100`.
-    fn tetra(base: usize, name: &str) -> Vec<String> {
+    pub(in crate::step_import) fn tetra(base: usize, name: &str) -> Vec<String> {
         let points = [
             [0.0, 0.0, 0.0],
             [10.0, 0.0, 0.0],
@@ -430,7 +441,12 @@ mod tests {
 
     /// The product chain of a part: product, formation, definition, shape definition and the
     /// representation that lists the solid `solid`, numbered from `base`.
-    fn product(base: usize, id: &str, name: &str, solid: usize) -> Vec<String> {
+    pub(in crate::step_import) fn product(
+        base: usize,
+        id: &str,
+        name: &str,
+        solid: usize,
+    ) -> Vec<String> {
         vec![
             format!("#{base}=PRODUCT('{id}','{name}','',());"),
             format!("#{}=PRODUCT_DEFINITION_FORMATION('','',#{base});", base + 1),
@@ -457,7 +473,7 @@ mod tests {
         ]
     }
 
-    fn file(parts: &[Vec<String>]) -> String {
+    pub(in crate::step_import) fn file(parts: &[Vec<String>]) -> String {
         let mut s =
             String::from("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nENDSEC;\nDATA;\n");
         s.push_str("#9000=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n");
