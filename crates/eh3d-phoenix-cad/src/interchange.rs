@@ -566,6 +566,9 @@ pub struct Read {
     pub bodies: Vec<Body>,
     /// What was left out or not as expected, each with a name.
     pub warnings: Vec<crate::stlread::ReadWarning>,
+    /// For a STEP file, every name that the file gives each solid, in the order of `bodies`; empty
+    /// for any other format.
+    pub names: Vec<crate::step_import::StepNames>,
 }
 
 /// The solids of a file of an interchange format, by its extension (`stl`, `obj`, `3mf`, `step`,
@@ -586,6 +589,7 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
         ));
     }
     let mut warnings = Vec::new();
+    let mut names = Vec::new();
     let bodies = match extension.as_str() {
         "stl" => {
             let file = crate::stlread::read(bytes, limits.max_triangles)?;
@@ -597,7 +601,12 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
         }
         "obj" => read_obj(&text(bytes)?)?,
         "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,
-        "step" | "stp" => crate::step_import::read_step(&text(bytes)?, &limits.step)?,
+        "step" | "stp" => {
+            let (bodies, n) =
+                crate::step_import::read_step_with_names(&text(bytes)?, &limits.step)?;
+            names = n;
+            bodies
+        }
         "ply" => {
             let (body, w) = crate::ply::read(bytes, limits.max_triangles)?;
             warnings = w;
@@ -615,7 +624,11 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             )
         }
     };
-    Ok(Read { bodies, warnings })
+    Ok(Read {
+        bodies,
+        warnings,
+        names,
+    })
 }
 
 /// The solids of a file of an interchange format, by its extension: `stl` (one solid, called

@@ -1362,6 +1362,21 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
         .collect())
 }
 
+/// The solids of `read_step` together with, for each, every name the file gives it (what
+/// `read_step_names` gives), from one reading of the file.
+pub fn read_step_with_names(
+    text: &str,
+    limits: &StepLimits,
+) -> Result<(Vec<Body>, Vec<StepNames>), String> {
+    let mut bodies = Vec::new();
+    let mut names = Vec::new();
+    for (body, _, n) in read_all(text, limits)? {
+        bodies.push(body);
+        names.push(n);
+    }
+    Ok((bodies, names))
+}
+
 /// For each solid of `read_step`, in the same order, every name the file gives it and the name
 /// that `read_step` shows for it (see the module `names`). A file that `read_step` refuses is
 /// refused here with the same message.
