@@ -304,6 +304,9 @@ pub struct MeshSettings {
     pub step_max_faces: u32,
     /// The straight pieces that stand for a whole turn of a circle of a STEP file that is read.
     pub step_segments_per_turn: u32,
+    /// Whether a STEP file that is read gives each part of an assembly in each place its
+    /// occurrences give it (1), or once in its own frame (0).
+    pub step_place_occurrences: bool,
     /// The highest degree of a B-spline curve or surface of a STEP file that is read.
     pub step_spline_max_degree: u32,
     /// The most control points of one B-spline curve or surface of a STEP file that is read.
@@ -419,6 +422,15 @@ impl MeshSettings {
                 "mesh.step_segments_per_turn must be from 8 to 720".into(),
             ));
         }
+        let step_place_occurrences = match c.number("mesh.step_place_occurrences")? {
+            0 => false,
+            1 => true,
+            _ => {
+                return Err(CadError::Config(
+                    "mesh.step_place_occurrences must be 0 or 1".into(),
+                ))
+            }
+        };
         let step_spline_max_degree = c.number("mesh.step_spline_max_degree")?;
         if !(1..=crate::step_spline::DEGREE_CAP).contains(&step_spline_max_degree) {
             return Err(CadError::Config(format!(
@@ -492,6 +504,7 @@ impl MeshSettings {
             step_max_entities,
             step_max_faces,
             step_segments_per_turn,
+            step_place_occurrences,
             step_spline_max_degree,
             step_spline_max_control,
             step_spline_max_knots,
@@ -1952,6 +1965,7 @@ markup_percent = 1000
                 step_max_entities: 1_000_000,
                 step_max_faces: 100_000,
                 step_segments_per_turn: 72,
+                step_place_occurrences: false,
                 step_spline_max_degree: 12,
                 step_spline_max_control: 100_000,
                 step_spline_max_knots: 4096,

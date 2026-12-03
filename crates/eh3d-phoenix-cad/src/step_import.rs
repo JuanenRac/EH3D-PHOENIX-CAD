@@ -30,6 +30,10 @@
 //! product and of the occurrences of an assembly that place it) and is shown by one that is
 //! different from the others, as the module `names` tells: see [`read_step_names`].
 //!
+//! The colour and the layers of each solid are read too (see the module `style`), and the motion
+//! that each occurrence of an assembly gives a part is worked out and, when `StepLimits::place` is
+//! on, applied (see the module `place`).
+//!
 //! Everything else is refused, in order, with the number and the name of the first entity that
 //! cannot be read: a part of a torus, a surface of revolution or of linear extrusion of a line or of
 //! a curve that is neither a B-spline nor a circle, an edge on an ellipse, a B-spline without its
@@ -53,10 +57,12 @@ use crate::step_round::{self, ExactSolid, Round, RoundShape};
 use crate::step_spline::SplineLimits;
 
 mod names;
+mod place;
 mod spline;
 mod style;
 
 pub use names::StepNames;
+pub use place::Affine;
 
 /// The limits of a STEP file that is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +79,9 @@ pub struct StepLimits {
     pub segments_per_turn: u32,
     /// The limits of the B-spline curves and surfaces.
     pub spline: SplineLimits,
+    /// Whether each part of an assembly is given in each of its places, moved by the motion that
+    /// the file gives its occurrences (see the module `place`), instead of once in its own frame.
+    pub place: bool,
 }
 
 impl StepLimits {
@@ -85,6 +94,7 @@ impl StepLimits {
             max_triangles: s.max_triangles as usize,
             segments_per_turn: s.step_segments_per_turn,
             spline: SplineLimits::from_settings(s),
+            place: s.step_place_occurrences,
         }
     }
 }
@@ -1374,8 +1384,28 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
 /// `SURFACE_OF_LINEAR_EXTRUSION`, whose sense and parametrisation have not been checked against
 /// real files (only against files written for the tests), so that the report can say so.
 pub fn read_step_noted(text: &str, limits: &StepLimits) -> Result<(Vec<Body>, bool), String> {
-    let (solids, swept) = read_all(text, limits)?;
-    Ok((solids.into_iter().map(|(b, _)| b).collect(), swept))
+    let (bodies, notes) = read_step_with_notes(text, limits)?;
+    Ok((bodies, notes.swept))
+}
+
+/// What a reading of a STEP file noted besides its solids, for the report to tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StepNotes {
+    /// A face lies on a surface of revolution or of linear extrusion (see [`read_step_noted`]).
+    pub swept: bool,
+    /// A part was moved to a place that an occurrence of an assembly gives it (`StepLimits::place`
+    /// on and at least one solid placed), by motions that have only been checked against files
+    /// written for the tests.
+    pub placed: bool,
+}
+
+/// The solids of `read_step` and the notes of the reading.
+pub fn read_step_with_notes(
+    text: &str,
+    limits: &StepLimits,
+) -> Result<(Vec<Body>, StepNotes), String> {
+    let (solids, notes) = read_all(text, limits)?;
+    Ok((solids.into_iter().map(|(b, _)| b).collect(), notes))
 }
 
 /// For each solid of `read_step`, in the same order, every name the file gives it and the name
@@ -1403,7 +1433,7 @@ pub fn read_step_exact(text: &str, limits: &StepLimits) -> Result<Vec<Option<Exa
 
 type Solid = (Body, Option<ExactSolid>);
 
-fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, bool), String> {
+fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), String> {
     if text.len() > limits.max_bytes {
         return Err(format!(
             "the file is larger than the {} KiB that the settings allow",
@@ -1451,7 +1481,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, bool), Strin
     }
     let mut bodies: Vec<Solid> = Vec::new();
     let (mut faces_seen, mut triangles_left) = (0usize, limits.max_triangles);
-    let step_names = names::solid_names(&map, &solids);
+    let step_names = names::solid_names(&reader, &solids);
     for (id, step_names) in solids.iter().copied().zip(step_names) {
         let e = &map[&id];
         *reader.round.borrow_mut() = None;
@@ -1497,7 +1527,16 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, bool), Strin
             exact,
         ));
     }
-    Ok((bodies, reader.swept.get()))
+    let mut notes = StepNotes {
+        swept: reader.swept.get(),
+        placed: false,
+    };
+    if limits.place {
+        let (placed, any) = place::place_solids(bodies, limits.max_triangles)?;
+        notes.placed = any;
+        return Ok((placed, notes));
+    }
+    Ok((bodies, notes))
 }
 
 #[cfg(test)]

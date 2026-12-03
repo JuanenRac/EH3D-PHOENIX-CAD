@@ -618,9 +618,13 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
         "obj" => read_obj(&text(bytes)?)?,
         "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,
         "step" | "stp" => {
-            let (bodies, swept) = crate::step_import::read_step_noted(&text(bytes)?, &limits.step)?;
-            if swept {
+            let (bodies, notes) =
+                crate::step_import::read_step_with_notes(&text(bytes)?, &limits.step)?;
+            if notes.swept {
                 warnings.push(crate::stlread::ReadWarning::UnverifiedSweptSurface);
+            }
+            if notes.placed {
+                warnings.push(crate::stlread::ReadWarning::UnverifiedPlacement);
             }
             bodies
         }
