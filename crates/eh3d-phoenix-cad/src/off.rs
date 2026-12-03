@@ -102,7 +102,7 @@ pub fn read(text: &str, max_triangles: usize) -> Result<Body, String> {
         // the colour of a face (the numbers up to the end of the line are not told apart from the next
         // face in a file of words, so only the plain files and the coloured vertices are read)
     }
-    Ok(("off".to_owned(), mesh))
+    Ok(Body::new("off", mesh))
 }
 
 fn number(v: f64) -> String {
@@ -159,8 +159,8 @@ mod tests {
         let text = write(&[("t", &m)]);
         assert!(text.starts_with("OFF\n# EH3D PHOENIX-CAD, millimetres\n4 4 0\n"));
         let body = read(&text, 100).unwrap();
-        assert_eq!(body.0, "off");
-        assert_eq!(body.1, m);
+        assert_eq!(body.name, "off");
+        assert_eq!(body.mesh, m);
         assert_eq!(text, write(&[("t", &m)]));
     }
 
@@ -168,8 +168,8 @@ mod tests {
     fn comments_blank_lines_any_case_and_a_polygon_are_read() {
         let text = "off # header\n\n4 1 4\n0 0 0\n1 0 0 # a vertex\n1 1 0\n0 1 0\n\n4 0 1 2 3\n";
         let body = read(text, 10).unwrap();
-        assert_eq!(body.1.triangles, vec![[0, 1, 2], [0, 2, 3]]);
-        assert_eq!(body.1.vertices[2], [1.0e6, 1.0e6, 0.0]);
+        assert_eq!(body.mesh.triangles, vec![[0, 1, 2], [0, 2, 3]]);
+        assert_eq!(body.mesh.vertices[2], [1.0e6, 1.0e6, 0.0]);
     }
 
     #[test]
@@ -177,9 +177,9 @@ mod tests {
         let text =
             "COFF\n3 1 0\n0 0 0 255 0 0 255\n1 0 0 0 255 0 255\n0 1 0 0 0 255 255\n3 0 1 2\n";
         let body = read(text, 10).unwrap();
-        assert_eq!(body.1.vertices.len(), 3);
-        assert_eq!(body.1.vertices[1], [1.0e6, 0.0, 0.0]);
-        assert_eq!(body.1.triangles, vec![[0, 1, 2]]);
+        assert_eq!(body.mesh.vertices.len(), 3);
+        assert_eq!(body.mesh.vertices[1], [1.0e6, 0.0, 0.0]);
+        assert_eq!(body.mesh.triangles, vec![[0, 1, 2]]);
     }
 
     #[test]

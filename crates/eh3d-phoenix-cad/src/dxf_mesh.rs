@@ -170,7 +170,7 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
         .into_iter()
         .map(|layer| {
             let triangles = layers.remove(&layer).unwrap_or_default();
-            (layer, merge_by(&triangles))
+            Body::new(layer, merge_by(&triangles))
         })
         .collect();
     Ok((bodies, warnings))
@@ -201,14 +201,14 @@ mod tests {
         assert!(text.contains("8\nFIRST_PART\n"));
         let (bodies, warnings) = read(&text, 100).unwrap();
         assert!(warnings.is_empty());
-        let names: Vec<&str> = bodies.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> = bodies.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(names, ["FIRST_PART", "SECOND"]);
         assert_eq!(
-            crate::interchange::canonical_triangles(&bodies[0].1),
+            crate::interchange::canonical_triangles(&bodies[0].mesh),
             crate::interchange::canonical_triangles(&a)
         );
         assert_eq!(
-            crate::interchange::canonical_triangles(&bodies[1].1),
+            crate::interchange::canonical_triangles(&bodies[1].mesh),
             crate::interchange::canonical_triangles(&b)
         );
         assert_eq!(text, write(&[("first part", &a), ("second", &b)]));
@@ -221,9 +221,9 @@ mod tests {
             0\nLINE\n8\nQ\n0\nCIRCLE\n8\nQ\n0\nENDSEC\n0\nEOF\n";
         let (bodies, warnings) = read(text, 10).unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0].1.triangles.len(), 2);
+        assert_eq!(bodies[0].mesh.triangles.len(), 2);
         // inches: the point (1, 0, 0) is 25.4 mm
-        assert!(bodies[0].1.vertices.contains(&[25.4e6, 0.0, 0.0]));
+        assert!(bodies[0].mesh.vertices.contains(&[25.4e6, 0.0, 0.0]));
         assert_eq!(
             warnings,
             vec![

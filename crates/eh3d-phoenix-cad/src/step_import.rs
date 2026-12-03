@@ -1354,27 +1354,13 @@ const OTHER_SOLIDS: [&str; 7] = [
     "SWEPT_FACE_SOLID",
 ];
 
-/// The solids of a STEP file with the unit read and the limits kept; see the module.
+/// The solids of a STEP file with the unit read and the limits kept; see the module. Each solid
+/// carries every name that the file gives it (see the module `names`).
 pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
     Ok(read_all(text, limits)?
         .into_iter()
-        .map(|(b, _, _)| b)
+        .map(|(b, _)| b)
         .collect())
-}
-
-/// The solids of `read_step` together with, for each, every name the file gives it (what
-/// `read_step_names` gives), from one reading of the file.
-pub fn read_step_with_names(
-    text: &str,
-    limits: &StepLimits,
-) -> Result<(Vec<Body>, Vec<StepNames>), String> {
-    let mut bodies = Vec::new();
-    let mut names = Vec::new();
-    for (body, _, n) in read_all(text, limits)? {
-        bodies.push(body);
-        names.push(n);
-    }
-    Ok((bodies, names))
 }
 
 /// For each solid of `read_step`, in the same order, every name the file gives it and the name
@@ -1383,7 +1369,7 @@ pub fn read_step_with_names(
 pub fn read_step_names(text: &str, limits: &StepLimits) -> Result<Vec<StepNames>, String> {
     Ok(read_all(text, limits)?
         .into_iter()
-        .map(|(_, _, n)| n)
+        .map(|(b, _)| b.names.unwrap_or_default())
         .collect())
 }
 
@@ -1394,11 +1380,11 @@ pub fn read_step_names(text: &str, limits: &StepLimits) -> Result<Vec<StepNames>
 pub fn read_step_exact(text: &str, limits: &StepLimits) -> Result<Vec<Option<ExactSolid>>, String> {
     Ok(read_all(text, limits)?
         .into_iter()
-        .map(|(_, x, _)| x)
+        .map(|(_, x)| x)
         .collect())
 }
 
-type Solid = (Body, Option<ExactSolid>, StepNames);
+type Solid = (Body, Option<ExactSolid>);
 
 fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<Solid>, String> {
     if text.len() > limits.max_bytes {
@@ -1484,7 +1470,14 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<Solid>, String> {
         } else {
             None
         };
-        bodies.push(((name, mesh), exact, step_names));
+        bodies.push((
+            Body {
+                name,
+                mesh,
+                names: Some(step_names),
+            },
+            exact,
+        ));
     }
     Ok(bodies)
 }
@@ -1571,8 +1564,8 @@ mod tests {
         let refs: Vec<&str> = data.iter().map(String::as_str).collect();
         let bodies = read_step(&file(MM, &refs), &limits()).unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0].0, "box");
-        let mesh = &bodies[0].1;
+        assert_eq!(bodies[0].name, "box");
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok());
         assert_eq!(mesh.volume_nm3(), 1.0e21);
         assert_eq!(mesh.triangles.len(), 12);
@@ -1589,8 +1582,8 @@ mod tests {
         let data = faceted(&cube_points(), &slices);
         let refs: Vec<&str> = data.iter().map(String::as_str).collect();
         let bodies = read_step(&file(MM, &refs), &limits()).unwrap();
-        assert!(bodies[0].1.volume_nm3() > 0.0);
-        assert!(bodies[0].1.check_closed().is_ok());
+        assert!(bodies[0].mesh.volume_nm3() > 0.0);
+        assert!(bodies[0].mesh.check_closed().is_ok());
     }
 
     #[test]
@@ -1599,7 +1592,7 @@ mod tests {
         let refs: Vec<&str> = data.iter().map(String::as_str).collect();
         let volume = |unit: &str| {
             read_step(&file(unit, &refs), &limits()).unwrap()[0]
-                .1
+                .mesh
                 .volume_nm3()
         };
         let near = |a: f64, b: f64| (a / b - 1.0).abs() < 1e-12;
@@ -1775,8 +1768,8 @@ mod tests {
         text = text.replace("#501=FACETED_BREP('box',#500);", "/* a comment; with a semicolon */\n#501=FACETED_BREP('it''s; a box',#500); /* another */");
         text = text.replace("(0.0,0.0,0.0)", "(0.0000000000E+00,+0.,-0.)");
         let bodies = read_step(&text, &limits()).unwrap();
-        assert_eq!(bodies[0].0, "it's; a box");
-        assert_eq!(bodies[0].1.volume_nm3(), 1.0e21);
+        assert_eq!(bodies[0].name, "it's; a box");
+        assert_eq!(bodies[0].mesh.volume_nm3(), 1.0e21);
     }
 
     /// A solid of a circle of radius 5 at `z = 0` and what closes it above, written by hand: a
@@ -1851,9 +1844,9 @@ mod tests {
         let read = |text: &str| {
             let bodies = read_step(text, &limits()).unwrap();
             assert!(
-                bodies[0].1.check_closed().is_ok(),
+                bodies[0].mesh.check_closed().is_ok(),
                 "{:?}",
-                bodies[0].1.check_closed()
+                bodies[0].mesh.check_closed()
             );
             volume_mm3(&bodies)
         };
@@ -1993,9 +1986,9 @@ mod tests {
         let read = |text: &str| {
             let bodies = read_step(text, &limits()).unwrap();
             assert!(
-                bodies[0].1.check_closed().is_ok(),
+                bodies[0].mesh.check_closed().is_ok(),
                 "{:?}",
-                bodies[0].1.check_closed()
+                bodies[0].mesh.check_closed()
             );
             volume_mm3(&bodies)
         };
@@ -2061,7 +2054,7 @@ mod tests {
                     let bodies = read_step(&text, &limits()).unwrap_or_else(|e| {
                         panic!("radius {radius} height {height} down {down}: {e}")
                     });
-                    let mesh = &bodies[0].1;
+                    let mesh = &bodies[0].mesh;
                     assert!(
                         mesh.check_closed().is_ok(),
                         "radius {radius} height {height} down {down}: {:?}",
@@ -2113,7 +2106,7 @@ mod tests {
     fn a_whole_sphere_with_only_its_seam_is_read_closed_with_its_volume() {
         let pi = std::f64::consts::PI;
         let bodies = read_step(&ball_file("(0.,0.,-5.)", ".T."), &limits()).unwrap();
-        let mesh = &bodies[0].1;
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         // the pieces lie inside the sphere: a little less than the ball, never more
         let exact = 4.0 * pi * 125.0 / 3.0;
@@ -2145,7 +2138,7 @@ mod tests {
             "#28=ORIENTED_CLOSED_SHELL('',*,#26,.F.);\n#27=MANIFOLD_SOLID_BREP('ball',#28);",
         );
         let bodies = read_step(&reversed, &limits()).unwrap();
-        assert!(bodies[0].1.check_closed().is_ok());
+        assert!(bodies[0].mesh.check_closed().is_ok());
         assert!(volume_mm3(&bodies) > 0.0);
     }
 
@@ -2154,7 +2147,7 @@ mod tests {
         let pi = std::f64::consts::PI;
         let text = cap_file(5.0, 0.0, false);
         let bodies = read_step(&text, &limits()).unwrap();
-        assert!(bodies[0].1.check_closed().is_ok());
+        assert!(bodies[0].mesh.check_closed().is_ok());
         let half = 2.0 * pi * 125.0 / 3.0;
         let got = volume_mm3(&bodies);
         assert!(got < half && got > 0.97 * half, "{got} against {half}");
@@ -2233,11 +2226,11 @@ mod round_trip_tests {
         let text = prism_to_step("plate", &profile, 0, 3_000_000).unwrap();
         let bodies = read_step(&text, &limits()).unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0].0, "plate");
-        assert!(bodies[0].1.check_closed().is_ok());
-        assert_eq!(bodies[0].1.volume_nm3(), 40.0 * 25.0 * 3.0 * 1.0e18);
+        assert_eq!(bodies[0].name, "plate");
+        assert!(bodies[0].mesh.check_closed().is_ok());
+        assert_eq!(bodies[0].mesh.volume_nm3(), 40.0 * 25.0 * 3.0 * 1.0e18);
         // 6 faces of a box: 12 triangles
-        assert_eq!(bodies[0].1.triangles.len(), 12);
+        assert_eq!(bodies[0].mesh.triangles.len(), 12);
         // the same profile gives the same text
         assert_eq!(
             text,
@@ -2255,7 +2248,7 @@ mod round_trip_tests {
         let profile = sketch(&[l, hole]);
         let text = prism_to_step("angle", &profile, 5_000_000, 8_000_000).unwrap();
         let bodies = read_step(&text, &limits()).unwrap();
-        let mesh = &bodies[0].1;
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         // the L is 500 mm2, the hole 16 mm2 and the prism is 8 mm high
         assert_eq!(mesh.volume_nm3(), (500.0 - 16.0) * 8.0 * 1.0e18);
@@ -2277,12 +2270,12 @@ mod round_trip_tests {
         let text = prism_to_step("pair", &profile, 0, 2_000_000).unwrap();
         let bodies = read_step(&text, &limits()).unwrap();
         assert_eq!(bodies.len(), 3);
-        let area: f64 = bodies.iter().map(|b| b.1.volume_nm3() / 2.0e6).sum();
+        let area: f64 = bodies.iter().map(|b| b.mesh.volume_nm3() / 2.0e6).sum();
         assert!(
             (area - profile.area_nm2()).abs() / profile.area_nm2() < 0.01,
             "{area}"
         );
-        for (_, mesh) in &bodies {
+        for Body { mesh, .. } in &bodies {
             assert!(mesh.check_closed().is_ok());
         }
     }
@@ -2325,7 +2318,7 @@ mod round_trip_tests {
     }
 
     pub(super) fn volume_mm3(bodies: &[Body]) -> f64 {
-        bodies[0].1.volume_nm3() / 1.0e18
+        bodies[0].mesh.volume_nm3() / 1.0e18
     }
 
     #[test]
@@ -2334,11 +2327,11 @@ mod round_trip_tests {
         let text = crate::step::export_step(&e).unwrap();
         let bodies = read_step(&text, &limits()).unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0].0, "enclosure");
+        assert_eq!(bodies[0].name, "enclosure");
         assert!(
-            bodies[0].1.check_closed().is_ok(),
+            bodies[0].mesh.check_closed().is_ok(),
             "{:?}",
-            bodies[0].1.check_closed()
+            bodies[0].mesh.check_closed()
         );
         assert!((volume_mm3(&bodies) / WALLS_MM3 - 1.0).abs() < 1e-12);
     }
@@ -2394,7 +2387,7 @@ mod round_trip_tests {
         let added = polygon_area(8.0, 72) * 10.0 - polygon_area(3.0, 72) * 8.0;
         let text = crate::step::export_step(&e).unwrap();
         let bodies = read_step(&text, &limits()).unwrap();
-        let mesh = &bodies[0].1;
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         let expected = WALLS_MM3 - removed + added;
         assert!(
@@ -2414,8 +2407,8 @@ mod round_trip_tests {
             ..limits()
         };
         let rough = read_step(&text, &coarse).unwrap();
-        assert!(rough[0].1.check_closed().is_ok());
-        assert!(rough[0].1.triangles.len() < mesh.triangles.len());
+        assert!(rough[0].mesh.check_closed().is_ok());
+        assert!(rough[0].mesh.triangles.len() < mesh.triangles.len());
         // and a file cannot ask for more triangles than are allowed
         let few = StepLimits {
             max_triangles: 100,
@@ -2457,7 +2450,7 @@ mod round_trip_tests {
         let text = crate::step::export_step(e).unwrap();
         let bodies = read_step(&text, &limits()).unwrap();
         assert_eq!(bodies.len(), 1);
-        let closed = bodies[0].1.check_closed();
+        let closed = bodies[0].mesh.check_closed();
         assert!(closed.is_ok(), "{closed:?}");
         volume_mm3(&bodies)
     }
@@ -2648,7 +2641,7 @@ mod round_trip_tests {
         let flipped = flipped.join("\n");
         assert_ne!(flipped, text);
         let bodies = read_step(&flipped, &limits()).unwrap();
-        assert!(bodies[0].1.check_closed().is_ok());
+        assert!(bodies[0].mesh.check_closed().is_ok());
         assert!((volume_mm3(&bodies) / WALLS_MM3 - 1.0).abs() < 1e-12);
     }
 }
@@ -2681,7 +2674,7 @@ mod solid_properties_tests {
         let profile = Profile::from_sketch(&s, &ProfileLimits::shipped()).unwrap();
         let text = prism_to_step("p", &profile, z0, height).unwrap();
         let limits = StepLimits::from_settings(&crate::config::Settings::defaults().mesh);
-        read_step(&text, &limits).unwrap().remove(0).1
+        read_step(&text, &limits).unwrap().remove(0).mesh
     }
 
     const BOX: &[(i64, i64)] = &[(0, 0), (30, 0), (30, 20), (0, 20)];
@@ -2869,13 +2862,13 @@ mod seeded_tests {
             let text = prism_to_step("r", &profile, z0, height).unwrap();
             let bodies = read_step(&text, &limits()).unwrap();
             assert_eq!(bodies.len(), profile.regions.len());
-            let volume: f64 = bodies.iter().map(|b| b.1.volume_nm3()).sum();
+            let volume: f64 = bodies.iter().map(|b| b.mesh.volume_nm3()).sum();
             let expected = profile.area_nm2() * height as f64;
             assert!(
                 (volume / expected - 1.0).abs() < 1e-9,
                 "{volume} against {expected} for {outline:?}"
             );
-            for (_, mesh) in &bodies {
+            for Body { mesh, .. } in &bodies {
                 assert!(mesh.check_closed().is_ok(), "{outline:?}");
                 let prism = mesh.as_prism().unwrap();
                 assert_eq!(
@@ -2969,7 +2962,7 @@ mod seeded_tests {
             match read_step(&copy, &limits()) {
                 Ok(bodies) => {
                     read += 1;
-                    for (_, mesh) in &bodies {
+                    for Body { mesh, .. } in &bodies {
                         for t in &mesh.triangles {
                             assert!(t.iter().all(|v| (*v as usize) < mesh.vertices.len()));
                         }

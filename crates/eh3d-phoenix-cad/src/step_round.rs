@@ -259,6 +259,7 @@ mod tests {
 #[cfg(test)]
 mod reading_tests {
     use super::*;
+    use crate::interchange::Body;
     use crate::mesh::Mesh;
     use crate::step_import::{read_step, read_step_exact, StepLimits};
 
@@ -434,7 +435,7 @@ mod reading_tests {
     fn read_one(text: &str) -> Result<(Mesh, Option<ExactSolid>), String> {
         let bodies = read_step(text, &limits())?;
         let exact = read_step_exact(text, &limits())?;
-        let (_, mesh) = bodies.into_iter().next().ok_or("no solid")?;
+        let mesh = bodies.into_iter().next().ok_or("no solid")?.mesh;
         Ok((mesh, exact.into_iter().next().flatten()))
     }
 
@@ -628,10 +629,10 @@ mod reading_tests {
             };
             let bodies = read_step(&text, &few).unwrap();
             assert_eq!(
-                bodies[0].1.triangles.len(),
+                bodies[0].mesh.triangles.len(),
                 2 * (segments * segments) as usize
             );
-            assert!(bodies[0].1.check_closed().is_ok());
+            assert!(bodies[0].mesh.check_closed().is_ok());
         }
         let tight = StepLimits {
             max_triangles: 100,
@@ -807,7 +808,7 @@ mod reading_tests {
                 (Ok(bodies), Ok(exact)) => {
                     read += 1;
                     assert_eq!(bodies.len(), exact.len());
-                    for (_, mesh) in &bodies {
+                    for Body { mesh, .. } in &bodies {
                         for t in &mesh.triangles {
                             assert!(t.iter().all(|v| (*v as usize) < mesh.vertices.len()));
                         }

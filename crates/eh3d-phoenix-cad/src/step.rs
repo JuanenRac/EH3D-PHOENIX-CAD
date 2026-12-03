@@ -2380,8 +2380,8 @@ mod tests {
         bodies
             .into_iter()
             .map(|b| {
-                b.1.check_closed().unwrap();
-                (b.0, b.1)
+                b.mesh.check_closed().unwrap();
+                (b.name, b.mesh)
             })
             .collect()
     }

@@ -955,7 +955,7 @@ mod tests {
             let bodies =
                 crate::interchange::read_file_bytes(&target, &fs::read(&out).unwrap()).unwrap();
             assert_eq!(bodies.len(), 1, "{ext}");
-            let volume = bodies[0].1.volume_nm3();
+            let volume = bodies[0].mesh.volume_nm3();
             assert!((volume - 784.0e18).abs() < 1.0e12, "{ext}: {volume}");
             // nothing is written over a file that exists unless it is ordered
             let before = fs::read(&out).unwrap();

@@ -7382,7 +7382,7 @@ mod tests {
         );
         let bodies = crate::step_import::read_step(text, &limits).unwrap();
         for body in &bodies {
-            body.1.check_closed().unwrap();
+            body.mesh.check_closed().unwrap();
         }
         bodies.len()
     }
