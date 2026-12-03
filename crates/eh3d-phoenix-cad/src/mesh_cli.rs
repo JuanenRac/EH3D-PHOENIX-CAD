@@ -57,6 +57,7 @@ pub fn warning_text(w: &ReadWarning, lang: crate::lang::Lang) -> String {
         ReadWarning::NonFinite(n) => fill(Msg::ReadWarnNonFinite.tr(lang), &[&n.to_string()]),
         ReadWarning::BinaryWithSolidHeader => Msg::ReadWarnBinarySolid.tr(lang).to_owned(),
         ReadWarning::Ignored(what) => fill(Msg::ReadWarnIgnored.tr(lang), &[what]),
+        ReadWarning::UnverifiedSweptSurface => Msg::ReadWarnUnverifiedSwept.tr(lang).to_owned(),
     }
 }
 

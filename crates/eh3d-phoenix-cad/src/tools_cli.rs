@@ -26,7 +26,6 @@ use crate::meshcheck;
 use crate::sketch::file as sketch_file;
 use crate::sketch::settings::SketchSettings;
 use crate::sketchinfo;
-use crate::step_import::StepLimits;
 use crate::templates;
 use crate::uiconfig::UiSettings;
 use crate::units::parse_angle;
@@ -161,10 +160,18 @@ fn mesh_check(args: &[String]) -> Result<(String, bool), String> {
     let file = PathBuf::from(a.only_word("mesh file")?);
     let (settings, ui) = load_settings(a.value("--config"))?;
     let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let limits = StepLimits::from_settings(&settings.mesh);
-    let mut bodies = interchange::read_file_bytes_limited(&file.to_string_lossy(), &bytes, &limits)
+    let limits = interchange::ReadLimits::from_settings(&settings.mesh);
+    let read = interchange::read_file_checked(&file.to_string_lossy(), &bytes, &limits)
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut bodies = read.bodies;
     let mut out = format!("{}: {} solids\n", file.display(), bodies.len());
+    for w in &read.warnings {
+        out.push_str(&format!(
+            "{}: {}\n",
+            w.name(),
+            crate::mesh_cli::warning_text(w, a.lang)
+        ));
+    }
     let bed = match a.value("--bed") {
         Some(text) => {
             let point = measurecmd::parse_point(text).map_err(|e| error_text(&e, a.lang))?;
