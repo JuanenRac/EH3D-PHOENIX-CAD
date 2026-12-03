@@ -21,6 +21,9 @@
 //! and nothing is guessed in their place: reading with the placements on refuses the file and
 //! names the solid (see `mesh.step_place_occurrences`).
 //!
+//! A solid that no occurrence places can be placed by mapped items instead (see the module
+//! `mapped`).
+//!
 //! The reading with the placements on gives one solid for each place of each part, so a screw used
 //! four times is four solids, each named by its path. It is off by default, and it has only been
 //! tried on files written for the tests, so the reports of the reading say so.
@@ -136,8 +139,8 @@ pub(super) fn place_solids(
                 return Err(format!(
                     "{}: the solid is placed as {path}, but the file does not say where in a way \
                      that is read (an occurrence with no ITEM_DEFINED_TRANSFORMATION between the \
-                     representations of the part and of the assembly, or a placement that cannot \
-                     be read)",
+                     representations of the part and of the assembly, a mapped item whose \
+                     target is not a placement, or a placement that cannot be read)",
                     own.label
                 ));
             };
