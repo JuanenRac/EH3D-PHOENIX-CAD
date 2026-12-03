@@ -54,6 +54,7 @@ use crate::step_spline::SplineLimits;
 
 mod names;
 mod spline;
+mod style;
 
 pub use names::StepNames;
 

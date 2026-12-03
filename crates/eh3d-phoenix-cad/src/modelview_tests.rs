@@ -149,6 +149,7 @@ fn the_names_of_a_step_solid_are_kept_and_told_in_each_language_and_a_mesh_has_n
             .map(str::to_owned)
             .to_vec(),
         label: "A / x".to_owned(),
+        ..Default::default()
     }];
     let said = facts(&Content::Solid(read.clone()), None, Lang::En);
     let line = said.last().unwrap();
@@ -170,6 +171,48 @@ fn the_names_of_a_step_solid_are_kept_and_told_in_each_language_and_a_mesh_has_n
         ..Default::default()
     }];
     assert_eq!(facts(&Content::Solid(read), None, Lang::En).len(), 3);
+}
+
+#[test]
+fn the_colour_and_the_layers_of_a_step_solid_are_told_in_each_language_and_cut_when_long() {
+    let text = faceted_step(&[("cube", &cube())], Schema::Ap214).unwrap();
+    let mut read = solid(load("part.step", text.as_bytes(), &options(), Lang::En).unwrap());
+    // a file the program wrote has no colour and no layer, and says nothing about them
+    assert!(!facts(&Content::Solid(read.clone()), None, Lang::En)
+        .iter()
+        .any(|line| line.starts_with("Colour and layers")));
+    read.names = vec![crate::step_import::StepNames {
+        label: "A".to_owned(),
+        colour: Some([255, 0, 128]),
+        layers: (1..=6).map(|k| format!("L{k}")).collect(),
+        coloured_faces: 2,
+        ..Default::default()
+    }];
+    let said = facts(&Content::Solid(read.clone()), None, Lang::En);
+    assert_eq!(said.len(), 4);
+    assert_eq!(
+        said[3],
+        "Colour and layers in the file of solid A: colour #FF0080, layers L1; L2; L3; L4; L5 (+1), faces with a colour of their own 2."
+    );
+    for lang in Lang::ALL {
+        let line = facts(&Content::Solid(read.clone()), None, lang)
+            .pop()
+            .unwrap();
+        assert!(
+            line.contains("#FF0080") && line.contains("L5 (+1)") && line.contains('2'),
+            "{lang:?}: {line}"
+        );
+    }
+    // a solid with a layer only, or a face colour only, gets a dash for the rest
+    read.names[0].colour = None;
+    read.names[0].layers = vec!["Body".to_owned()];
+    read.names[0].coloured_faces = 0;
+    let said = facts(&Content::Solid(read.clone()), None, Lang::En);
+    assert!(said[3].contains("colour -, layers Body, faces"), "{said:?}");
+    read.names[0].layers.clear();
+    read.names[0].coloured_faces = 1;
+    let said = facts(&Content::Solid(read), None, Lang::En);
+    assert!(said[3].contains("colour -, layers -, faces"), "{said:?}");
 }
 
 #[test]
