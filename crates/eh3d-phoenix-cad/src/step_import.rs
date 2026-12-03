@@ -900,6 +900,10 @@ fn add_face(
             return add_torus_face(r, b, id, s, &bounds, sense, side)
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
+        if kind == "SURFACE_OF_REVOLUTION" || kind == "SURFACE_OF_LINEAR_EXTRUSION" {
+            return spline::add_swept_face(r, b, id, s, &bounds, sense, limits)
+                .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
+        }
         if spline::is_surface(r.entity(s)?) {
             let what = if kind.is_empty() {
                 "a B-spline surface of several names"

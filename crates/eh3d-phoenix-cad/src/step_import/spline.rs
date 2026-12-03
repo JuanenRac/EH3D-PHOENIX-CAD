@@ -367,6 +367,81 @@ impl Reader<'_> {
         Ok(Surface::new((du, dv), (ku, kv), (nu, nv), net).with_closure(lim.on_nm()))
     }
 
+    /// The curve that a surface of revolution or of linear extrusion sweeps: a B-spline curve, or a
+    /// whole circle (`CIRCLE`). A straight line has no ends to sweep from and is not read, nor is
+    /// any other curve.
+    fn swept_curve(&self, id: usize, surface: usize) -> Result<Curve, String> {
+        let e = self.entity(id)?;
+        if is_curve(e) {
+            return self.spline_curve(id);
+        }
+        if e.name == "CIRCLE" {
+            let placement = Self::reference(&e.args, 1, id, "CIRCLE")?;
+            let radius = self.length(&e.args, 2, id)?;
+            if !(radius.is_finite() && radius > 0.0) {
+                return Err(sp::refused(&format!("#{id}: the circle has no radius")));
+            }
+            let frame = self.frame(placement)?;
+            let (x, y) = frame.plane_axes();
+            return Ok(Curve::circle(frame.origin(), x, y, radius));
+        }
+        Err(sp::refused(&format!(
+            "#{surface} sweeps {} (#{id}), and only a B-spline curve or a circle is read",
+            if e.name.is_empty() {
+                "a curve of several names"
+            } else {
+                e.name.as_str()
+            }
+        )))
+    }
+
+    /// The surface of a `SURFACE_OF_REVOLUTION` or of a `SURFACE_OF_LINEAR_EXTRUSION` as the exact
+    /// rational B-spline surface of the sweep, checked against the limits of the settings. For an
+    /// extrusion `u` runs along the curve and `v` along the vector of the file; for a revolution
+    /// `u` is the angle about the axis and `v` runs along the curve (ISO 10303-42), so that the
+    /// normal of the surface and the sense of a face are the ones the standard gives.
+    pub(super) fn swept_surface(&self, id: usize) -> Result<Surface, String> {
+        let e = self.entity(id)?;
+        let curve_id = Self::reference(&e.args, 1, id, &e.name)?;
+        let curve = self.swept_curve(curve_id, id)?;
+        let revolution = e.name == "SURFACE_OF_REVOLUTION";
+        let lim = &self.spline;
+        let most = lim.max_control as usize;
+        let net = curve.control_count() * if revolution { 9 } else { 2 };
+        if net > most {
+            return Err(sp::over_limit(&format!(
+                "a swept surface of {net} control points, and the settings allow {most}"
+            )));
+        }
+        let surface = if revolution {
+            let place = Self::reference(&e.args, 2, id, &e.name)?;
+            let axis = self.typed(place, &["AXIS1_PLACEMENT"])?;
+            let origin =
+                self.point_nm(Self::reference(&axis.args, 1, place, "AXIS1_PLACEMENT")?)?;
+            let direction = match axis.args.get(2) {
+                Some(Arg::Ref(r)) => self.direction(*r)?,
+                _ => [0.0, 0.0, 1.0],
+            };
+            curve.revolved(origin, direction).ok_or_else(|| {
+                sp::refused(&format!(
+                    "#{place}: the axis of the revolution has no direction"
+                ))
+            })?
+        } else {
+            let place = Self::reference(&e.args, 2, id, &e.name)?;
+            let vector = self.typed(place, &["VECTOR"])?;
+            let direction = self.direction(Self::reference(&vector.args, 1, place, "VECTOR")?)?;
+            let magnitude = self.length(&vector.args, 2, place)?;
+            if !(magnitude.is_finite() && magnitude > 0.0) {
+                return Err(sp::refused(&format!(
+                    "#{place}: the vector of the extrusion has no length"
+                )));
+            }
+            curve.extruded(direction.map(|d| d * magnitude))
+        };
+        Ok(surface.with_closure(lim.on_nm()))
+    }
+
     /// The knots of one direction, written out with their repeats: those the file gives, or those
     /// that the form of the B-spline makes.
     fn knots_of(
@@ -495,6 +570,35 @@ pub(super) fn add_spline_face(
     limits: &StepLimits,
 ) -> Result<(), String> {
     let surf = r.spline_surface(surface)?;
+    add_surface_face(r, b, id, &surf, bounds, sense, limits)
+}
+
+/// Adds the triangles of a face on a surface of revolution (`SURFACE_OF_REVOLUTION`) or of linear
+/// extrusion (`SURFACE_OF_LINEAR_EXTRUSION`) of a B-spline curve or of a circle: the surface is the
+/// exact rational B-spline that the sweep makes (see [`Reader::swept_surface`]), cut like any other.
+pub(super) fn add_swept_face(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    id: usize,
+    surface: usize,
+    bounds: &[usize],
+    sense: bool,
+    limits: &StepLimits,
+) -> Result<(), String> {
+    let surf = r.swept_surface(surface)?;
+    add_surface_face(r, b, id, &surf, bounds, sense, limits)
+}
+
+/// The face on a surface of the file, cut into triangles (see [`add_spline_face`]).
+fn add_surface_face(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    id: usize,
+    surf: &Surface,
+    bounds: &[usize],
+    sense: bool,
+    limits: &StepLimits,
+) -> Result<(), String> {
     let lim = &r.spline;
     let grid = surf.grid(48);
     let on = lim.on_nm();
@@ -629,7 +733,7 @@ pub(super) fn add_spline_face(
         }
     }
     let triangles = sp::cut_face(
-        &surf,
+        surf,
         &outer,
         &holes,
         lim.tolerance_nm(),
@@ -1488,6 +1592,180 @@ mod tests {
                 cut -= 1;
             }
             let _ = read_step(&text[..cut], &limits());
+        }
+    }
+
+    /// The entities of a solid with the one of `id` (the wall) taken out and `entities` put in.
+    fn with_wall(solid: Vec<String>, id: usize, entities: &[&str]) -> Vec<String> {
+        let prefix = format!("#{id}=");
+        let mut out: Vec<String> = solid
+            .into_iter()
+            .filter(|l| !l.starts_with(&prefix))
+            .collect();
+        out.extend(entities.iter().map(|s| (*s).to_owned()));
+        out
+    }
+
+    /// The wall of the cylinder as the surface of linear extrusion of its lower circle.
+    fn extruded_wall(solid: Vec<String>, id: usize, circle: usize, up: usize) -> Vec<String> {
+        let vector = "#62=VECTOR('',#UP,20.);".replace("UP", &up.to_string());
+        let wall = format!("#{id}=SURFACE_OF_LINEAR_EXTRUSION('',#{circle},#62);");
+        with_wall(solid, id, &[vector.as_str(), wall.as_str()])
+    }
+
+    /// The wall of the cylinder as the surface of revolution of a straight B-spline curve between
+    /// the points `ends` about the axis whose point and direction are `axis`.
+    fn revolved_wall(
+        solid: Vec<String>,
+        id: usize,
+        ends: (usize, usize),
+        axis: (usize, usize),
+    ) -> Vec<String> {
+        let curve = format!(
+            "#62=B_SPLINE_CURVE_WITH_KNOTS('',1,(#{},#{}),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);",
+            ends.0, ends.1
+        );
+        let place = format!("#63=AXIS1_PLACEMENT('',#{},#{});", axis.0, axis.1);
+        let wall = format!("#{id}=SURFACE_OF_REVOLUTION('',#62,#63);");
+        with_wall(solid, id, &[curve.as_str(), place.as_str(), wall.as_str()])
+    }
+
+    #[test]
+    fn a_roof_that_is_the_extrusion_of_a_straight_b_spline_gives_the_exact_closed_solid() {
+        // a quadratic curve along the front edge of the roof, moved 20 mm towards the back
+        let top = [
+            "#500=CARTESIAN_POINT('',(0.,0.,10.));",
+            "#501=CARTESIAN_POINT('',(10.,0.,10.));",
+            "#502=CARTESIAN_POINT('',(20.,0.,10.));",
+            "#503=B_SPLINE_CURVE_WITH_KNOTS('',2,(#500,#501,#502),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);",
+            "#504=DIRECTION('',(0.,1.,0.));",
+            "#505=VECTOR('',#504,20.);",
+            "#300=SURFACE_OF_LINEAR_EXTRUSION('top',#503,#505);",
+        ]
+        .map(str::to_owned);
+        let text = file(&block(&top));
+        let bodies = read_step(&text, &limits()).unwrap();
+        assert_eq!(bodies.len(), 1);
+        let mesh = &bodies[0].mesh;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        assert!((mesh.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
+        assert_eq!(read_step(&text, &limits()).unwrap(), bodies);
+        // moved the other way the roof is not where its outline is, and the file is refused
+        let down = text.replace(
+            "#504=DIRECTION('',(0.,1.,0.));",
+            "#504=DIRECTION('',(0.,-1.,0.));",
+        );
+        assert!(read_step(&down, &limits()).is_err());
+    }
+
+    #[test]
+    fn a_wall_that_is_swept_is_the_same_wall_as_the_b_spline_surface_of_its_net() {
+        let l = limits();
+        let exact = std::f64::consts::PI * 100.0 * 20.0;
+        let net = read_step(&file(&cylinder(false)), &l).unwrap();
+        // the lower circle of the cylinder (#7) moved 20 mm along its axis (#3)
+        let extruded = file(&extruded_wall(cylinder(false), 55, 7, 3));
+        // the straight curve from (10, 0, 0) to (10, 0, 20) turned about the axis through the origin
+        let revolved = file(&revolved_wall(cylinder(false), 55, (10, 40), (1, 3)));
+        for text in [extruded, revolved] {
+            let bodies = read_step(&text, &l).unwrap();
+            let mesh = &bodies[0].mesh;
+            assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+            let volume = mesh.volume_nm3() / 1.0e18;
+            assert!((volume - exact).abs() / exact < 0.01, "{volume} {exact}");
+            // the net is the same, so the cutting is the same
+            assert_eq!(mesh.triangles.len(), net[0].mesh.triangles.len());
+            assert!((mesh.volume_nm3() / net[0].mesh.volume_nm3() - 1.0).abs() < 1.0e-9);
+            assert_eq!(read_step(&text, &l).unwrap(), bodies);
+        }
+    }
+
+    #[test]
+    fn a_swept_wall_that_crosses_the_seam_is_read_and_a_finer_tolerance_cuts_it_finer() {
+        let l = limits();
+        let exact = std::f64::consts::PI * 100.0 * 20.0 / 4.0;
+        let mut fine = limits();
+        fine.spline.tolerance_um = 1;
+        let extruded = file(&extruded_wall(wedge(), 60, 30, 40));
+        let mut revolved_solid = wedge();
+        revolved_solid.push("#66=CARTESIAN_POINT('',(10.,0.,0.));".to_owned());
+        revolved_solid.push("#67=CARTESIAN_POINT('',(10.,0.,20.));".to_owned());
+        let revolved = file(&revolved_wall(revolved_solid, 60, (66, 67), (10, 40)));
+        for text in [extruded, revolved] {
+            let bodies = read_step(&text, &l).unwrap();
+            let mesh = &bodies[0].mesh;
+            assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+            let volume = mesh.volume_nm3() / 1.0e18;
+            assert!((volume - exact).abs() / exact < 0.01, "{volume}");
+            let finer = read_step(&text, &fine).unwrap();
+            assert!(finer[0].mesh.triangles.len() > mesh.triangles.len());
+            assert!(finer[0].mesh.check_closed().is_ok());
+        }
+    }
+
+    #[test]
+    fn a_sweep_that_is_not_valid_or_is_over_a_limit_is_refused_with_its_code_and_the_entity() {
+        let l = limits();
+        // a straight line has no ends to sweep
+        let line = with_wall(
+            cylinder(false),
+            55,
+            &[
+                "#62=VECTOR('',#3,20.);",
+                "#55=SURFACE_OF_LINEAR_EXTRUSION('',#30,#62);",
+            ],
+        );
+        let why = refused(&file(&line), &l);
+        assert!(
+            why.contains("[PHOENIX-CAD-072]") && why.contains("#55") && why.contains("LINE"),
+            "{why}"
+        );
+        // a vector with no length
+        let flat = with_wall(
+            cylinder(false),
+            55,
+            &[
+                "#62=VECTOR('',#3,0.);",
+                "#55=SURFACE_OF_LINEAR_EXTRUSION('',#7,#62);",
+            ],
+        );
+        assert!(refused(&file(&flat), &l).contains("[PHOENIX-CAD-072]"));
+        // a revolution about something that is not an axis
+        let bad = with_wall(
+            cylinder(false),
+            55,
+            &[
+                "#62=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#40),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);",
+                "#55=SURFACE_OF_REVOLUTION('',#62,#3);",
+            ],
+        );
+        assert!(refused(&file(&bad), &l).contains("#55"));
+        // a net over the limit of control points of the settings
+        let swept = file(&extruded_wall(cylinder(false), 55, 7, 3));
+        let mut few = limits();
+        few.spline.max_control = 17;
+        assert!(refused(&swept, &few).contains("[PHOENIX-CAD-073]"));
+        // a limit on the triangles holds for a swept wall too
+        let mut small = limits();
+        small.max_triangles = 40;
+        assert!(refused(&swept, &small).contains("triangles"));
+    }
+
+    #[test]
+    fn a_file_cut_short_inside_a_swept_wall_is_refused_and_does_not_panic() {
+        for text in [
+            file(&extruded_wall(cylinder(false), 55, 7, 3)),
+            file(&revolved_wall(cylinder(false), 55, (10, 40), (1, 3))),
+        ] {
+            let start = text.find("#62=").unwrap();
+            let end = text.find("ENDSEC;\nEND").unwrap();
+            for at in (start..end).step_by(7) {
+                let mut cut = at;
+                while !text.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                let _ = read_step(&text[..cut], &limits());
+            }
         }
     }
 

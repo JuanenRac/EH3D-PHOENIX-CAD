@@ -79,6 +79,12 @@ impl Frame {
         self.origin
     }
 
+    /// The unit directions of the angle zero and of the quarter turn after it, in the plane at
+    /// right angles to the axis.
+    pub(crate) fn plane_axes(&self) -> (P3, P3) {
+        (self.x, self.y)
+    }
+
     /// The angle of a point about the axis, its distance from the axis and its height along it.
     pub(crate) fn coordinates(&self, p: P3) -> (f64, f64, f64) {
         let d = sub(p, self.origin);
