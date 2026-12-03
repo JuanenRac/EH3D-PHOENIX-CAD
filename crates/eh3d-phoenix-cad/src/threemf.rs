@@ -522,7 +522,7 @@ pub fn read_package(
             .get(&id)
             .map(|o| o.name.clone())
             .unwrap_or_default();
-        bodies.push((name, mesh));
+        bodies.push(Body::new(name, mesh));
     }
     Ok(bodies)
 }
@@ -568,9 +568,9 @@ mod tests {
             .replace("</m:", "</");
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0].0, "tetra 1");
-        assert_eq!(bodies[0].1.triangles.len(), 4);
-        assert!((bodies[0].1.volume_nm3() - 1.0e3 / 6.0 * 1.0e18).abs() < 1.0e12);
+        assert_eq!(bodies[0].name, "tetra 1");
+        assert_eq!(bodies[0].mesh.triangles.len(), 4);
+        assert!((bodies[0].mesh.volume_nm3() - 1.0e3 / 6.0 * 1.0e18).abs() < 1.0e12);
     }
 
     #[test]
@@ -578,7 +578,7 @@ mod tests {
         let model = wrap("millimeter", &tetra(1), "<item objectid='1'/>");
         assert!(model.contains("<m:model"));
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
-        assert_eq!(bodies[0].1.vertices.len(), 4);
+        assert_eq!(bodies[0].mesh.vertices.len(), 4);
     }
 
     #[test]
@@ -587,7 +587,7 @@ mod tests {
         let build = "<item objectid='1' transform='0 1 0 -1 0 0 0 0 1 2 0 0'/>";
         let model = wrap("centimeter", &tetra(1), build);
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
-        let mesh = &bodies[0].1;
+        let mesh = &bodies[0].mesh;
         // the point (10, 0, 0) cm goes to (2, 10, 0) cm
         assert!(mesh.vertices.contains(&[2.0e7, 1.0e8, 0.0]));
         // a pure turn keeps the volume and the way the surface faces
@@ -605,8 +605,8 @@ mod tests {
             1000,
         )
         .unwrap();
-        assert!(mirrored[0].1.volume_nm3() > 0.0);
-        assert!((mirrored[0].1.volume_nm3() - plain[0].1.volume_nm3()).abs() < 1.0);
+        assert!(mirrored[0].mesh.volume_nm3() > 0.0);
+        assert!((mirrored[0].mesh.volume_nm3() - plain[0].mesh.volume_nm3()).abs() < 1.0);
     }
 
     #[test]
@@ -622,11 +622,11 @@ mod tests {
         );
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
         assert_eq!(bodies.len(), 2);
-        assert_eq!(bodies[0].0, "pair");
-        assert_eq!(bodies[0].1.vertices.len(), 8);
-        assert_eq!(bodies[0].1.triangles.len(), 8);
-        assert!(bodies[0].1.vertices.contains(&[3.0e7, 0.0, 0.0]));
-        assert!(bodies[1].1.vertices.contains(&[0.0, 0.0, 6.0e7]));
+        assert_eq!(bodies[0].name, "pair");
+        assert_eq!(bodies[0].mesh.vertices.len(), 8);
+        assert_eq!(bodies[0].mesh.triangles.len(), 8);
+        assert!(bodies[0].mesh.vertices.contains(&[3.0e7, 0.0, 0.0]));
+        assert!(bodies[1].mesh.vertices.contains(&[0.0, 0.0, 6.0e7]));
     }
 
     #[test]

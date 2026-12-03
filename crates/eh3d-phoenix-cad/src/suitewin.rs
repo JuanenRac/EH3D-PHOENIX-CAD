@@ -297,7 +297,7 @@ pub fn import_original(
     };
     let read =
         interchange::read_file_checked(name, &bytes, &limits).map_err(ImportError::Unreadable)?;
-    let triangles: usize = read.bodies.iter().map(|(_, m)| m.triangles.len()).sum();
+    let triangles: usize = read.bodies.iter().map(|b| b.mesh.triangles.len()).sum();
     let mut warned: BTreeMap<&str, u64> = BTreeMap::new();
     for warning in &read.warnings {
         *warned.entry(warning.name()).or_insert(0) += 1;

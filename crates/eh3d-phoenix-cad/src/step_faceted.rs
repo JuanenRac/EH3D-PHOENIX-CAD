@@ -199,12 +199,12 @@ mod tests {
             let text = faceted_step(&[("small part", &a), ("big", &b)], schema).unwrap();
             let bodies = read_step(&text, &limits()).unwrap();
             assert_eq!(bodies.len(), 2);
-            assert_eq!(bodies[0].0, "small part");
-            assert_eq!(bodies[1].0, "big");
-            assert!((bodies[0].1.volume_nm3() - a.volume_nm3()).abs() < 1.0e3);
-            assert!((bodies[1].1.volume_nm3() - b.volume_nm3()).abs() < 1.0e4);
-            assert!(bodies[0].1.check_closed().is_ok());
-            assert_eq!(bodies[0].1.triangles.len(), 4);
+            assert_eq!(bodies[0].name, "small part");
+            assert_eq!(bodies[1].name, "big");
+            assert!((bodies[0].mesh.volume_nm3() - a.volume_nm3()).abs() < 1.0e3);
+            assert!((bodies[1].mesh.volume_nm3() - b.volume_nm3()).abs() < 1.0e4);
+            assert!(bodies[0].mesh.check_closed().is_ok());
+            assert_eq!(bodies[0].mesh.triangles.len(), 4);
         }
     }
 

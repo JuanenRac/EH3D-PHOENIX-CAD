@@ -212,7 +212,7 @@ fn volume_of_file(format: FileFormat, bytes: &[u8]) -> (f64, usize) {
     let name = format!("part.{}", format.extension());
     let bodies = crate::interchange::read_file_bytes(&name, bytes).unwrap();
     assert_eq!(bodies.len(), 1, "{name}");
-    (bodies[0].1.volume_nm3(), bodies[0].1.triangles.len())
+    (bodies[0].mesh.volume_nm3(), bodies[0].mesh.triangles.len())
 }
 
 #[test]

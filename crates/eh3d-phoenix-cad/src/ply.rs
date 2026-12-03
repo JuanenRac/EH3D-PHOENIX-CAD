@@ -348,7 +348,7 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
     if !saw_vertex {
         return Err("the file has no vertices".to_owned());
     }
-    Ok((("ply".to_owned(), mesh), warnings))
+    Ok((Body::new("ply", mesh), warnings))
 }
 
 fn number(v: f64) -> String {
@@ -433,10 +433,10 @@ mod tests {
         let m = tetra();
         let (text, w1) = read(write_ascii(&[("t", &m)]).as_bytes(), 100).unwrap();
         let (bin, w2) = read(&write_binary(&[("t", &m)]), 100).unwrap();
-        assert_eq!(text.1, m);
-        assert_eq!(bin.1, m);
+        assert_eq!(text.mesh, m);
+        assert_eq!(bin.mesh, m);
         assert!(w1.is_empty() && w2.is_empty());
-        assert_eq!(text.0, "ply");
+        assert_eq!(text.name, "ply");
     }
 
     #[test]
@@ -462,8 +462,8 @@ mod tests {
         bytes.extend_from_slice(&0i32.to_be_bytes());
         bytes.extend_from_slice(&1i32.to_be_bytes());
         let (body, warnings) = read(&bytes, 10).unwrap();
-        assert_eq!(body.1.triangles, vec![[0, 1, 2]]);
-        assert_eq!(body.1.vertices[1], [5.0e6, 0.0, 0.0]);
+        assert_eq!(body.mesh.triangles, vec![[0, 1, 2]]);
+        assert_eq!(body.mesh.vertices[1], [5.0e6, 0.0, 0.0]);
         assert_eq!(
             warnings,
             vec![ReadWarning::Ignored("the element edge".to_owned())]
@@ -477,7 +477,7 @@ mod tests {
                     property float z\nelement face 1\nproperty list uchar int vertex_indices\n\
                     end_header\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n";
         let (body, _) = read(text.as_bytes(), 10).unwrap();
-        assert_eq!(body.1.triangles, vec![[0, 1, 2], [0, 2, 3]]);
+        assert_eq!(body.mesh.triangles, vec![[0, 1, 2], [0, 2, 3]]);
     }
 
     #[test]

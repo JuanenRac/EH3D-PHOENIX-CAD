@@ -1110,9 +1110,9 @@ mod tests {
         );
         let bodies = crate::step_import::read_step(&text, &limits).unwrap();
         assert_eq!(bodies.len(), 1);
-        bodies[0].1.check_closed().unwrap();
+        bodies[0].mesh.check_closed().unwrap();
         let expected = crate::solid::enclosure_volume_nm3(&e).unwrap();
-        assert!((bodies[0].1.volume_nm3() - expected).abs() < 1.0e-9 * expected);
+        assert!((bodies[0].mesh.volume_nm3() - expected).abs() < 1.0e-9 * expected);
         e.apply(Operation::RemoveFins { id: fid(1) }).unwrap();
         assert_eq!(crate::step::export_step(&e).unwrap(), bare);
     }

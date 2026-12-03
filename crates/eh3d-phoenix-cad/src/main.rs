@@ -1274,7 +1274,10 @@ fn run_mesh_info(args: &[String]) -> Result<bool, String> {
         .map_err(|e| format!("{}: {e}", file.display()))?;
     println!("{}: {} solids", file.display(), bodies.len());
     let mut all_closed = true;
-    for (solid, mesh) in &bodies {
+    for eh3d_phoenix_cad::interchange::Body {
+        name: solid, mesh, ..
+    } in &bodies
+    {
         let closed = mesh.check_closed();
         all_closed &= closed.is_ok();
         let area: f64 = mesh.triangles.iter().map(|t| mesh.area_nm2(t)).sum();

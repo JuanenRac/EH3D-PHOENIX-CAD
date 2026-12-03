@@ -88,7 +88,7 @@ fn read_input(
 
 /// The bytes of a file of triangles by the extension of its name.
 fn encode(target: &Path, bodies: &[Body], ascii: bool, schema: Schema) -> Result<Vec<u8>, String> {
-    let refs: Vec<(&str, &Mesh)> = bodies.iter().map(|(n, m)| (n.as_str(), m)).collect();
+    let refs: Vec<(&str, &Mesh)> = bodies.iter().map(|b| (b.name.as_str(), &b.mesh)).collect();
     let extension = target
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -132,7 +132,7 @@ fn write_out(
         ui.export.max_kib,
     )
     .map_err(|e| error_text(&e, a.lang))?;
-    let triangles: usize = bodies.iter().map(|(_, m)| m.triangles.len()).sum();
+    let triangles: usize = bodies.iter().map(|b| b.mesh.triangles.len()).sum();
     Ok(format!(
         "{}\n",
         fill(
@@ -215,7 +215,7 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
     {
         return Err("give at least one of --scale, --rotate, --mirror and --move".to_owned());
     }
-    for (_, mesh) in &mut bodies {
+    for Body { mesh, .. } in &mut bodies {
         if let Some(t) = a.value("--scale") {
             let parts: Vec<f64> = t
                 .split(':')
@@ -282,8 +282,8 @@ fn pattern(args: &[String]) -> Result<(String, bool), String> {
                 a.lang,
             )?;
             let count = count_of(n, "the number of copies")?;
-            for (name, mesh) in &bodies {
-                out.push((
+            for Body { name, mesh, .. } in &bodies {
+                out.push(Body::new(
                     name.clone(),
                     meshops::linear_pattern(mesh, count, step, max)?,
                 ));
@@ -303,8 +303,8 @@ fn pattern(args: &[String]) -> Result<(String, bool), String> {
                 None => 360.0,
             };
             let count = count_of(n, "the number of copies")?;
-            for (name, mesh) in &bodies {
-                out.push((
+            for Body { name, mesh, .. } in &bodies {
+                out.push(Body::new(
                     name.clone(),
                     meshops::circular_pattern(mesh, count, axis, center, angle, max)?,
                 ));
@@ -337,7 +337,7 @@ fn slice(args: &[String]) -> Result<(String, bool), String> {
         text.push_str("solid,outlines,outer,holes,area_mm2,length_mm,open_segments\n");
     }
     let mut svg_loops = Vec::new();
-    for (name, mesh) in &bodies {
+    for Body { name, mesh, .. } in &bodies {
         let s = meshops::slice(mesh, axis, at);
         ok &= s.open_segments == 0;
         if a.has("--csv") {
@@ -411,7 +411,7 @@ fn clip(args: &[String]) -> Result<(String, bool), String> {
     let (bodies, mut text, _, ui) = read_input(&input, a.value("--config"), a.lang)?;
     let mut kept: Vec<Body> = Vec::new();
     let mut ok = true;
-    for (name, mesh) in &bodies {
+    for Body { name, mesh, .. } in &bodies {
         let clipped = if let Some(b) = a.value("--box") {
             let (low, high) = b
                 .split_once("..")
@@ -453,7 +453,7 @@ fn clip(args: &[String]) -> Result<(String, bool), String> {
             text.push('\n');
             ok = false;
         }
-        kept.push((name.clone(), clipped.mesh));
+        kept.push(Body::new(name.clone(), clipped.mesh));
     }
     if kept.is_empty() {
         return Ok((text, false));
@@ -583,7 +583,7 @@ mod tests {
             &ReadLimits::shipped(),
         )
         .unwrap();
-        assert!((read.bodies[0].1.volume_nm3() - 1.0e21).abs() < 1.0e9);
+        assert!((read.bodies[0].mesh.volume_nm3() - 1.0e21).abs() < 1.0e9);
         // a file that exists is not written over
         let again = run("mesh-convert", &args(&[&s(&start), &s(&current)])).unwrap_err();
         assert!(again.contains("PHOENIX-CAD"), "{again}");
@@ -669,7 +669,7 @@ mod tests {
             &ReadLimits::shipped(),
         )
         .unwrap();
-        let mesh = &read.bodies[0].1;
+        let mesh = &read.bodies[0].mesh;
         // the cube of 10 mm doubled is 20 mm; turned a quarter turn about z its corner (20, 0, 0) is at (0, 20, 0)
         assert!((mesh.volume_nm3() - 8.0e21).abs() < 1.0e12);
         let (lo, hi) = mesh.bounds().unwrap();
@@ -687,8 +687,8 @@ mod tests {
             &ReadLimits::shipped(),
         )
         .unwrap();
-        assert!(read.bodies[0].1.volume_nm3() > 0.0);
-        assert_eq!(read.bodies[0].1.bounds().unwrap().0[0], 30.0e6);
+        assert!(read.bodies[0].mesh.volume_nm3() > 0.0);
+        assert_eq!(read.bodies[0].mesh.bounds().unwrap().0[0], 30.0e6);
         assert!(run(
             "mesh-transform",
             &args(&[&s(&path), &s(&dir.join("n.stl"))])
@@ -725,8 +725,8 @@ mod tests {
         let bytes = fs::read(&out).unwrap();
         let read =
             interchange::read_file_checked(&s(&out), &bytes, &ReadLimits::shipped()).unwrap();
-        assert_eq!(read.bodies[0].1.triangles.len(), 36);
-        assert_eq!(read.bodies[0].1.bounds().unwrap().1[0], 40.0e6);
+        assert_eq!(read.bodies[0].mesh.triangles.len(), 36);
+        assert_eq!(read.bodies[0].mesh.bounds().unwrap().1[0], 40.0e6);
         let ring = dir.join("r.stl");
         run(
             "mesh-pattern",

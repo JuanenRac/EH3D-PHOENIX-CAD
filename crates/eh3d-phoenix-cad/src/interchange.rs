@@ -345,8 +345,28 @@ pub fn read_stored_zip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(entries)
 }
 
-/// One solid read back from a file: its name and its surface in nanometres.
-pub type Body = (String, Mesh);
+/// One solid read back from a file: its name, its surface in nanometres and, for a STEP file, every
+/// name that the file gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    /// The name of the solid.
+    pub name: String,
+    /// The surface of the solid, in nanometres.
+    pub mesh: Mesh,
+    /// Every name that a STEP file gives the solid, as written; `None` for any other format.
+    pub names: Option<crate::step_import::StepNames>,
+}
+
+impl Body {
+    /// A solid that has no names besides the one it is called by (every format but STEP).
+    pub fn new(name: impl Into<String>, mesh: Mesh) -> Body {
+        Body {
+            name: name.into(),
+            mesh,
+            names: None,
+        }
+    }
+}
 
 /// The nanometres of a number of millimetres (or of another unit, scaled by `per_unit`).
 fn nanometres(text: &str, per_unit: f64, what: &str) -> Result<f64, String> {
@@ -385,7 +405,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
             Some("o") => {
                 let name = words.collect::<Vec<_>>().join(" ");
                 first = total;
-                bodies.push((name, Mesh::default()));
+                bodies.push(Body::new(name, Mesh::default()));
             }
             Some("v") => {
                 let w: Vec<&str> = words.collect();
@@ -394,7 +414,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                 }
                 if bodies.is_empty() {
                     first = total;
-                    bodies.push(("solid".to_owned(), Mesh::default()));
+                    bodies.push(Body::new("solid", Mesh::default()));
                 }
                 let what = format!("line {at}");
                 let v = [
@@ -403,7 +423,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                     nanometres(w[2], NM_PER_MM, &what)?,
                 ];
                 if let Some(body) = bodies.last_mut() {
-                    body.1.vertices.push(v);
+                    body.mesh.vertices.push(v);
                 }
                 total += 1;
             }
@@ -437,7 +457,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                     return Err(format!("line {at}: a face before any vertex"));
                 };
                 for k in 1..corners.len() - 1 {
-                    body.1
+                    body.mesh
                         .triangles
                         .push([corners[0], corners[k], corners[k + 1]]);
                 }
@@ -566,9 +586,6 @@ pub struct Read {
     pub bodies: Vec<Body>,
     /// What was left out or not as expected, each with a name.
     pub warnings: Vec<crate::stlread::ReadWarning>,
-    /// For a STEP file, every name that the file gives each solid, in the order of `bodies`; empty
-    /// for any other format.
-    pub names: Vec<crate::step_import::StepNames>,
 }
 
 /// The solids of a file of an interchange format, by its extension (`stl`, `obj`, `3mf`, `step`,
@@ -589,24 +606,18 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
         ));
     }
     let mut warnings = Vec::new();
-    let mut names = Vec::new();
     let bodies = match extension.as_str() {
         "stl" => {
             let file = crate::stlread::read(bytes, limits.max_triangles)?;
             warnings = file.warnings;
             file.solids
                 .iter()
-                .map(|(n, t)| (n.clone(), mesh_from_triangles(t)))
+                .map(|(n, t)| Body::new(n.clone(), mesh_from_triangles(t)))
                 .collect()
         }
         "obj" => read_obj(&text(bytes)?)?,
         "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,
-        "step" | "stp" => {
-            let (bodies, n) =
-                crate::step_import::read_step_with_names(&text(bytes)?, &limits.step)?;
-            names = n;
-            bodies
-        }
+        "step" | "stp" => crate::step_import::read_step(&text(bytes)?, &limits.step)?,
         "ply" => {
             let (body, w) = crate::ply::read(bytes, limits.max_triangles)?;
             warnings = w;
@@ -624,11 +635,7 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             )
         }
     };
-    Ok(Read {
-        bodies,
-        warnings,
-        names,
-    })
+    Ok(Read { bodies, warnings })
 }
 
 /// The solids of a file of an interchange format, by its extension: `stl` (one solid, called
@@ -766,14 +773,14 @@ mod tests {
         let text = obj(&[("box", &a), ("part one", &b)]);
         let read = read_obj(&text).unwrap();
         assert_eq!(read.len(), 2);
-        assert_eq!(read[0].0, "box");
-        assert_eq!(read[1].0, "part_one");
-        assert_eq!(read[0].1, a);
-        assert_eq!(read[1].1, b);
-        assert!(read[1].1.check_closed().is_ok());
-        assert!((read[1].1.volume_nm3() - 1.0e21).abs() < 1.0e9);
+        assert_eq!(read[0].name, "box");
+        assert_eq!(read[1].name, "part_one");
+        assert_eq!(read[0].mesh, a);
+        assert_eq!(read[1].mesh, b);
+        assert!(read[1].mesh.check_closed().is_ok());
+        assert!((read[1].mesh.volume_nm3() - 1.0e21).abs() < 1.0e9);
         // what was read is written again to the same bytes
-        let again: Vec<(&str, &Mesh)> = read.iter().map(|(n, m)| (n.as_str(), m)).collect();
+        let again: Vec<(&str, &Mesh)> = read.iter().map(|b| (b.name.as_str(), &b.mesh)).collect();
         assert_eq!(obj(&again), text);
     }
 
@@ -783,12 +790,15 @@ mod tests {
         let read = read_obj(text).unwrap();
         // no group: the vertices make a solid called solid
         assert_eq!(read.len(), 1);
-        assert_eq!(read[0].0, "solid");
-        assert_eq!(read[0].1.vertices[2], [1.0e6, 1.0e6, 0.0]);
+        assert_eq!(read[0].name, "solid");
+        assert_eq!(read[0].mesh.vertices[2], [1.0e6, 1.0e6, 0.0]);
         // a quad is two triangles, plus the one with negative numbers
-        assert_eq!(read[0].1.triangles, vec![[0, 1, 2], [0, 2, 3], [0, 1, 2]]);
+        assert_eq!(
+            read[0].mesh.triangles,
+            vec![[0, 1, 2], [0, 2, 3], [0, 1, 2]]
+        );
         // a name with spaces is kept as it is
-        assert_eq!(read_obj("o two words\n").unwrap()[0].0, "two words");
+        assert_eq!(read_obj("o two words\n").unwrap()[0].name, "two words");
         assert!(read_obj("").unwrap().is_empty());
     }
 
@@ -821,14 +831,14 @@ mod tests {
         let bytes = three_mf(&[("box", &a), ("part", &b)]);
         let read = read_three_mf(&bytes).unwrap();
         assert_eq!(read.len(), 2);
-        assert_eq!((read[0].0.as_str(), &read[0].1), ("box", &a));
-        assert_eq!((read[1].0.as_str(), &read[1].1), ("part", &b));
+        assert_eq!((read[0].name.as_str(), &read[0].mesh), ("box", &a));
+        assert_eq!((read[1].name.as_str(), &read[1].mesh), ("part", &b));
         // a model in centimetres is ten times as large as the same numbers in millimetres
         let model =
             three_mf_model(&[("box", &a)]).replace("unit=\"millimeter\"", "unit=\"centimeter\"");
         let package = zip_stored(&[("3D/3dmodel.model", model.into_bytes())]);
         let big = read_three_mf(&package).unwrap();
-        assert!((big[0].1.volume_nm3() - 1.0e24).abs() < 1.0e12);
+        assert!((big[0].mesh.volume_nm3() - 1.0e24).abs() < 1.0e12);
         // a unit that is not known, a package with no model, a triangle that names a vertex that
         // does not exist and an object that is not closed are refused
         let model = three_mf_model(&[("box", &a)]).replace("millimeter", "furlong");
@@ -897,8 +907,8 @@ mod tests {
         // gets the solids that were written
         let read = read_obj(&text).unwrap();
         assert_eq!(read.len(), 2);
-        assert_eq!((read[0].0.as_str(), &read[0].1), ("box", &a));
-        assert_eq!((read[1].0.as_str(), &read[1].1), ("part", &b));
+        assert_eq!((read[0].name.as_str(), &read[0].mesh), ("box", &a));
+        assert_eq!((read[1].name.as_str(), &read[1].mesh), ("part", &b));
         // the same bytes for the same model
         assert_eq!(
             text,
@@ -938,8 +948,8 @@ mod tests {
         let bytes = three_mf_coloured(&bodies);
         let read = read_three_mf(&bytes).unwrap();
         assert_eq!(read.len(), 4);
-        assert_eq!((read[1].0.as_str(), &read[1].1), ("one", &b));
-        assert_eq!((read[3].0.as_str(), &read[3].1), ("three", &a));
+        assert_eq!((read[1].name.as_str(), &read[1].mesh), ("one", &b));
+        assert_eq!((read[3].name.as_str(), &read[3].mesh), ("three", &a));
         // a model with no material at all is the plain one
         assert_eq!(
             three_mf_model_coloured(&[("box", &a, "")]),
@@ -954,15 +964,18 @@ mod tests {
         let read = read_file_bytes("box.STL", &stl).unwrap();
         assert_eq!(read.len(), 1);
         // the cube has 8 vertices and 12 triangles however many times the file repeats them
-        assert_eq!(read[0].1.vertices.len(), 8);
-        assert_eq!(read[0].1.triangles.len(), 12);
-        assert!(read[0].1.check_closed().is_ok());
-        assert!((read[0].1.volume_nm3() - 1.0e21).abs() < 1.0e12);
+        assert_eq!(read[0].mesh.vertices.len(), 8);
+        assert_eq!(read[0].mesh.triangles.len(), 12);
+        assert!(read[0].mesh.check_closed().is_ok());
+        assert!((read[0].mesh.volume_nm3() - 1.0e21).abs() < 1.0e12);
         // the text form gives the same surface
         let text = crate::mesh::stl_ascii(&[("box", &a)]).into_bytes();
-        assert_eq!(read_file_bytes("box.stl", &text).unwrap()[0].1, read[0].1);
+        assert_eq!(
+            read_file_bytes("box.stl", &text).unwrap()[0].mesh,
+            read[0].mesh
+        );
         // a file that is not closed says so
-        let mut open = read[0].1.clone();
+        let mut open = read[0].mesh.clone();
         open.triangles.pop();
         assert!(open.check_closed().is_err());
     }
@@ -972,8 +985,8 @@ mod tests {
         let a = cube(0.0);
         let obj_text = obj(&[("box", &a)]).into_bytes();
         let three = three_mf(&[("box", &a)]);
-        assert_eq!(read_file_bytes("a.obj", &obj_text).unwrap()[0].1, a);
-        assert_eq!(read_file_bytes("dir.v2/A.3MF", &three).unwrap()[0].1, a);
+        assert_eq!(read_file_bytes("a.obj", &obj_text).unwrap()[0].mesh, a);
+        assert_eq!(read_file_bytes("dir.v2/A.3MF", &three).unwrap()[0].mesh, a);
         assert!(read_file_bytes("a.step", &obj_text)
             .unwrap_err()
             .contains("not a STEP file"));
@@ -990,9 +1003,9 @@ mod tests {
         for name in ["t.step", "T.STEP", "dir.v2/t.Stp", "t.stp"] {
             let bodies = read_file_bytes(name, step.as_bytes()).unwrap();
             assert_eq!(bodies.len(), 1, "{name}");
-            assert_eq!(bodies[0].0, "corner");
-            assert!(bodies[0].1.check_closed().is_ok(), "{name}");
-            assert!((bodies[0].1.volume_nm3() / (1.0e21 / 6.0) - 1.0).abs() < 1e-12);
+            assert_eq!(bodies[0].name, "corner");
+            assert!(bodies[0].mesh.check_closed().is_ok(), "{name}");
+            assert!((bodies[0].mesh.volume_nm3() / (1.0e21 / 6.0) - 1.0).abs() < 1e-12);
         }
         let mut limits = crate::step_import::StepLimits::from_settings(
             &crate::config::Settings::defaults().mesh,
@@ -1081,18 +1094,18 @@ mod tests {
             match read_obj(&text) {
                 Ok(bodies) => {
                     read += 1;
-                    for (_, mesh) in &bodies {
+                    for Body { mesh, .. } in &bodies {
                         for t in &mesh.triangles {
                             assert!(t.iter().all(|v| (*v as usize) < mesh.vertices.len()));
                         }
                         assert!(mesh.vertices.iter().flatten().all(|v| v.abs() <= 1.0e15));
                     }
                     let refs: Vec<(&str, &Mesh)> =
-                        bodies.iter().map(|(n, m)| (n.as_str(), m)).collect();
+                        bodies.iter().map(|b| (b.name.as_str(), &b.mesh)).collect();
                     let again = read_obj(&obj(&refs)).unwrap();
                     assert_eq!(
-                        again.iter().map(|(_, m)| m).collect::<Vec<_>>(),
-                        bodies.iter().map(|(_, m)| m).collect::<Vec<_>>(),
+                        again.iter().map(|b| &b.mesh).collect::<Vec<_>>(),
+                        bodies.iter().map(|b| &b.mesh).collect::<Vec<_>>(),
                         "{text}"
                     );
                 }
@@ -1107,7 +1120,7 @@ mod tests {
             match read_three_mf(&package) {
                 Ok(bodies) => {
                     read += 1;
-                    for (_, mesh) in &bodies {
+                    for Body { mesh, .. } in &bodies {
                         for t in &mesh.triangles {
                             assert!(t.iter().all(|v| (*v as usize) < mesh.vertices.len()));
                         }
@@ -1199,7 +1212,7 @@ mod tests {
             // the package reads back to the same solids
             let read = read_three_mf(&three_mf_coloured(&bodies)).unwrap();
             assert_eq!(read.len(), count);
-            assert!(read.iter().all(|(_, m)| *m == a));
+            assert!(read.iter().all(|b| b.mesh == a));
         }
     }
 }

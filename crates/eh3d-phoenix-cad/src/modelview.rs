@@ -285,7 +285,7 @@ fn root(parent: &mut [u32], mut at: u32) -> u32 {
 }
 
 fn solid_of(read: interchange::Read, options: &ViewOptions) -> Result<Solid, String> {
-    let count: usize = read.bodies.iter().map(|(_, m)| m.triangles.len()).sum();
+    let count: usize = read.bodies.iter().map(|b| b.mesh.triangles.len()).sum();
     if count == 0 {
         return Err("the file has no triangle".to_owned());
     }
@@ -301,12 +301,12 @@ fn solid_of(read: interchange::Read, options: &ViewOptions) -> Result<Solid, Str
         closed: true,
         volume_mm3: None,
         warnings: read.warnings,
-        names: read.names,
+        names: read.bodies.iter().filter_map(|b| b.names.clone()).collect(),
         over_limit: (count > options.max_triangles).then_some(options.max_triangles),
     };
     let sharp_cosine = options.edge_angle.to_radians().cos();
     let mut volume = 0.0;
-    for (_, mesh) in &read.bodies {
+    for interchange::Body { mesh, .. } in &read.bodies {
         // the size is that of the corners the triangles use
         for t in &mesh.triangles {
             for corner in mesh.corners(t) {

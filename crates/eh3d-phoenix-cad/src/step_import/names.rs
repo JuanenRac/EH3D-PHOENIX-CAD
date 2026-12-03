@@ -485,7 +485,7 @@ mod tests {
         assert!(n.occurrences.is_empty());
         assert_eq!(n.label, "plate");
         let bodies = read_step(&text, &limits()).unwrap();
-        assert_eq!(bodies[0].0, "plate");
+        assert_eq!(bodies[0].name, "plate");
     }
 
     #[test]
@@ -508,7 +508,7 @@ mod tests {
         let nothing = file(&[tetra(1000, "")]);
         let names = read_step_names(&nothing, &limits()).unwrap();
         assert_eq!(names[0].label, "solid");
-        assert_eq!(read_step(&nothing, &limits()).unwrap()[0].0, "solid");
+        assert_eq!(read_step(&nothing, &limits()).unwrap()[0].name, "solid");
     }
 
     #[test]
@@ -529,7 +529,7 @@ mod tests {
         let bodies: Vec<String> = read_step(&text, &limits())
             .unwrap()
             .into_iter()
-            .map(|b| b.0)
+            .map(|b| b.name)
             .collect();
         assert_eq!(bodies, labels);
         let again = read_step_names(&text, &limits()).unwrap();

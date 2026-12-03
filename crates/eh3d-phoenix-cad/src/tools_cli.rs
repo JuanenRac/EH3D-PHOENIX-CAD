@@ -183,7 +183,7 @@ fn mesh_check(args: &[String]) -> Result<(String, bool), String> {
             return Err(format!("{text}: --weld must not be negative"));
         }
         let (mut merged, mut dropped) = (0usize, 0usize);
-        for (_, mesh) in &mut bodies {
+        for interchange::Body { mesh, .. } in &mut bodies {
             let welded = meshcheck::weld(mesh, tolerance.get() as f64);
             merged += welded.merged_vertices;
             dropped += welded.dropped_triangles;
@@ -197,7 +197,7 @@ fn mesh_check(args: &[String]) -> Result<(String, bool), String> {
     }
     let mut turned = 0usize;
     if a.value("--repair").is_some() {
-        for (_, mesh) in &mut bodies {
+        for interchange::Body { mesh, .. } in &mut bodies {
             if meshcheck::analyse(mesh).volume_mm3 < 0.0 {
                 *mesh = meshcheck::flipped(mesh);
                 turned += 1;
@@ -205,7 +205,7 @@ fn mesh_check(args: &[String]) -> Result<(String, bool), String> {
         }
     }
     let mut all_good = true;
-    for (name, mesh) in &bodies {
+    for interchange::Body { name, mesh, .. } in &bodies {
         let report = meshcheck::analyse(mesh);
         all_good &= report.printable();
         out.push_str(&format!("{name}:\n"));
@@ -220,7 +220,7 @@ fn mesh_check(args: &[String]) -> Result<(String, bool), String> {
     }
     if let Some(target) = a.value("--repair") {
         let target = Path::new(target);
-        let refs: Vec<(&str, &Mesh)> = bodies.iter().map(|(n, m)| (n.as_str(), m)).collect();
+        let refs: Vec<(&str, &Mesh)> = bodies.iter().map(|b| (b.name.as_str(), &b.mesh)).collect();
         let extension = target
             .extension()
             .map(|e| e.to_string_lossy().to_ascii_lowercase())

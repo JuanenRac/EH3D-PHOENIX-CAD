@@ -809,8 +809,8 @@ mod tests {
         let text = file(&block(&flat_top(10.0)));
         let bodies = read_step(&text, &limits()).unwrap();
         assert_eq!(bodies.len(), 1);
-        assert_eq!(bodies[0].0, "block");
-        let mesh = &bodies[0].1;
+        assert_eq!(bodies[0].name, "block");
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         assert!((mesh.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
         // five flat faces of two triangles and a roof that is flat and needs no more
@@ -1021,8 +1021,8 @@ mod tests {
     ) {
         let text = file(&quarter_block(W));
         let bodies = read_step(&text, &limits()).unwrap();
-        assert_eq!(bodies[0].0, "quarter");
-        let mesh = &bodies[0].1;
+        assert_eq!(bodies[0].name, "quarter");
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         let exact = std::f64::consts::PI * 100.0 / 4.0 * 20.0;
         let volume = mesh.volume_nm3() / 1.0e18;
@@ -1043,9 +1043,9 @@ mod tests {
         let mut fine = limits();
         fine.spline.tolerance_um = 1;
         let finer = read_step(&text, &fine).unwrap();
-        assert!(finer[0].1.triangles.len() > mesh.triangles.len());
-        assert!(finer[0].1.check_closed().is_ok());
-        let better = finer[0].1.volume_nm3() / 1.0e18;
+        assert!(finer[0].mesh.triangles.len() > mesh.triangles.len());
+        assert!(finer[0].mesh.check_closed().is_ok());
+        let better = finer[0].mesh.volume_nm3() / 1.0e18;
         assert!((better - exact).abs() < (volume - exact).abs());
     }
 
@@ -1151,15 +1151,15 @@ mod tests {
             10.0,
         )));
         let bodies = read_step(&uniform, &l).unwrap();
-        assert!(bodies[0].1.check_closed().is_ok());
-        assert!((bodies[0].1.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
-        assert_eq!(bodies[0].1.triangles.len(), 12);
+        assert!(bodies[0].mesh.check_closed().is_ok());
+        assert!((bodies[0].mesh.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
+        assert_eq!(bodies[0].mesh.triangles.len(), 12);
         // five points of the degree three have an inner knot, at the places of their abscissae
         let five = [0.0, 10.0 / 3.0, 10.0, 50.0 / 3.0, 20.0];
         let quasi = file(&block(&made_top("QUASI_UNIFORM_SURFACE", 3, &five, 10.0)));
         let bodies = read_step(&quasi, &l).unwrap();
-        assert!(bodies[0].1.check_closed().is_ok());
-        assert!((bodies[0].1.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
+        assert!(bodies[0].mesh.check_closed().is_ok());
+        assert!((bodies[0].mesh.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
         // a degree of 1 is a plane made of pieces and is read as well
         let planar = file(&block(&made_top("UNIFORM_SURFACE", 1, &[0.0, 20.0], 10.0)));
         assert!(read_step(&planar, &l).is_ok());
@@ -1430,8 +1430,8 @@ mod tests {
         // the whole wall, with its seam edge walked there and back
         let text = file(&cylinder(false));
         let bodies = read_step(&text, &l).unwrap();
-        assert_eq!(bodies[0].0, "round");
-        let mesh = &bodies[0].1;
+        assert_eq!(bodies[0].name, "round");
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         let volume = mesh.volume_nm3() / 1.0e18;
         assert!((volume - exact).abs() / exact < 0.01, "{volume} {exact}");
@@ -1449,7 +1449,7 @@ mod tests {
         // a sector whose wall crosses the seam
         let sector = file(&wedge());
         let bodies = read_step(&sector, &l).unwrap();
-        let mesh = &bodies[0].1;
+        let mesh = &bodies[0].mesh;
         assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
         let volume = mesh.volume_nm3() / 1.0e18;
         assert!(
@@ -1460,8 +1460,8 @@ mod tests {
         let mut fine = limits();
         fine.spline.tolerance_um = 1;
         let finer = read_step(&sector, &fine).unwrap();
-        assert!(finer[0].1.triangles.len() > mesh.triangles.len());
-        assert!(finer[0].1.check_closed().is_ok());
+        assert!(finer[0].mesh.triangles.len() > mesh.triangles.len());
+        assert!(finer[0].mesh.check_closed().is_ok());
         // a limit on the triangles holds across the seam
         let mut few = limits();
         few.max_triangles = 40;
@@ -1547,7 +1547,7 @@ mod tests {
             let text = String::from_utf8_lossy(&bytes);
             match read_step(&text, &l) {
                 Ok(bodies) => {
-                    if bodies.iter().all(|b| b.1.check_closed().is_ok()) {
+                    if bodies.iter().all(|b| b.mesh.check_closed().is_ok()) {
                         whole += 1;
                     } else {
                         open += 1;
