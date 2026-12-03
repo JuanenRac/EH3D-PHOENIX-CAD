@@ -16,11 +16,25 @@
 //! shell put the material inside; the other side is refused with `PHOENIX-CAD-070` (see the module
 //! `step_round`, which also gives the exact volume, centre of mass and inertia of such a solid).
 //!
+//! Faces on B-spline surfaces (`B_SPLINE_SURFACE_WITH_KNOTS`, with the weights of a
+//! `RATIONAL_B_SPLINE_SURFACE`) and edges on B-spline curves (`B_SPLINE_CURVE_WITH_KNOTS`, with the
+//! weights of a `RATIONAL_B_SPLINE_CURVE`) are read too: they are evaluated as the NURBS of the
+//! theory and cut into pieces no farther from the curve or the surface than
+//! `mesh.step_spline_tolerance_um`, as the module `step_spline` tells. Their degree, their
+//! number of control points and of knots and the pieces of a curve are limited by the settings
+//! (`mesh.step_spline_max_degree`, `mesh.step_spline_max_control`, `mesh.step_spline_max_knots` and
+//! `mesh.step_spline_max_pieces`); a B-spline that is not valid is refused with `PHOENIX-CAD-072`
+//! and one that goes over a limit with `PHOENIX-CAD-073`.
+//!
+//! Every solid keeps all the names the file gives it (its own, that of its representation, of its
+//! product and of the occurrences of an assembly that place it) and is shown by one that is
+//! different from the others, as the module `names` tells: see [`read_step_names`].
+//!
 //! Everything else is refused, in order, with the number and the name of the first entity that
-//! cannot be read: a part of a torus, a surface of revolution or of linear extrusion or
-//! a B-spline surface, an edge on an ellipse or a B-spline curve, an open shell, and the solids
-//! that are not a boundary representation. Nothing is guessed and nothing is left out, so a file
-//! that is read is the whole of what it holds.
+//! cannot be read: a part of a torus, a surface of revolution or of linear extrusion, an edge on an
+//! ellipse, a B-spline without its knots, an open shell, and the solids that are not a boundary
+//! representation. Nothing is guessed and nothing is left out, so a file that is read is the whole
+//! of what it holds.
 //!
 //! The size of the file, the number of its entities, the number of its faces and the number of
 //! triangles are limited by the settings (`mesh.step_max_kib`, `mesh.step_max_entities`,
@@ -36,6 +50,12 @@ use crate::interchange::Body;
 use crate::mesh::{Builder, Loop, Mesh, Role, P3};
 use crate::step_curved::{self, Corner, Frame, ON_NM};
 use crate::step_round::{self, ExactSolid, Round, RoundShape};
+use crate::step_spline::SplineLimits;
+
+mod names;
+mod spline;
+
+pub use names::StepNames;
 
 /// The limits of a STEP file that is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +70,8 @@ pub struct StepLimits {
     pub max_triangles: usize,
     /// The straight pieces that stand for a whole turn of a circle.
     pub segments_per_turn: u32,
+    /// The limits of the B-spline curves and surfaces.
+    pub spline: SplineLimits,
 }
 
 impl StepLimits {
@@ -61,6 +83,7 @@ impl StepLimits {
             max_faces: s.step_max_faces as usize,
             max_triangles: s.max_triangles as usize,
             segments_per_turn: s.step_segments_per_turn,
+            spline: SplineLimits::from_settings(s),
         }
     }
 }
@@ -459,6 +482,8 @@ struct Reader<'a> {
     angle: f64,
     /// The straight pieces of a whole turn of a circle.
     segments: u32,
+    /// The limits of the B-spline curves and surfaces.
+    spline: SplineLimits,
     /// The corners that the edges may still give: a file cannot ask for more than its triangles
     /// could use, however often it names an edge.
     corners_left: Cell<usize>,
@@ -731,6 +756,11 @@ impl Reader<'_> {
             curve = Self::reference(&c.args, 1, curve, &c.name)?;
             c = self.entity(curve)?;
         }
+        if spline::is_curve(c) {
+            return self
+                .spline_edge_points(curve, a, b, Self::flag(&ee.args, 4))
+                .map_err(|e| format!("#{edge}: {e}"));
+        }
         match c.name.as_str() {
             "LINE" => Ok(vec![a, b]),
             "CIRCLE" => {
@@ -869,6 +899,15 @@ fn add_face(
         if kind == "TOROIDAL_SURFACE" {
             return add_torus_face(r, b, id, s, &bounds, sense, side)
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
+        }
+        if spline::is_surface(r.entity(s)?) {
+            let what = if kind.is_empty() {
+                "a B-spline surface of several names"
+            } else {
+                kind.as_str()
+            };
+            return spline::add_spline_face(r, b, id, s, &bounds, sense, limits)
+                .map_err(|e| format!("#{id}: the face on {what} (#{s}): {e}"));
         }
     }
     let plane = match surface {
@@ -1319,7 +1358,17 @@ const OTHER_SOLIDS: [&str; 7] = [
 pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
     Ok(read_all(text, limits)?
         .into_iter()
-        .map(|(b, _)| b)
+        .map(|(b, _, _)| b)
+        .collect())
+}
+
+/// For each solid of `read_step`, in the same order, every name the file gives it and the name
+/// that `read_step` shows for it (see the module `names`). A file that `read_step` refuses is
+/// refused here with the same message.
+pub fn read_step_names(text: &str, limits: &StepLimits) -> Result<Vec<StepNames>, String> {
+    Ok(read_all(text, limits)?
+        .into_iter()
+        .map(|(_, _, n)| n)
         .collect())
 }
 
@@ -1330,11 +1379,13 @@ pub fn read_step(text: &str, limits: &StepLimits) -> Result<Vec<Body>, String> {
 pub fn read_step_exact(text: &str, limits: &StepLimits) -> Result<Vec<Option<ExactSolid>>, String> {
     Ok(read_all(text, limits)?
         .into_iter()
-        .map(|(_, x)| x)
+        .map(|(_, x, _)| x)
         .collect())
 }
 
-fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<(Body, Option<ExactSolid>)>, String> {
+type Solid = (Body, Option<ExactSolid>, StepNames);
+
+fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<Solid>, String> {
     if text.len() > limits.max_bytes {
         return Err(format!(
             "the file is larger than the {} KiB that the settings allow",
@@ -1350,6 +1401,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<(Body, Option<ExactSo
         unit_nm: length_unit(&map)?,
         angle: angle_unit(&map),
         segments: limits.segments_per_turn,
+        spline: limits.spline,
         corners_left: Cell::new(limits.max_triangles.saturating_mul(6).saturating_add(64)),
         round: RefCell::new(None),
     };
@@ -1378,16 +1430,14 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<(Body, Option<ExactSo
                 .to_owned(),
         );
     }
-    let mut bodies: Vec<(Body, Option<ExactSolid>)> = Vec::new();
+    let mut bodies: Vec<Solid> = Vec::new();
     let (mut faces_seen, mut triangles_left) = (0usize, limits.max_triangles);
-    for id in solids {
+    let step_names = names::solid_names(&map, &solids);
+    for (id, step_names) in solids.iter().copied().zip(step_names) {
         let e = &map[&id];
         *reader.round.borrow_mut() = None;
         let faces_before = faces_seen;
-        let name = match e.args.first() {
-            Some(Arg::Text(t)) if !t.trim().is_empty() => t.trim().to_owned(),
-            _ => "solid".to_owned(),
-        };
+        let name = step_names.label.clone();
         let outer = Reader::reference(&e.args, 1, id, &e.name)?;
         let mut parts = vec![(outer, true)];
         if e.name == "BREP_WITH_VOIDS" {
@@ -1419,7 +1469,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<Vec<(Body, Option<ExactSo
         } else {
             None
         };
-        bodies.push(((name, mesh), exact));
+        bodies.push(((name, mesh), exact, step_names));
     }
     Ok(bodies)
 }

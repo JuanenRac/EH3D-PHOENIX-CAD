@@ -191,6 +191,7 @@ mod step_curved;
 pub mod step_faceted;
 pub mod step_import;
 pub mod step_round;
+pub mod step_spline;
 pub mod stlread;
 pub mod stlsolid;
 pub mod store;
@@ -473,6 +474,10 @@ pub enum CadError {
     StepSide(String),
     /// A STEP face on a sphere or a torus that is not read as a whole or is not valid.
     StepRound(String),
+    /// A STEP B-spline curve or surface whose degree, knots, weights or place do not make a curve or surface.
+    StepSpline(String),
+    /// A STEP B-spline curve or surface that goes over a limit of the settings.
+    StepSplineLimit(String),
 }
 
 impl CadError {
@@ -550,6 +555,8 @@ impl CadError {
             CadError::FlatLayout(_) => "PHOENIX-CAD-069",
             CadError::StepSide(_) => "PHOENIX-CAD-070",
             CadError::StepRound(_) => "PHOENIX-CAD-071",
+            CadError::StepSpline(_) => "PHOENIX-CAD-072",
+            CadError::StepSplineLimit(_) => "PHOENIX-CAD-073",
         }
     }
 }
@@ -634,7 +641,9 @@ impl fmt::Display for CadError {
             | CadError::BoardFit(why)
             | CadError::FlatLayout(why)
             | CadError::StepSide(why)
-            | CadError::StepRound(why) => write!(f, "{title}: {why}"),
+            | CadError::StepRound(why)
+            | CadError::StepSpline(why)
+            | CadError::StepSplineLimit(why) => write!(f, "{title}: {why}"),
         }
     }
 }
@@ -720,6 +729,11 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "STEP solid with the material on an undecided side",
     ),
     ("PHOENIX-CAD-071", "STEP round face not read as a whole"),
+    (
+        "PHOENIX-CAD-072",
+        "STEP B-spline curve or surface not valid",
+    ),
+    ("PHOENIX-CAD-073", "STEP B-spline beyond the limits"),
 ];
 
 #[cfg(test)]
@@ -944,6 +958,8 @@ mod tests {
             CadError::FlatLayout("x".into()),
             CadError::StepSide("x".into()),
             CadError::StepRound("x".into()),
+            CadError::StepSpline("x".into()),
+            CadError::StepSplineLimit("x".into()),
         ];
         for e in errors {
             assert!(REGISTRY.iter().any(|(c, _)| *c == e.code()));

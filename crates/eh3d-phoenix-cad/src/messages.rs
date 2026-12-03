@@ -935,6 +935,32 @@ const TEXTS: &[Row] = &[
             "Face redonda de STEP não lida como um todo",
         ],
     ),
+    (
+        "PHOENIX-CAD-072",
+        [
+            "STEP B-spline curve or surface not valid",
+            "Curva o superficie B-spline de STEP no válida",
+            "STEP-B-Spline-Kurve oder -Fläche nicht gültig",
+            "Courbe ou surface B-spline STEP non valide",
+            "Curva o superficie B-spline STEP non valida",
+            "STEP の B スプライン曲線または曲面が正しくありません",
+            "STEP B 样条曲线或曲面无效",
+            "Curva ou superfície B-spline de STEP inválida",
+        ],
+    ),
+    (
+        "PHOENIX-CAD-073",
+        [
+            "STEP B-spline beyond the limits",
+            "B-spline de STEP por encima de los límites",
+            "STEP-B-Spline über den Grenzen",
+            "B-spline STEP au-delà des limites",
+            "B-spline STEP oltre i limiti",
+            "STEP の B スプラインが上限を超えています",
+            "STEP B 样条超出限制",
+            "B-spline de STEP acima dos limites",
+        ],
+    ),
 ];
 
 /// The text of a diagnostic in a language (`en`, `es`, `de`, `fr`, `it`, `ja`, `zh` or `pt`), or
