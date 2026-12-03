@@ -37,6 +37,10 @@ pub const DEGREE_CAP: u32 = 32;
 /// The most rounds of splitting the edges of a face.
 const ROUNDS: usize = 24;
 
+/// How near two points are for a surface to close on itself or a place to be a pole, in
+/// nanometres, whatever the settings allow a corner to be off its surface.
+const CLOSE_NM: f64 = 1000.0;
+
 /// The deepest splitting of the parameters of a curve.
 const DEPTH: usize = 30;
 
@@ -180,6 +184,73 @@ pub(crate) fn expand_knots(
         return Err(refused(&format!("the range of parameters {what} is empty")));
     }
     Ok(out)
+}
+
+/// How the knots of a B-spline that is written without them are made (ISO 10303-42): a uniform
+/// one has knots at the whole numbers `0, 1, 2, ...` each once, a quasi-uniform one the same but
+/// with the first and the last knot `degree + 1` times, and a Bezier one is a single piece (`0`
+/// and `1`, each `degree + 1` times) and so has exactly `degree + 1` control points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KnotKind {
+    /// `UNIFORM_CURVE` or `UNIFORM_SURFACE`.
+    Uniform,
+    /// `QUASI_UNIFORM_CURVE` or `QUASI_UNIFORM_SURFACE`.
+    QuasiUniform,
+    /// `BEZIER_CURVE` or `BEZIER_SURFACE`.
+    Bezier,
+}
+
+/// The knots of one direction of a B-spline that has none written, made by the form it is of. The
+/// degree and the sizes are checked against the limits before anything is made, so that a degree
+/// of a billion makes nothing; the knots are then checked as written ones are.
+pub(crate) fn derived_knots(
+    what: &str,
+    kind: KnotKind,
+    degree: usize,
+    count: usize,
+    limits: &SplineLimits,
+) -> Result<Vec<f64>, String> {
+    if degree == 0 {
+        return Err(refused(&format!("the degree {what} is 0")));
+    }
+    if degree > limits.max_degree as usize {
+        return Err(over_limit(&format!(
+            "the degree {what} is {degree}, and the settings allow {}",
+            limits.max_degree
+        )));
+    }
+    if count < degree + 1 {
+        return Err(refused(&format!(
+            "{count} control points {what} are too few for the degree {degree}"
+        )));
+    }
+    let total = count + degree + 1;
+    if total > limits.max_knots as usize {
+        return Err(over_limit(&format!(
+            "{total} knots {what}, and the settings allow {}",
+            limits.max_knots
+        )));
+    }
+    let (multiplicities, knots): (Vec<usize>, Vec<f64>) = match kind {
+        KnotKind::Uniform => (vec![1; total], (0..total).map(|k| k as f64).collect()),
+        KnotKind::QuasiUniform => {
+            let spans = count - degree;
+            let mut m = vec![1; spans + 1];
+            m[0] = degree + 1;
+            m[spans] = degree + 1;
+            (m, (0..=spans).map(|k| k as f64).collect())
+        }
+        KnotKind::Bezier => {
+            if count != degree + 1 {
+                return Err(refused(&format!(
+                    "a Bezier B-spline {what} has {count} control points, and one of the degree {degree} has {}",
+                    degree + 1
+                )));
+            }
+            (vec![degree + 1, degree + 1], vec![0.0, 1.0])
+        }
+    };
+    expand_knots(what, degree, count, &multiplicities, &knots, limits)
 }
 
 /// The index of the span `[knots[i], knots[i + 1])` that holds `t`, at least `degree` and at most
@@ -400,6 +471,8 @@ pub(crate) struct Surface {
     nu: usize,
     nv: usize,
     points: Vec<[f64; 4]>,
+    /// Whether the surface closes on itself along `u` and along `v` (its two ends are one line).
+    closed: (bool, bool),
 }
 
 /// The place of a point in the parameters of a surface.
@@ -427,7 +500,62 @@ impl Surface {
             nu: net.0,
             nv: net.1,
             points,
+            closed: (false, false),
         }
+    }
+
+    /// The same surface told whether it closes on itself: along `u` when the points at both ends
+    /// of the range of `u` are the same along the whole of `v` (to within `on_nm`), and likewise
+    /// along `v`. A parameter outside the range of a closed direction then goes round it.
+    pub(crate) fn with_closure(mut self, on_nm: f64) -> Surface {
+        let on_nm = on_nm.min(CLOSE_NM);
+        let (ru, rv) = self.domain();
+        let (mut closed_u, mut closed_v) = (true, true);
+        for k in 0..=8u8 {
+            let f = f64::from(k) / 8.0;
+            let v = rv[0] + (rv[1] - rv[0]) * f;
+            let u = ru[0] + (ru[1] - ru[0]) * f;
+            if distance(self.at(ru[0], v), self.at(ru[1], v)) > on_nm {
+                closed_u = false;
+            }
+            if distance(self.at(u, rv[0]), self.at(u, rv[1])) > on_nm {
+                closed_v = false;
+            }
+        }
+        self.closed = (closed_u, closed_v);
+        self
+    }
+
+    /// The length of the range of `u` and of `v` when the surface closes on itself along it.
+    pub(crate) fn periods(&self) -> (Option<f64>, Option<f64>) {
+        let (ru, rv) = self.domain();
+        (
+            self.closed.0.then_some(ru[1] - ru[0]),
+            self.closed.1.then_some(rv[1] - rv[0]),
+        )
+    }
+
+    /// Whether the parameters are at a pole of a closed surface: a place where the whole of one
+    /// parameter is the same point, so that the other parameter says nothing.
+    pub(crate) fn is_pole(&self, uv: [f64; 2], on_nm: f64) -> bool {
+        let on_nm = on_nm.min(CLOSE_NM);
+        let (ru, rv) = self.domain();
+        let mut pole = false;
+        if self.closed.0 {
+            let a = self.at(ru[0], uv[1]);
+            pole |= (1..4u8).all(|k| {
+                let u = ru[0] + (ru[1] - ru[0]) * f64::from(k) / 4.0;
+                distance(a, self.at(u, uv[1])) <= on_nm
+            });
+        }
+        if self.closed.1 {
+            let a = self.at(uv[0], rv[0]);
+            pole |= (1..4u8).all(|k| {
+                let v = rv[0] + (rv[1] - rv[0]) * f64::from(k) / 4.0;
+                distance(a, self.at(uv[0], v)) <= on_nm
+            });
+        }
+        pole
     }
 
     /// The range of `u` and the range of `v`.
@@ -438,10 +566,18 @@ impl Surface {
         )
     }
 
-    /// The point of the surface at `(u, v)` (taken into the ranges), in nanometres.
+    /// The point of the surface at `(u, v)`, in nanometres: a parameter outside its range is taken
+    /// to the end of the range, or round to the other side when the surface closes along it.
     pub(crate) fn at(&self, u: f64, v: f64) -> P3 {
         let (ru, rv) = self.domain();
-        let (u, v) = (u.clamp(ru[0], ru[1]), v.clamp(rv[0], rv[1]));
+        let fold = |x: f64, r: [f64; 2], closed: bool| {
+            if closed && !(r[0]..=r[1]).contains(&x) {
+                r[0] + (x - r[0]).rem_euclid(r[1] - r[0])
+            } else {
+                x.clamp(r[0], r[1])
+            }
+        };
+        let (u, v) = (fold(u, ru, self.closed.0), fold(v, rv, self.closed.1));
         let iu = span(&self.ku, self.du, self.nu, u);
         let iv = span(&self.kv, self.dv, self.nv, v);
         let bu = basis(&self.ku, self.du, iu, u);
@@ -678,7 +814,7 @@ pub(crate) fn cut_face(
     let hole_rings: Vec<Vec<Pt>> = holes.iter().map(|h| ring(h.as_slice())).collect();
     let cut = triangulate::triangulate(&outer_ring, &hole_rings).ok_or_else(|| {
         refused(
-            "the outlines of the face cross or touch in the plane of the parameters of the surface (a face that runs across the seam of a closed surface is not read)",
+            "the outlines of the face cross or touch in the plane of the parameters of the surface (or they go round a closed surface with no seam edge, which is not read)",
         )
     })?;
     let mut triangles: Vec<[usize; 3]> = cut

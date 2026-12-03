@@ -6,11 +6,16 @@
 //! The entities are the `B_SPLINE_CURVE_WITH_KNOTS` and the `B_SPLINE_SURFACE_WITH_KNOTS`, alone
 //! or as the parts of an entity of several names that also holds the `RATIONAL_B_SPLINE_CURVE` or
 //! `RATIONAL_B_SPLINE_SURFACE` with the weights (the way programs write a rational B-spline). A
-//! B-spline written without its knots (uniform, quasi-uniform or Bezier) is refused by name.
+//! B-spline written without its knots (`UNIFORM_`, `QUASI_UNIFORM_` or `BEZIER_` curve or surface)
+//! has them made by [`sp::derived_knots`] from its form, as the standard defines them.
+//!
+//! A surface that closes on itself (a cylinder, a ball, a torus) is told so, and a face whose
+//! outline crosses its seam has the parameters of its corners carried round to the side they came
+//! from, so that the outline is one piece in the plane of the parameters.
 
 use super::{Arg, Entity, Reader, StepLimits};
 use crate::mesh::{Builder, P3};
-use crate::step_spline::{self as sp, Corner, Curve, Surface};
+use crate::step_spline::{self as sp, Corner, Curve, KnotKind, Surface};
 
 const CURVES: [&str; 5] = [
     "B_SPLINE_CURVE_WITH_KNOTS",
@@ -46,12 +51,33 @@ fn part<'a>(e: &'a Entity, name: &str) -> Option<&'a [Arg]> {
     None
 }
 
-/// Whether the entity is a B-spline curve (or one that is not read because it has no knots).
+/// The form of a B-spline written without knots, by the name of its entity or of one of its parts.
+fn derived(e: &Entity, names: [&str; 3]) -> Option<KnotKind> {
+    let kinds = [KnotKind::Uniform, KnotKind::QuasiUniform, KnotKind::Bezier];
+    names
+        .iter()
+        .zip(kinds)
+        .find(|(n, _)| part(e, n).is_some())
+        .map(|(_, k)| k)
+}
+
+const CURVE_FORMS: [&str; 3] = ["UNIFORM_CURVE", "QUASI_UNIFORM_CURVE", "BEZIER_CURVE"];
+const SURFACE_FORMS: [&str; 3] = ["UNIFORM_SURFACE", "QUASI_UNIFORM_SURFACE", "BEZIER_SURFACE"];
+
+/// Where the knots of one direction come from: the multiplicities and the knots written in the
+/// file, or the form of the B-spline that makes them.
+#[derive(Clone, Copy)]
+enum KnotSource<'a> {
+    Written(Option<&'a Arg>, Option<&'a Arg>),
+    Made(KnotKind),
+}
+
+/// Whether the entity is a B-spline curve (or a part of one that has no form to make its knots).
 pub(super) fn is_curve(e: &Entity) -> bool {
     CURVES.iter().any(|n| part(e, n).is_some())
 }
 
-/// Whether the entity is a B-spline surface (or one that is not read because it has no knots).
+/// Whether the entity is a B-spline surface (or a part of one that has no form to make its knots).
 pub(super) fn is_surface(e: &Entity) -> bool {
     SURFACES.iter().any(|n| part(e, n).is_some())
 }
@@ -151,8 +177,7 @@ fn net_refs(arg: Option<&Arg>, most: usize) -> Result<Vec<Vec<usize>>, String> {
 struct CurveParts<'a> {
     degree: Option<&'a Arg>,
     points: Option<&'a Arg>,
-    multiplicities: Option<&'a Arg>,
-    knots: Option<&'a Arg>,
+    knots: KnotSource<'a>,
     weights: Option<&'a Arg>,
 }
 
@@ -161,24 +186,42 @@ fn curve_parts(e: &Entity) -> Result<CurveParts<'_>, String> {
         return Ok(CurveParts {
             degree: e.args.get(1),
             points: e.args.get(2),
-            multiplicities: e.args.get(6),
-            knots: e.args.get(7),
+            knots: KnotSource::Written(e.args.get(6), e.args.get(7)),
+            weights: None,
+        });
+    }
+    if let Some(kind) = derived(e, CURVE_FORMS).filter(|_| !e.name.is_empty()) {
+        return Ok(CurveParts {
+            degree: e.args.get(1),
+            points: e.args.get(2),
+            knots: KnotSource::Made(kind),
             weights: None,
         });
     }
     let base = part(e, "B_SPLINE_CURVE").filter(|_| e.name.is_empty());
-    let knots = part(e, "B_SPLINE_CURVE_WITH_KNOTS");
-    let (Some(base), Some(knots)) = (base, knots) else {
+    let Some(base) = base else {
         return Err(sp::refused(&format!(
-            "{} has no knots, and only B_SPLINE_CURVE_WITH_KNOTS is read (a uniform, quasi-uniform or Bezier curve is not)",
+            "{} has no knots and no form (uniform, quasi-uniform or Bezier) to make them",
             named(e)
         )));
+    };
+    let knots = match (
+        part(e, "B_SPLINE_CURVE_WITH_KNOTS"),
+        derived(e, CURVE_FORMS),
+    ) {
+        (Some(k), _) => KnotSource::Written(k.first(), k.get(1)),
+        (None, Some(kind)) => KnotSource::Made(kind),
+        (None, None) => {
+            return Err(sp::refused(&format!(
+                "{} has no knots and no form (uniform, quasi-uniform or Bezier) to make them",
+                named(e)
+            )))
+        }
     };
     Ok(CurveParts {
         degree: base.first(),
         points: base.get(1),
-        multiplicities: knots.first(),
-        knots: knots.get(1),
+        knots,
         weights: part(e, "RATIONAL_B_SPLINE_CURVE").and_then(|w| w.first()),
     })
 }
@@ -186,8 +229,7 @@ fn curve_parts(e: &Entity) -> Result<CurveParts<'_>, String> {
 struct SurfaceParts<'a> {
     degrees: (Option<&'a Arg>, Option<&'a Arg>),
     points: Option<&'a Arg>,
-    multiplicities: (Option<&'a Arg>, Option<&'a Arg>),
-    knots: (Option<&'a Arg>, Option<&'a Arg>),
+    knots: (KnotSource<'a>, KnotSource<'a>),
     weights: Option<&'a Arg>,
 }
 
@@ -196,24 +238,48 @@ fn surface_parts(e: &Entity) -> Result<SurfaceParts<'_>, String> {
         return Ok(SurfaceParts {
             degrees: (e.args.get(1), e.args.get(2)),
             points: e.args.get(3),
-            multiplicities: (e.args.get(8), e.args.get(9)),
-            knots: (e.args.get(10), e.args.get(11)),
+            knots: (
+                KnotSource::Written(e.args.get(8), e.args.get(10)),
+                KnotSource::Written(e.args.get(9), e.args.get(11)),
+            ),
+            weights: None,
+        });
+    }
+    if let Some(kind) = derived(e, SURFACE_FORMS).filter(|_| !e.name.is_empty()) {
+        return Ok(SurfaceParts {
+            degrees: (e.args.get(1), e.args.get(2)),
+            points: e.args.get(3),
+            knots: (KnotSource::Made(kind), KnotSource::Made(kind)),
             weights: None,
         });
     }
     let base = part(e, "B_SPLINE_SURFACE").filter(|_| e.name.is_empty());
-    let knots = part(e, "B_SPLINE_SURFACE_WITH_KNOTS");
-    let (Some(base), Some(knots)) = (base, knots) else {
+    let Some(base) = base else {
         return Err(sp::refused(&format!(
-            "{} has no knots, and only B_SPLINE_SURFACE_WITH_KNOTS is read (a uniform, quasi-uniform or Bezier surface is not)",
+            "{} has no knots and no form (uniform, quasi-uniform or Bezier) to make them",
             named(e)
         )));
+    };
+    let knots = match (
+        part(e, "B_SPLINE_SURFACE_WITH_KNOTS"),
+        derived(e, SURFACE_FORMS),
+    ) {
+        (Some(k), _) => (
+            KnotSource::Written(k.first(), k.get(2)),
+            KnotSource::Written(k.get(1), k.get(3)),
+        ),
+        (None, Some(kind)) => (KnotSource::Made(kind), KnotSource::Made(kind)),
+        (None, None) => {
+            return Err(sp::refused(&format!(
+                "{} has no knots and no form (uniform, quasi-uniform or Bezier) to make them",
+                named(e)
+            )))
+        }
     };
     Ok(SurfaceParts {
         degrees: (base.first(), base.get(1)),
         points: base.get(2),
-        multiplicities: (knots.first(), knots.get(1)),
-        knots: (knots.get(2), knots.get(3)),
+        knots,
         weights: part(e, "RATIONAL_B_SPLINE_SURFACE").and_then(|w| w.first()),
     })
 }
@@ -228,22 +294,19 @@ impl Reader<'_> {
         let e = self.entity(id)?;
         let parts = curve_parts(e)?;
         let lim = &self.spline;
-        let (max_control, max_knots) = (lim.max_control as usize, lim.max_knots as usize);
+        let max_control = lim.max_control as usize;
         let degree = whole(parts.degree, "the degree of the curve")?;
         let refs = point_refs(parts.points, max_control)?;
-        let multiplicities = wholes(parts.multiplicities, "the multiplicities", max_knots)?;
-        let knots = numbers(parts.knots, "the knots", max_knots)?;
         let weights = match parts.weights {
             Some(w) => Some(numbers(Some(w), "the weights", max_control)?),
             None => None,
         };
-        let knots = sp::expand_knots(
+        let knots = self.knots_of(
+            parts.knots,
             "of the curve",
+            ("the multiplicities", "the knots"),
             degree,
             refs.len(),
-            &multiplicities,
-            &knots,
-            lim,
         )?;
         let mut points = Vec::with_capacity(refs.len());
         for r in refs {
@@ -258,23 +321,11 @@ impl Reader<'_> {
         let e = self.entity(id)?;
         let parts = surface_parts(e)?;
         let lim = &self.spline;
-        let (max_control, max_knots) = (lim.max_control as usize, lim.max_knots as usize);
+        let max_control = lim.max_control as usize;
         let du = whole(parts.degrees.0, "the degree of the surface along u")?;
         let dv = whole(parts.degrees.1, "the degree of the surface along v")?;
         let rows = net_refs(parts.points, max_control)?;
         let (nu, nv) = (rows.len(), rows[0].len());
-        let umult = wholes(
-            parts.multiplicities.0,
-            "the multiplicities along u",
-            max_knots,
-        )?;
-        let vmult = wholes(
-            parts.multiplicities.1,
-            "the multiplicities along v",
-            max_knots,
-        )?;
-        let uknots = numbers(parts.knots.0, "the knots along u", max_knots)?;
-        let vknots = numbers(parts.knots.1, "the knots along v", max_knots)?;
         let weights = match parts.weights {
             Some(Arg::List(w_rows)) => {
                 if w_rows.len() != nu {
@@ -292,8 +343,20 @@ impl Reader<'_> {
             Some(_) => return Err(sp::refused("the weights are not a list of rows")),
             None => None,
         };
-        let ku = sp::expand_knots("along u", du, nu, &umult, &uknots, lim)?;
-        let kv = sp::expand_knots("along v", dv, nv, &vmult, &vknots, lim)?;
+        let ku = self.knots_of(
+            parts.knots.0,
+            "along u",
+            ("the multiplicities along u", "the knots along u"),
+            du,
+            nu,
+        )?;
+        let kv = self.knots_of(
+            parts.knots.1,
+            "along v",
+            ("the multiplicities along v", "the knots along v"),
+            dv,
+            nv,
+        )?;
         let mut points = Vec::with_capacity(nu * nv);
         for row in rows {
             for r in row {
@@ -301,7 +364,29 @@ impl Reader<'_> {
             }
         }
         let net = sp::homogeneous(&points, weights.as_deref())?;
-        Ok(Surface::new((du, dv), (ku, kv), (nu, nv), net))
+        Ok(Surface::new((du, dv), (ku, kv), (nu, nv), net).with_closure(lim.on_nm()))
+    }
+
+    /// The knots of one direction, written out with their repeats: those the file gives, or those
+    /// that the form of the B-spline makes.
+    fn knots_of(
+        &self,
+        source: KnotSource<'_>,
+        what: &str,
+        words: (&str, &str),
+        degree: usize,
+        count: usize,
+    ) -> Result<Vec<f64>, String> {
+        let lim = &self.spline;
+        match source {
+            KnotSource::Written(multiplicities, knots) => {
+                let most = lim.max_knots as usize;
+                let multiplicities = wholes(multiplicities, words.0, most)?;
+                let knots = numbers(knots, words.1, most)?;
+                sp::expand_knots(what, degree, count, &multiplicities, &knots, lim)
+            }
+            KnotSource::Made(kind) => sp::derived_knots(what, kind, degree, count, lim),
+        }
     }
 
     /// The corners of an edge on a B-spline curve from its first vertex `a` to its second `b`: the
@@ -368,6 +453,34 @@ impl Reader<'_> {
     }
 }
 
+/// The parameters `uv` carried round the closed directions of a surface (`periods`) to the place
+/// nearest to `from`, so that a step along an outline that crosses a seam is a short one.
+fn carried(from: [f64; 2], uv: [f64; 2], periods: (Option<f64>, Option<f64>)) -> [f64; 2] {
+    let near = |x: f64, to: f64, period: Option<f64>| match period {
+        Some(p) if p > 0.0 => x + ((to - x) / p).round() * p,
+        _ => x,
+    };
+    [
+        near(uv[0], from[0], periods.0),
+        near(uv[1], from[1], periods.1),
+    ]
+}
+
+/// Whether a point is inside a polygon in the plane of the parameters (the rule of crossings).
+fn inside(polygon: &[Corner], at: [f64; 2]) -> bool {
+    let mut crossings = false;
+    let n = polygon.len();
+    for k in 0..n {
+        let (a, b) = (polygon[k].uv, polygon[(k + 1) % n].uv);
+        if (a[1] > at[1]) != (b[1] > at[1])
+            && at[0] < a[0] + (at[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        {
+            crossings = !crossings;
+        }
+    }
+    crossings
+}
+
 /// Adds the triangles of a face on a B-spline surface: the outlines of its bounds are taken to the
 /// parameters of the surface, the region between them is cut, and the sense of the face turns the
 /// triangles with or against the normal of the surface. The points of the outlines are the points
@@ -388,6 +501,7 @@ pub(super) fn add_spline_face(
     let (ru, rv) = surf.domain();
     let (lu, lv) = surf.lengths();
     let (scale_u, scale_v) = (lu / (ru[1] - ru[0]), lv / (rv[1] - rv[0]));
+    let periods = surf.periods();
     let mut outlines: Vec<(bool, f64, Vec<Corner>)> = Vec::new();
     for &bound in bounds {
         let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
@@ -409,6 +523,7 @@ pub(super) fn add_spline_face(
         }
         let mut corners: Vec<Corner> = Vec::with_capacity(points.len());
         let mut previous: Option<[f64; 2]> = None;
+        let mut last: Option<[f64; 2]> = None;
         for p in &points {
             let found = surf.find(&grid, *p, previous);
             if found.off_nm > on {
@@ -417,14 +532,34 @@ pub(super) fn add_spline_face(
                     found.off_nm
                 )));
             }
+            if surf.is_pole(found.uv, on) {
+                return Err(sp::refused(&format!(
+                    "#{id}: the outline of the face goes through a pole of a closed surface (a point where one parameter says nothing), which is not read"
+                )));
+            }
+            // across the seam of a closed surface the corner is taken to the side it came from
+            let uv = match last {
+                Some(l) => carried(l, found.uv, periods),
+                None => found.uv,
+            };
             corners.push(Corner {
-                uv: found.uv,
+                uv,
                 id: b.vertex(*p),
             });
             previous = Some(found.uv);
+            last = Some(uv);
+        }
+        // an outline that comes back to its first corner on another side of the surface goes
+        // round it (a wall bounded by two circles and no seam edge)
+        if let (Some(l), Some(first)) = (last, corners.first().map(|c| c.uv)) {
+            if carried(l, first, periods) != first {
+                return Err(sp::refused(&format!(
+                    "#{id}: a bound of the face goes round a closed surface with no seam edge, which is not read"
+                )));
+            }
         }
         // a step along the outline that is much longer in the parameters than in space has
-        // crossed the seam of a closed surface
+        // jumped across the surface
         let n = corners.len();
         for k in 0..n {
             let (c, d) = (corners[k], corners[(k + 1) % n]);
@@ -432,7 +567,7 @@ pub(super) fn add_spline_face(
             let chord = distance(points[k], points[(k + 1) % n]);
             if jump > 4.0 * chord + 10.0 * lim.tolerance_nm() {
                 return Err(sp::refused(&format!(
-                    "#{id}: the outline of the face runs across the seam of a closed surface, which is not read"
+                    "#{id}: a step of the outline of the face is much longer in the parameters of the surface than in space, so it jumps across the surface and is not read"
                 )));
             }
         }
@@ -454,12 +589,45 @@ pub(super) fn add_spline_face(
             .unwrap_or(0)
     });
     let outer = outlines[outer_at].2.clone();
-    let holes: Vec<Vec<Corner>> = outlines
+    let mut holes: Vec<Vec<Corner>> = outlines
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != outer_at)
         .map(|(_, o)| o.2.clone())
         .collect();
+    // a hole of a closed surface is carried round to the side of the outer bound that holds it
+    if periods.0.is_some() || periods.1.is_some() {
+        for hole in &mut holes {
+            let count = hole.len() as f64;
+            let centre = [
+                hole.iter().map(|c| c.uv[0]).sum::<f64>() / count,
+                hole.iter().map(|c| c.uv[1]).sum::<f64>() / count,
+            ];
+            let steps = |period: Option<f64>| -> Vec<f64> {
+                match period {
+                    Some(p) => vec![0.0, -p, p],
+                    None => vec![0.0],
+                }
+            };
+            let mut shift: Option<[f64; 2]> = None;
+            'search: for du in steps(periods.0) {
+                for dv in steps(periods.1) {
+                    if inside(&outer, [centre[0] + du, centre[1] + dv]) {
+                        shift = Some([du, dv]);
+                        break 'search;
+                    }
+                }
+            }
+            let Some(by) = shift else {
+                return Err(sp::refused(&format!(
+                    "#{id}: a hole of the face is not inside its outer bound in the parameters of the closed surface"
+                )));
+            };
+            for c in hole.iter_mut() {
+                c.uv = [c.uv[0] + by[0], c.uv[1] + by[1]];
+            }
+        }
+    }
     let triangles = sp::cut_face(
         &surf,
         &outer,
@@ -882,7 +1050,7 @@ mod tests {
     }
 
     #[test]
-    fn weights_that_are_not_above_zero_a_curve_with_no_knots_and_the_limit_of_pieces_are_refused() {
+    fn weights_that_are_not_above_zero_a_curve_with_no_form_and_the_limit_of_pieces_are_refused() {
         let text = file(&quarter_block(W));
         let l = limits();
         let flat = file(&quarter_block("0."));
@@ -893,11 +1061,11 @@ mod tests {
         );
         let negative = file(&quarter_block("-1."));
         assert!(refused(&negative, &l).contains("[PHOENIX-CAD-072]"));
-        // the arc written with no knots (a uniform curve) is refused by its edge
+        // the arc written with no knots and no form to make them is refused by its edge
         let uniform = changed(
             &text,
             "B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.)",
-            "UNIFORM_CURVE()",
+            "",
         );
         let why = refused(&uniform, &l);
         assert!(
@@ -937,5 +1105,389 @@ mod tests {
             "#21=VERTEX_POINT('',#12);",
         );
         assert!(read_step(&off, &l).is_err());
+    }
+
+    /// The roof of the block as a surface that is written with no knots, of the given form (such
+    /// as `UNIFORM_SURFACE`), with a net of as many points along each side as `xs` has, put at
+    /// those places and flat at `z`.
+    fn made_top(form: &str, degree: usize, xs: &[f64], z: f64) -> Vec<String> {
+        let mut t = Vec::new();
+        let mut rows = Vec::new();
+        for (i, x) in xs.iter().enumerate() {
+            let mut row = Vec::new();
+            for (j, y) in xs.iter().enumerate() {
+                let id = 310 + i * xs.len() + j;
+                t.push(format!("#{id}=CARTESIAN_POINT('',({x:?},{y:?},{z:?}));"));
+                row.push(format!("#{id}"));
+            }
+            rows.push(format!("({})", row.join(",")));
+        }
+        t.push(format!(
+            "#300={form}('top',{degree},{degree},({}),.UNSPECIFIED.,.F.,.F.,.F.);",
+            rows.join(",")
+        ));
+        t
+    }
+
+    fn thirds() -> Vec<f64> {
+        (0..4u8).map(|i| 20.0 * f64::from(i) / 3.0).collect()
+    }
+
+    #[test]
+    fn a_surface_written_with_no_knots_has_the_knots_of_its_form() {
+        let l = limits();
+        let known = read_step(&file(&block(&flat_top(10.0))), &l).unwrap();
+        // four points of the degree three: a Bezier and a quasi-uniform surface are the one piece
+        for form in ["BEZIER_SURFACE", "QUASI_UNIFORM_SURFACE"] {
+            let text = file(&block(&made_top(form, 3, &thirds(), 10.0)));
+            assert_eq!(read_step(&text, &l).unwrap(), known, "{form}");
+        }
+        // a uniform surface has knots at the whole numbers, its range is from the 3rd to the 4th
+        // and its points are the ones whose weights put the roof where the block has it
+        let uniform = file(&block(&made_top(
+            "UNIFORM_SURFACE",
+            3,
+            &[-20.0, 0.0, 20.0, 40.0],
+            10.0,
+        )));
+        let bodies = read_step(&uniform, &l).unwrap();
+        assert!(bodies[0].1.check_closed().is_ok());
+        assert!((bodies[0].1.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
+        assert_eq!(bodies[0].1.triangles.len(), 12);
+        // five points of the degree three have an inner knot, at the places of their abscissae
+        let five = [0.0, 10.0 / 3.0, 10.0, 50.0 / 3.0, 20.0];
+        let quasi = file(&block(&made_top("QUASI_UNIFORM_SURFACE", 3, &five, 10.0)));
+        let bodies = read_step(&quasi, &l).unwrap();
+        assert!(bodies[0].1.check_closed().is_ok());
+        assert!((bodies[0].1.volume_nm3() / 4.0e21 - 1.0).abs() < 1.0e-9);
+        // a degree of 1 is a plane made of pieces and is read as well
+        let planar = file(&block(&made_top("UNIFORM_SURFACE", 1, &[0.0, 20.0], 10.0)));
+        assert!(read_step(&planar, &l).is_ok());
+    }
+
+    #[test]
+    fn a_curve_and_a_wall_written_with_no_knots_are_the_ones_with_the_same_knots() {
+        let l = limits();
+        let text = file(&quarter_block(W));
+        let known = read_step(&text, &l).unwrap();
+        let curve = "B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.)";
+        let wall = "B_SPLINE_SURFACE_WITH_KNOTS((3,3),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.)";
+        for curves in ["QUASI_UNIFORM_CURVE()", "BEZIER_CURVE()"] {
+            let one = text.replace(curve, curves);
+            assert_eq!(read_step(&one, &l).unwrap(), known, "{curves}");
+        }
+        let one = text.replace(wall, "QUASI_UNIFORM_SURFACE()");
+        assert_eq!(read_step(&one, &l).unwrap(), known);
+        // with the curves and the wall both
+        let both = text
+            .replace(curve, "BEZIER_CURVE()")
+            .replace(wall, "QUASI_UNIFORM_SURFACE()");
+        assert_eq!(read_step(&both, &l).unwrap(), known);
+        // a wall with no knots and no form is refused by name
+        let none = text.replace(wall, "");
+        let why = refused(&none, &l);
+        assert!(
+            why.contains("[PHOENIX-CAD-072]")
+                && why.contains("has no knots")
+                && why.contains("#324"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_form_that_does_not_fit_its_points_and_the_limits_of_the_knots_are_refused() {
+        let l = limits();
+        // a Bezier surface has one point more than its degree
+        let five = [0.0, 5.0, 10.0, 15.0, 20.0];
+        let why = refused(
+            &file(&block(&made_top("BEZIER_SURFACE", 3, &five, 10.0))),
+            &l,
+        );
+        assert!(
+            why.contains("[PHOENIX-CAD-072]") && why.contains("Bezier"),
+            "{why}"
+        );
+        let four = thirds();
+        let base = |degree: usize| file(&block(&made_top("UNIFORM_SURFACE", degree, &four, 10.0)));
+        // a degree of 0, and a degree that the points are too few for
+        for degree in [0usize, 4, 9] {
+            let why = refused(&base(degree), &l);
+            assert!(
+                why.contains("[PHOENIX-CAD-072]") && why.contains("#191"),
+                "{degree}: {why}"
+            );
+        }
+        // a degree of a billion makes no knots and does not wait
+        let why = refused(&base(1_000_000_000), &l);
+        assert!(why.contains("[PHOENIX-CAD-073]"), "{why}");
+        // the limits of the degree and of the knots hold for the knots that a form makes
+        let mut small = limits();
+        small.spline.max_degree = 2;
+        assert!(refused(&base(3), &small).contains("[PHOENIX-CAD-073]"));
+        let mut few = limits();
+        few.spline.max_knots = 5;
+        assert!(refused(&base(3), &few).contains("[PHOENIX-CAD-073]"));
+        // a standalone form that stops short is cut short and refused, never a panic
+        let text = base(3);
+        let start = text.find("#300=UNIFORM_SURFACE").unwrap();
+        let end = text.find("ENDSEC;\nEND").unwrap();
+        for at in (start..end).step_by(5) {
+            let mut cut = at;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let _ = read_step(&text[..cut], &l);
+        }
+    }
+
+    /// The wall of a cylinder of radius 10 about the z axis from `z = 0` to `z = 20`, as the
+    /// entity `#id` and the nine by two points of its net: a rational surface of the degrees 2 and
+    /// 1 that closes on itself, the circle being the usual nine points with the weights of the
+    /// diagonals at the square root of a half.
+    fn round_wall(id: usize) -> Vec<String> {
+        let ring = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
+        let mut d = Vec::new();
+        let mut rows = Vec::new();
+        let mut weights = Vec::new();
+        for (k, (x, y)) in ring.iter().enumerate() {
+            for (z, at) in [(0.0, 500 + 2 * k), (20.0, 501 + 2 * k)] {
+                d.push(format!(
+                    "#{at}=CARTESIAN_POINT('',({:?},{:?},{z:?}));",
+                    x * 10.0,
+                    y * 10.0
+                ));
+            }
+            rows.push(format!("(#{},#{})", 500 + 2 * k, 501 + 2 * k));
+            let w = if k % 2 == 1 { W } else { "1." };
+            weights.push(format!("({w},{w})"));
+        }
+        d.push(format!(
+            "#{id}=(BOUNDED_SURFACE()B_SPLINE_SURFACE(2,1,({}),.UNSPECIFIED.,.T.,.F.,.F.)B_SPLINE_SURFACE_WITH_KNOTS((3,2,2,2,3),(2,2),(0.,0.25,0.5,0.75,1.),(0.,1.),.UNSPECIFIED.)GEOMETRIC_REPRESENTATION_ITEM()RATIONAL_B_SPLINE_SURFACE(({}))REPRESENTATION_ITEM('')SURFACE());",
+            rows.join(","),
+            weights.join(",")
+        ));
+        d
+    }
+
+    /// A cylinder of radius 10 and height 20 whose wall is the closed B-spline surface, with a seam
+    /// edge or, when `seamless`, as two bounds that are the two circles.
+    fn cylinder(seamless: bool) -> Vec<String> {
+        let mut d: Vec<String> = [
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));",
+            "#2=CARTESIAN_POINT('',(0.,0.,20.));",
+            "#3=DIRECTION('',(0.,0.,1.));",
+            "#4=DIRECTION('',(1.,0.,0.));",
+            "#5=AXIS2_PLACEMENT_3D('',#1,#3,#4);",
+            "#6=AXIS2_PLACEMENT_3D('',#2,#3,#4);",
+            "#7=CIRCLE('',#5,10.);",
+            "#10=CARTESIAN_POINT('',(10.,0.,0.));",
+            "#11=VERTEX_POINT('',#10);",
+            "#12=EDGE_CURVE('',#11,#11,#7,.T.);",
+            "#13=PLANE('',#5);",
+            "#20=ORIENTED_EDGE('',*,*,#12,.F.);",
+            "#21=EDGE_LOOP('',(#20));",
+            "#22=FACE_OUTER_BOUND('',#21,.T.);",
+            "#23=ADVANCED_FACE('',(#22),#13,.F.);",
+            "#30=LINE('',#10,#31);",
+            "#31=VECTOR('',#3,1.);",
+            "#40=CARTESIAN_POINT('',(10.,0.,20.));",
+            "#41=VERTEX_POINT('',#40);",
+            "#42=CIRCLE('',#6,10.);",
+            "#43=EDGE_CURVE('',#41,#41,#42,.T.);",
+            "#44=EDGE_CURVE('',#11,#41,#30,.T.);",
+            "#45=PLANE('',#6);",
+            "#46=ORIENTED_EDGE('',*,*,#43,.T.);",
+            "#47=EDGE_LOOP('',(#46));",
+            "#48=FACE_OUTER_BOUND('',#47,.T.);",
+            "#49=ADVANCED_FACE('',(#48),#45,.T.);",
+            "#50=ORIENTED_EDGE('',*,*,#12,.T.);",
+            "#51=ORIENTED_EDGE('',*,*,#44,.T.);",
+            "#52=ORIENTED_EDGE('',*,*,#43,.F.);",
+            "#53=ORIENTED_EDGE('',*,*,#44,.F.);",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        d.extend(round_wall(55));
+        if seamless {
+            d.push("#54=EDGE_LOOP('',(#50));".to_owned());
+            d.push("#56=FACE_OUTER_BOUND('',#54,.T.);".to_owned());
+            d.push("#58=EDGE_LOOP('',(#52));".to_owned());
+            d.push("#59=FACE_BOUND('',#58,.T.);".to_owned());
+            d.push("#57=ADVANCED_FACE('',(#56,#59),#55,.T.);".to_owned());
+        } else {
+            d.push("#54=EDGE_LOOP('',(#50,#51,#52,#53));".to_owned());
+            d.push("#56=FACE_OUTER_BOUND('',#54,.T.);".to_owned());
+            d.push("#57=ADVANCED_FACE('',(#56),#55,.T.);".to_owned());
+        }
+        d.push("#60=CLOSED_SHELL('',(#23,#49,#57));".to_owned());
+        d.push("#61=MANIFOLD_SOLID_BREP('round',#60);".to_owned());
+        d
+    }
+
+    /// A sector of 90 degrees of the same cylinder, from minus 45 to plus 45 degrees, so that its
+    /// wall crosses the seam of the surface (at 0 degrees); the sides and the lids are flat.
+    fn wedge() -> Vec<String> {
+        let a = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let mut d: Vec<String> = vec![
+            "#10=CARTESIAN_POINT('',(0.,0.,0.));".to_owned(),
+            format!("#11=CARTESIAN_POINT('',({a:?},{:?},0.));", -a),
+            format!("#12=CARTESIAN_POINT('',({a:?},{a:?},0.));"),
+            "#13=CARTESIAN_POINT('',(0.,0.,20.));".to_owned(),
+            format!("#14=CARTESIAN_POINT('',({a:?},{:?},20.));", -a),
+            format!("#15=CARTESIAN_POINT('',({a:?},{a:?},20.));"),
+        ];
+        for k in 0..6 {
+            d.push(format!("#{}=VERTEX_POINT('',#{});", 20 + k, 10 + k));
+        }
+        for line in [
+            "#40=DIRECTION('',(0.,0.,1.));",
+            "#41=VECTOR('',#40,1.);",
+            "#43=DIRECTION('',(1.,0.,0.));",
+            "#44=AXIS2_PLACEMENT_3D('',#10,#40,#43);",
+            "#45=AXIS2_PLACEMENT_3D('',#13,#40,#43);",
+            "#30=CIRCLE('',#44,10.);",
+            "#31=CIRCLE('',#45,10.);",
+            "#32=LINE('',#10,#41);",
+            "#50=EDGE_CURVE('',#21,#22,#30,.T.);",
+            "#51=EDGE_CURVE('',#24,#25,#31,.T.);",
+            "#52=EDGE_CURVE('',#20,#21,#32,.T.);",
+            "#53=EDGE_CURVE('',#20,#22,#32,.T.);",
+            "#54=EDGE_CURVE('',#23,#24,#32,.T.);",
+            "#55=EDGE_CURVE('',#23,#25,#32,.T.);",
+            "#56=EDGE_CURVE('',#20,#23,#32,.T.);",
+            "#57=EDGE_CURVE('',#21,#24,#32,.T.);",
+            "#58=EDGE_CURVE('',#22,#25,#32,.T.);",
+        ] {
+            d.push(line.to_owned());
+        }
+        d.extend(round_wall(60));
+        for (id, normal) in [
+            (70, "(0.,0.,-1.)".to_owned()),
+            (71, "(0.,0.,1.)".to_owned()),
+            (72, format!("({:?},{:?},0.)", -s, -s)),
+            (73, format!("({:?},{s:?},0.)", -s)),
+        ] {
+            d.push(format!("#{id}=DIRECTION('',{normal});"));
+            d.push(format!("#{}=AXIS2_PLACEMENT_3D('',#10,#{id},$);", id + 10));
+            d.push(format!("#{}=PLANE('',#{});", id + 20, id + 10));
+        }
+        let faces: [(&[(usize, bool)], usize); 5] = [
+            (&[(53, true), (50, false), (52, false)], 90),
+            (&[(54, true), (51, true), (55, false)], 91),
+            (&[(52, true), (57, true), (54, false), (56, false)], 92),
+            (&[(53, false), (56, true), (55, true), (58, false)], 93),
+            (&[(50, true), (58, true), (51, false), (57, false)], 60),
+        ];
+        let mut ids = Vec::new();
+        for (f, (edges, surface)) in faces.iter().enumerate() {
+            let mut oriented = Vec::new();
+            for (n, (edge, forward)) in edges.iter().enumerate() {
+                let id = 200 + f * 10 + n;
+                d.push(format!(
+                    "#{id}=ORIENTED_EDGE('',*,*,#{edge},{});",
+                    if *forward { ".T." } else { ".F." }
+                ));
+                oriented.push(format!("#{id}"));
+            }
+            d.push(format!(
+                "#{}=EDGE_LOOP('',({}));",
+                300 + f,
+                oriented.join(",")
+            ));
+            d.push(format!(
+                "#{}=FACE_OUTER_BOUND('',#{},.T.);",
+                310 + f,
+                300 + f
+            ));
+            d.push(format!(
+                "#{}=ADVANCED_FACE('',(#{}),#{surface},.T.);",
+                320 + f,
+                310 + f
+            ));
+            ids.push(format!("#{}", 320 + f));
+        }
+        d.push(format!("#400=CLOSED_SHELL('',({}));", ids.join(",")));
+        d.push("#401=MANIFOLD_SOLID_BREP('wedge',#400);".to_owned());
+        d
+    }
+
+    #[test]
+    fn a_wall_that_closes_on_itself_is_read_across_its_seam_and_the_solid_is_closed() {
+        let l = limits();
+        let exact = std::f64::consts::PI * 100.0 * 20.0;
+        // the whole wall, with its seam edge walked there and back
+        let text = file(&cylinder(false));
+        let bodies = read_step(&text, &l).unwrap();
+        assert_eq!(bodies[0].0, "round");
+        let mesh = &bodies[0].1;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        let volume = mesh.volume_nm3() / 1.0e18;
+        assert!((volume - exact).abs() / exact < 0.01, "{volume} {exact}");
+        // every corner of the wall is on the cylinder or on a lid
+        for v in &mesh.vertices {
+            let (x, y, z) = (v[0] / 1.0e6, v[1] / 1.0e6, v[2] / 1.0e6);
+            let radius = x.hypot(y);
+            assert!(
+                radius <= 10.02 && (radius >= 9.9 || z.abs() < 1.0e-6 || (z - 20.0).abs() < 1.0e-6),
+                "{x} {y} {z}"
+            );
+        }
+        // the same file gives the same solid every time
+        assert_eq!(read_step(&text, &l).unwrap(), bodies);
+        // a sector whose wall crosses the seam
+        let sector = file(&wedge());
+        let bodies = read_step(&sector, &l).unwrap();
+        let mesh = &bodies[0].1;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        let volume = mesh.volume_nm3() / 1.0e18;
+        assert!(
+            (volume - exact / 4.0).abs() / (exact / 4.0) < 0.01,
+            "{volume}"
+        );
+        // a finer tolerance cuts it finer and the solid stays closed
+        let mut fine = limits();
+        fine.spline.tolerance_um = 1;
+        let finer = read_step(&sector, &fine).unwrap();
+        assert!(finer[0].1.triangles.len() > mesh.triangles.len());
+        assert!(finer[0].1.check_closed().is_ok());
+        // a limit on the triangles holds across the seam
+        let mut few = limits();
+        few.max_triangles = 40;
+        assert!(refused(&sector, &few).contains("triangles"));
+    }
+
+    #[test]
+    fn a_wall_with_two_circles_and_no_seam_edge_is_refused_by_name_and_code() {
+        let why = refused(&file(&cylinder(true)), &limits());
+        assert!(
+            why.contains("[PHOENIX-CAD-072]") && why.contains("#57") && why.contains("goes round"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_file_cut_short_inside_a_closed_wall_is_refused_and_does_not_panic() {
+        let text = file(&wedge());
+        let start = text.find("#500=").unwrap();
+        let end = text.find("ENDSEC;\nEND").unwrap();
+        for at in (start..end).step_by(11) {
+            let mut cut = at;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let _ = read_step(&text[..cut], &limits());
+        }
     }
 }
