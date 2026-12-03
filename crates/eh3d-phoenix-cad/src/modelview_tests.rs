@@ -868,3 +868,18 @@ fn the_section_is_measured_and_its_corners_and_sides_are_picked() {
         None
     );
 }
+
+#[test]
+fn the_view_paints_a_solid_with_the_colour_of_its_file() {
+    let text = faceted_step(&[("cube", &cube())], Schema::Ap214).unwrap();
+    let plain = solid(load("part.step", text.as_bytes(), &options(), Lang::En).unwrap());
+    assert!(plain.triangles.iter().all(|t| t.colour.is_none()));
+    let mut painted = plain.clone();
+    for t in &mut painted.triangles {
+        t.colour = Some([255, 0, 0]);
+    }
+    let draw = |s: &Solid| render(s, &Pose::fitted(Camera::TOP), 80, 80, PLAIN);
+    let (grey, red) = (draw(&plain).pixel(40, 40), draw(&painted).pixel(40, 40));
+    assert_ne!(grey, red);
+    assert!(red[0] > 0 && red[1] == 0 && red[2] == 0, "{red:?}");
+}

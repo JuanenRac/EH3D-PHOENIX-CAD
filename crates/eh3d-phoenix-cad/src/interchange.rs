@@ -368,6 +368,159 @@ impl Body {
     }
 }
 
+/// The colour that the file read gives each triangle of a solid: that of the face when it has one
+/// of its own, else that of the solid. `None` when the file gives the solid no colour at all.
+pub fn triangle_colours(body: &Body) -> Option<Vec<Option<[u8; 3]>>> {
+    let names = body.names.as_ref()?;
+    let count = body.mesh.triangles.len();
+    let faces: &[_] = if names.triangles_read == count {
+        &names.face_colours
+    } else {
+        &[]
+    };
+    if names.colour.is_none() && faces.is_empty() {
+        return None;
+    }
+    let mut out = vec![names.colour; count];
+    for face in faces {
+        if let Some(range) = out.get_mut(face.start..face.end) {
+            range.fill(Some(face.colour));
+        }
+    }
+    Some(out)
+}
+
+/// The colour written for what the file read gives none.
+const NO_COLOUR: [u8; 3] = [190, 190, 190];
+
+/// The solids as a 3MF package with the colours that the file they were read from gives them: one
+/// list of materials with each colour once, the colour of the solid on its object and the colour
+/// of a face on its triangles. A solid with no colour at all has none here either; in a solid with
+/// some colour, what has none is grey.
+pub fn three_mf_file_colours(bodies: &[Body]) -> Vec<u8> {
+    let painted: Vec<Option<Vec<[u8; 3]>>> = bodies
+        .iter()
+        .map(|b| {
+            triangle_colours(b).map(|c| c.into_iter().map(|c| c.unwrap_or(NO_COLOUR)).collect())
+        })
+        .collect();
+    let mut distinct: Vec<[u8; 3]> = Vec::new();
+    let mut seen = std::collections::HashMap::new();
+    let own: Vec<[u8; 3]> = bodies
+        .iter()
+        .map(|b| b.names.as_ref().and_then(|n| n.colour).unwrap_or(NO_COLOUR))
+        .collect();
+    for (colours, own) in painted.iter().zip(&own) {
+        let Some(colours) = colours else {
+            continue;
+        };
+        for c in std::iter::once(own).chain(colours) {
+            seen.entry(*c).or_insert_with(|| {
+                distinct.push(*c);
+                distinct.len() - 1
+            });
+        }
+    }
+    let list_id = bodies.len() + 1;
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n<resources>\n",
+    );
+    if !distinct.is_empty() {
+        let _ = writeln!(out, "<basematerials id=\"{list_id}\">");
+        for c in &distinct {
+            let hex = hex_colour(*c);
+            let _ = writeln!(out, "<base name=\"{hex}\" displaycolor=\"{hex}\"/>");
+        }
+        out.push_str("</basematerials>\n");
+    }
+    for (i, body) in bodies.iter().enumerate() {
+        let default = painted[i].as_ref().map(|_| seen[&own[i]]);
+        let colour = default
+            .map(|at| format!(" pid=\"{list_id}\" pindex=\"{at}\""))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "<object id=\"{}\" name=\"{}\" type=\"model\"{colour}><mesh><vertices>",
+            i + 1,
+            solid_name(&body.name)
+        );
+        for v in &body.mesh.vertices {
+            let _ = writeln!(
+                out,
+                "<vertex x=\"{}\" y=\"{}\" z=\"{}\"/>",
+                number(v[0] / NM_PER_MM),
+                number(v[1] / NM_PER_MM),
+                number(v[2] / NM_PER_MM)
+            );
+        }
+        out.push_str("</vertices><triangles>\n");
+        for (k, t) in body.mesh.triangles.iter().enumerate() {
+            let of_face = painted[i]
+                .as_ref()
+                .map(|c| seen[&c[k]])
+                .filter(|at| Some(*at) != default)
+                .map(|at| format!(" pid=\"{list_id}\" p1=\"{at}\""))
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"{of_face}/>",
+                t[0], t[1], t[2]
+            );
+        }
+        out.push_str("</triangles></mesh></object>\n");
+    }
+    out.push_str("</resources>\n<build>\n");
+    for i in 0..bodies.len() {
+        let _ = writeln!(out, "<item objectid=\"{}\"/>", i + 1);
+    }
+    out.push_str("</build>\n</model>\n");
+    zip_stored(&[
+        ("[Content_Types].xml", CONTENT_TYPES.as_bytes().to_vec()),
+        ("_rels/.rels", RELATIONSHIPS.as_bytes().to_vec()),
+        ("3D/3dmodel.model", out.into_bytes()),
+    ])
+}
+
+/// The solids as an OBJ file with the colour that the file they were read from gives each solid on
+/// every vertex line (grey when it gives none). The colours of single faces are not written: a
+/// vertex that two faces share has one line.
+pub fn obj_file_colours(bodies: &[Body]) -> String {
+    let mut out = String::from("# EH3D PHOENIX-CAD, millimetres, colours of the file read\n");
+    let mut base = 0usize;
+    for body in bodies {
+        let c = body
+            .names
+            .as_ref()
+            .and_then(|n| n.colour)
+            .unwrap_or(NO_COLOUR);
+        let rgb = c.map(|x| format!("{:.3}", f64::from(x) / 255.0));
+        let _ = writeln!(out, "o {}", solid_name(&body.name));
+        for v in &body.mesh.vertices {
+            let _ = writeln!(
+                out,
+                "v {} {} {} {} {} {}",
+                number(v[0] / NM_PER_MM),
+                number(v[1] / NM_PER_MM),
+                number(v[2] / NM_PER_MM),
+                rgb[0],
+                rgb[1],
+                rgb[2]
+            );
+        }
+        for t in &body.mesh.triangles {
+            let _ = writeln!(
+                out,
+                "f {} {} {}",
+                base + t[0] as usize + 1,
+                base + t[1] as usize + 1,
+                base + t[2] as usize + 1
+            );
+        }
+        base += body.mesh.vertices.len();
+    }
+    out
+}
+
 /// The nanometres of a number of millimetres (or of another unit, scaled by `per_unit`).
 fn nanometres(text: &str, per_unit: f64, what: &str) -> Result<f64, String> {
     let v: f64 = text

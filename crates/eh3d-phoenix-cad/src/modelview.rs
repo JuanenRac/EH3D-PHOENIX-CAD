@@ -94,6 +94,8 @@ pub struct Triangle {
     /// Which of its sides are sharp edges: bit 0 from the first corner to the second, bit 1 from
     /// the second to the third and bit 2 from the third to the first.
     pub edges: u8,
+    /// The colour the file gives it; `None` is painted with the colour of the view.
+    pub colour: Option<[u8; 3]>,
 }
 
 /// What a file of triangles holds.
@@ -193,7 +195,13 @@ fn unit(a: Point3) -> Option<Point3> {
 /// one triangle or by more than two, or by two whose normals differ by more than the angle. With
 /// `reversed` every triangle is turned the other way (a closed file wound inside out). Each corner
 /// also gets the direction of the faces that meet there across sides that are not sharp.
-fn add_body(solid: &mut Solid, mesh: &Mesh, sharp_cosine: f64, reversed: bool) {
+fn add_body(
+    solid: &mut Solid,
+    mesh: &Mesh,
+    colours: Option<&[Option<[u8; 3]>]>,
+    sharp_cosine: f64,
+    reversed: bool,
+) {
     let base = solid.points.len() as u32;
     solid
         .points
@@ -202,7 +210,7 @@ fn add_body(solid: &mut Solid, mesh: &Mesh, sharp_cosine: f64, reversed: bool) {
     solid.triangles.reserve(mesh.triangles.len());
     // twice the area of every triangle along its normal, which weighs it in the smooth normals
     let mut weighted: Vec<Point3> = Vec::with_capacity(mesh.triangles.len());
-    for t in &mesh.triangles {
+    for (number, t) in mesh.triangles.iter().enumerate() {
         let mut corners = t.map(|v| v + base);
         if reversed {
             corners.swap(1, 2);
@@ -216,6 +224,7 @@ fn add_body(solid: &mut Solid, mesh: &Mesh, sharp_cosine: f64, reversed: bool) {
                 corners,
                 normal,
                 edges: 0,
+                colour: colours.and_then(|c| c.get(number).copied().flatten()),
             });
         }
     }
@@ -306,7 +315,9 @@ fn solid_of(read: interchange::Read, options: &ViewOptions) -> Result<Solid, Str
     };
     let sharp_cosine = options.edge_angle.to_radians().cos();
     let mut volume = 0.0;
-    for interchange::Body { mesh, .. } in &read.bodies {
+    for body in &read.bodies {
+        let mesh = &body.mesh;
+        let colours = interchange::triangle_colours(body);
         // the size is that of the corners the triangles use
         for t in &mesh.triangles {
             for corner in mesh.corners(t) {
@@ -325,7 +336,8 @@ fn solid_of(read: interchange::Read, options: &ViewOptions) -> Result<Solid, Str
         let signed = mesh.volume_nm3();
         volume += signed.abs() / (NM_PER_MM * NM_PER_MM * NM_PER_MM);
         if solid.over_limit.is_none() {
-            add_body(&mut solid, mesh, sharp_cosine, closed && signed < 0.0);
+            let reversed = closed && signed < 0.0;
+            add_body(&mut solid, mesh, colours.as_deref(), sharp_cosine, reversed);
         }
     }
     solid.volume_mm3 = solid.closed.then_some(volume);
@@ -1193,7 +1205,11 @@ pub fn render(solid: &Solid, pose: &Pose, width: usize, height: usize, look: Loo
                 None => [shade(t.normal); 3],
             },
             // the side that looks away of a closed solid is only seen through a cut
-            base: if away && solid.closed { INSIDE } else { FACE },
+            base: if away && solid.closed {
+                INSIDE
+            } else {
+                t.colour.map_or(FACE, |c| c.map(f64::from))
+            },
             away: away && solid.closed,
         })
     };

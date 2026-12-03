@@ -125,7 +125,19 @@ fn write_out(
     ui: &crate::uiconfig::UiSettings,
     schema: Schema,
 ) -> Result<String, String> {
-    let bytes = encode(target, bodies, a.has("--ascii"), schema)?;
+    let bytes = if a.has("--colors") {
+        // only `mesh-convert` takes the option, and it has looked at the extension
+        if target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
+        {
+            interchange::three_mf_file_colours(bodies)
+        } else {
+            interchange::obj_file_colours(bodies).into_bytes()
+        }
+    } else {
+        encode(target, bodies, a.has("--ascii"), schema)?
+    };
     write_bytes(
         target,
         &bytes,
@@ -185,10 +197,24 @@ fn float_of(text: &str, name: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("{text}: {name} must be a number"))
 }
 
-/// `mesh-convert IN OUT [--ascii] [--schema ap203|ap214] [--overwrite]`.
+/// Whether the format of a name can hold the colours of the solids.
+fn takes_colours(target: &Path) -> bool {
+    target
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("3mf") || e.eq_ignore_ascii_case("obj"))
+}
+
+/// `mesh-convert IN OUT [--ascii] [--colors] [--schema ap203|ap214] [--overwrite]`.
 fn convert(args: &[String]) -> Result<(String, bool), String> {
-    let a = Args::parse(args, &["--config", "--schema"], &["--ascii", "--overwrite"])?;
+    let a = Args::parse(
+        args,
+        &["--config", "--schema"],
+        &["--ascii", "--overwrite", "--colors"],
+    )?;
     let (input, output) = two_files(&a)?;
+    if a.has("--colors") && !takes_colours(&output) {
+        return Err("--colors needs an output that ends in .3mf or .obj".to_owned());
+    }
     let (bodies, mut text, _, ui) = read_input(&input, a.value("--config"), a.lang)?;
     text.push_str(&write_out(&output, &bodies, &a, &ui, schema_of(&a)?)?);
     Ok((text, true))
