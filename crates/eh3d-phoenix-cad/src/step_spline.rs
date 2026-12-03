@@ -1062,12 +1062,11 @@ mod tests {
         (corners, places)
     }
 
+    /// The triangles of a cut face and the place of every vertex they use.
+    type Cut = (Vec<[u32; 3]>, BTreeMap<u32, P3>);
+
     /// The triangles of the whole range of a surface and the place of every vertex.
-    fn cut(
-        s: &Surface,
-        tolerance: f64,
-        max: usize,
-    ) -> Result<(Vec<[u32; 3]>, BTreeMap<u32, P3>), String> {
+    fn cut(s: &Surface, tolerance: f64, max: usize) -> Result<Cut, String> {
         let (outer, mut places) = whole(s);
         let mut next = 1000u32;
         let triangles = {
