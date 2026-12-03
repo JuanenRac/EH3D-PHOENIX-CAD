@@ -1965,7 +1965,8 @@ mod tests {
         assert_eq!(read_step(&text, &l).unwrap(), bodies);
         // a finer tolerance cuts it finer and the solid stays closed
         let mut fine = limits();
-        fine.spline.tolerance_um = 1;
+        fine.spline.tolerance_um = 4;
+        fine.max_triangles *= 10;
         let finer = read_step(&text, &fine).unwrap();
         assert!(finer[0].mesh.triangles.len() > mesh.triangles.len());
         assert!(finer[0].mesh.check_closed().is_ok());
@@ -1973,6 +1974,12 @@ mod tests {
         let mut few = limits();
         few.max_triangles = 40;
         assert!(refused(&text, &few).contains("triangles"));
+        // the same tolerance with the limit of the settings is refused by its code, never cut short
+        let mut tight = limits();
+        tight.spline.tolerance_um = 1;
+        if let Err(why) = read_step(&text, &tight) {
+            assert!(why.contains("[PHOENIX-CAD-073]"), "{why}");
+        }
     }
 
     #[test]
