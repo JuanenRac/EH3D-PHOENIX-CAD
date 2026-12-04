@@ -368,8 +368,8 @@ impl Reader<'_> {
     }
 
     /// The curve that a surface of revolution or of linear extrusion sweeps: a B-spline curve, or a
-    /// whole circle (`CIRCLE`). A straight line has no ends to sweep from and is not read, nor is
-    /// any other curve.
+    /// whole circle or ellipse (`CIRCLE`, `ELLIPSE`). A straight line has no ends to sweep from and
+    /// is not read, nor is any other curve.
     fn swept_curve(&self, id: usize, surface: usize) -> Result<Curve, String> {
         let e = self.entity(id)?;
         if is_curve(e) {
@@ -385,8 +385,20 @@ impl Reader<'_> {
             let (x, y) = frame.plane_axes();
             return Ok(Curve::circle(frame.origin(), x, y, radius));
         }
+        if e.name == "ELLIPSE" {
+            let placement = Self::reference(&e.args, 1, id, "ELLIPSE")?;
+            let first = self.length(&e.args, 2, id)?;
+            let second = self.length(&e.args, 3, id)?;
+            let real = |r: f64| r.is_finite() && r > 0.0;
+            if !(real(first) && real(second)) {
+                return Err(sp::refused(&format!("#{id}: the ellipse has no semi axes")));
+            }
+            let frame = self.frame(placement)?;
+            let (x, y) = frame.plane_axes();
+            return Ok(Curve::ellipse(frame.origin(), x, y, (first, second)));
+        }
         Err(sp::refused(&format!(
-            "#{surface} sweeps {} (#{id}), and only a B-spline curve or a circle is read",
+            "#{surface} sweeps {} (#{id}), and only a B-spline curve, a circle or an ellipse is read",
             if e.name.is_empty() {
                 "a curve of several names"
             } else {
@@ -574,7 +586,7 @@ pub(super) fn add_spline_face(
 }
 
 /// Adds the triangles of a face on a surface of revolution (`SURFACE_OF_REVOLUTION`) or of linear
-/// extrusion (`SURFACE_OF_LINEAR_EXTRUSION`) of a B-spline curve or of a circle: the surface is the
+/// extrusion (`SURFACE_OF_LINEAR_EXTRUSION`) of a B-spline curve, a circle or an ellipse: the surface is the
 /// exact rational B-spline that the sweep makes (see [`Reader::swept_surface`]), cut like any other.
 pub(super) fn add_swept_face(
     r: &Reader<'_>,

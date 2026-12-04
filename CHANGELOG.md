@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **STEP files with ellipses are read:** an `ELLIPSE` as the edge of a face, cut into the same number of pieces for a turn as a circle, and as the curve that a surface of linear extrusion or of revolution sweeps, as the exact rational B-spline. An elliptical edge on a cylinder or a cone is still refused by name, and so are hyperbolas and parabolas. Only files written for the tests have been read
 - **The colours of 3MF and OBJ files are read, shown and kept:** the colours of the `basematerials` and `colorgroup` lists of a 3MF package, given to an object or to a triangle, and the vertex colours of an OBJ file (`v x y z r g b`) come in with the solids; the view of the file paints with them and `mesh-convert --colors` writes them again to a `.3mf` or an `.obj`. A colour that cannot be read is no colour and never refuses a file; textures, composites, gradients and `.mtl` files are not read. Only files written for the tests have been read
 - **`mesh-transform` and `mesh-pattern` keep colours with `--colors`:** the same option as `mesh-convert`, off by default and for `.3mf` and `.obj` outputs only; every copy of a pattern has the colours of the solid it repeats
 - **A colour given to a mapped item of a STEP file colours its place:** with `mesh.step_place_occurrences = 1`, a `STYLED_ITEM` on a `MAPPED_ITEM` paints the solid in that place (the higher item wins on a path of several, faces with a colour of their own keep it). Only files written for the tests have been read

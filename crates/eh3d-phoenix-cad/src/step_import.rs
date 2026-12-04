@@ -36,8 +36,8 @@
 //!
 //! Everything else is refused, in order, with the number and the name of the first entity that
 //! cannot be read: a part of a torus, a surface of revolution or of linear extrusion of a line or of
-//! a curve that is neither a B-spline nor a circle, an edge on an ellipse, a B-spline without its
-//! knots, an open shell, and the solids that are not a boundary representation. Nothing is guessed
+//! a curve that is neither a B-spline nor a circle or an ellipse, an edge on a hyperbola or a
+//! parabola, a B-spline without its knots, an open shell, and the solids that are not a boundary representation. Nothing is guessed
 //! and nothing is left out, so a file that is read is the whole of what it holds.
 //!
 //! The size of the file, the number of its entities, the number of its faces and the number of
@@ -755,7 +755,7 @@ impl Reader<'_> {
     }
 
     /// The corners of an edge from its first vertex to its second: the two of a straight edge,
-    /// and the pieces of an arc of a circle.
+    /// and the pieces of an arc of a circle or of an ellipse.
     fn edge_points(&self, edge: usize) -> Result<Vec<P3>, String> {
         let ee = self.typed(edge, &["EDGE_CURVE"])?;
         let a = self.vertex(Self::reference(&ee.args, 1, edge, "EDGE_CURVE")?)?;
@@ -787,8 +787,19 @@ impl Reader<'_> {
                 step_curved::arc_points(&frame, radius, a, b, with_axis, self.segments)
                     .map_err(|e| format!("#{edge}: {e}"))
             }
+            "ELLIPSE" => {
+                let placement = Self::reference(&c.args, 1, curve, "ELLIPSE")?;
+                let semi = (
+                    self.length(&c.args, 2, curve)?,
+                    self.length(&c.args, 3, curve)?,
+                );
+                let frame = self.frame(placement)?;
+                let with_axis = Self::flag(&ee.args, 4);
+                step_curved::ellipse_points(&frame, semi, a, b, with_axis, self.segments)
+                    .map_err(|e| format!("#{edge}: {e}"))
+            }
             other => Err(format!(
-                "#{edge}: the edge lies on {}, and only straight and circular edges are read",
+                "#{edge}: the edge lies on {}, and only straight, circular and elliptical edges are read",
                 if other.is_empty() { "a curve" } else { other }
             )),
         }
@@ -1928,6 +1939,24 @@ mod tests {
     }
 
     #[test]
+    fn a_prism_on_an_ellipse_with_an_extruded_wall_is_read_closed() {
+        let prism = turned(5.0, "", MM)
+            .replace("#7=CIRCLE('',#5,5.);", "#7=ELLIPSE('',#5,5.,3.);")
+            .replace("#42=CIRCLE('',#6,5.0);", "#42=ELLIPSE('',#6,5.,3.);")
+            .replace(
+                "#55=CYLINDRICAL_SURFACE('',#5,5.);",
+                "#62=VECTOR('',#3,10.);\n#55=SURFACE_OF_LINEAR_EXTRUSION('',#7,#62);",
+            );
+        assert_eq!(prism.matches("ELLIPSE").count(), 2);
+        let bodies = read_step(&prism, &limits()).unwrap();
+        let mesh = &bodies[0].mesh;
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        let exact = std::f64::consts::PI * 5.0 * 3.0 * 10.0;
+        let volume = volume_mm3(&bodies);
+        assert!((volume / exact - 1.0).abs() < 0.01, "{volume} {exact}");
+    }
+
+    #[test]
     fn a_cylinder_with_a_seam_a_cut_off_cone_and_a_point_are_read_closed() {
         let read = |text: &str| {
             let bodies = read_step(text, &limits()).unwrap();
@@ -1965,10 +1994,10 @@ mod tests {
             "{error}"
         );
         // an edge on a curve that is not read is refused by its name
-        let ellipse =
-            turned(5.0, "", MM).replace("#7=CIRCLE('',#5,5.);", "#7=ELLIPSE('',#5,5.,4.);");
-        let error = read_step(&ellipse, &limits()).unwrap_err();
-        assert!(error.contains("ELLIPSE"), "{error}");
+        let other =
+            turned(5.0, "", MM).replace("#7=CIRCLE('',#5,5.);", "#7=HYPERBOLA('',#5,5.,4.);");
+        let error = read_step(&other, &limits()).unwrap_err();
+        assert!(error.contains("HYPERBOLA"), "{error}");
         // a curve wrapped with how it runs on its surfaces is the curve inside
         let wrapped = turned(5.0, "", MM)
             .replace(
