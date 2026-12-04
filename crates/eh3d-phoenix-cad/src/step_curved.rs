@@ -153,6 +153,49 @@ pub(crate) fn arc_points(
     Ok(out)
 }
 
+/// The corners of an arc from `a` to `b` on the ellipse of a frame, whose semi axis `semi.0` lies
+/// along the direction of the angle zero and `semi.1` a quarter turn after it. The ellipse is the
+/// circle of the radius `semi.0` squeezed across that direction, so it is walked like one by
+/// [`arc_points`]: `segments` pieces for each whole turn of that circle.
+pub(crate) fn ellipse_points(
+    frame: &Frame,
+    semi: (f64, f64),
+    a: P3,
+    b: P3,
+    with_axis: bool,
+    segments: u32,
+) -> Result<Vec<P3>, String> {
+    let (first, second) = semi;
+    let real = |r: f64| r.is_finite() && r > ON_NM;
+    if !(real(first) && real(second)) {
+        return Err("the ellipse has no semi axes".to_owned());
+    }
+    let squeezed = |p: P3, factor: f64| -> P3 {
+        let across = dot(sub(p, frame.origin), frame.y);
+        [0, 1, 2].map(|k| p[k] + (factor - 1.0) * across * frame.y[k])
+    };
+    let round = first / second;
+    let mut out = arc_points(
+        frame,
+        first,
+        squeezed(a, round),
+        squeezed(b, round),
+        with_axis,
+        segments,
+    )
+    .map_err(|_| "an end of the edge is not on its ellipse".to_owned())?;
+    for p in &mut out {
+        *p = squeezed(*p, second / first).map(|v| v.round() + 0.0);
+    }
+    if let Some(start) = out.first_mut() {
+        *start = a;
+    }
+    if let Some(end) = out.last_mut() {
+        *end = b;
+    }
+    Ok(out)
+}
+
 /// A corner of a bound of a face on a cylinder or a cone.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Corner {
@@ -639,6 +682,31 @@ pub(crate) fn sphere_band(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_corners_of_an_arc_of_an_ellipse_lie_on_it_and_keep_the_ends() {
+        let frame = Frame::new([0.0; 3], None, None).unwrap();
+        let semi = (5.0e6, 3.0e6);
+        let (a, b) = ([5.0e6, 0.0, 0.0], [0.0, 3.0e6, 0.0]);
+        let quarter = ellipse_points(&frame, semi, a, b, true, 72).unwrap();
+        assert_eq!(quarter.len(), 19);
+        assert_eq!((quarter[0], quarter[18]), (a, b));
+        let whole = ellipse_points(&frame, semi, a, a, true, 72).unwrap();
+        assert_eq!(whole.len(), 73);
+        for p in quarter.iter().chain(&whole) {
+            let on = (p[0] / semi.0).powi(2) + (p[1] / semi.1).powi(2);
+            assert!((on - 1.0).abs() < 1.0e-5 && p[2] == 0.0, "{p:?} {on}");
+        }
+        // the other way round is the three quarters that are left
+        let rest = ellipse_points(&frame, semi, a, b, false, 72).unwrap();
+        assert_eq!(rest.len(), 55);
+        assert!(rest[1][1] < 0.0);
+        // a point of the circle that is not on the ellipse, and an ellipse with no width
+        let off = [0.0, 5.0e6, 0.0];
+        let why = ellipse_points(&frame, semi, a, off, true, 72).unwrap_err();
+        assert!(why.contains("ellipse"), "{why}");
+        assert!(ellipse_points(&frame, (5.0e6, 0.0), a, a, true, 72).is_err());
+    }
 
     fn frame() -> Frame {
         Frame::new([0.0, 0.0, 0.0], None, None).unwrap()

@@ -499,10 +499,16 @@ impl Curve {
     /// and `y` (unit, at right angles): an exact rational curve that starts at the point of `x`
     /// and goes round towards `y`, its parameter going from 0 to 1.
     pub(crate) fn circle(centre: P3, x: P3, y: P3, radius: f64) -> Curve {
+        Curve::ellipse(centre, x, y, (radius, radius))
+    }
+
+    /// A whole ellipse with the semi axis `semi.0` along `x` and `semi.1` along `y`, written like
+    /// [`Curve::circle`] (an ellipse is a circle stretched, and so is its exact rational curve).
+    pub(crate) fn ellipse(centre: P3, x: P3, y: P3, semi: (f64, f64)) -> Curve {
         let points = TURN_NET
             .iter()
             .map(|&(cx, cy, w)| {
-                let p: P3 = [0, 1, 2].map(|k| centre[k] + radius * (cx * x[k] + cy * y[k]));
+                let p: P3 = [0, 1, 2].map(|k| centre[k] + semi.0 * cx * x[k] + semi.1 * cy * y[k]);
                 [p[0] * w, p[1] * w, p[2] * w, w]
             })
             .collect();
