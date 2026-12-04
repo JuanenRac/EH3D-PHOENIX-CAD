@@ -62,6 +62,7 @@ mod ribbon;
 mod signing;
 mod texts;
 mod themefile;
+mod toolbox;
 mod variants;
 
 /// The extensions of the public key files that check signatures.
@@ -239,6 +240,10 @@ struct App {
     config_path: Option<PathBuf>,
     /// Where the look chosen is kept; none keeps nothing.
     theme_path: Option<PathBuf>,
+    /// The window of the tools and the settings, while it is open.
+    toolbox: Option<toolbox::Toolbox>,
+    /// What a picture of the window was asked to show unfolded.
+    show_asked: Option<String>,
     /// Whether the 3D view and the sketch were drawn in this frame.
     drew_view3d: bool,
     drew_sketch: bool,
@@ -263,6 +268,8 @@ impl App {
             workspace,
             dim_edits: HashMap::new(),
             shot: None,
+            toolbox: None,
+            show_asked: None,
             dialog: None,
             var_edits: HashMap::new(),
             new_name: String::new(),
@@ -3233,6 +3240,7 @@ impl App {
     /// What is done at the end of every frame: the mode follows the panel on show, and the windows
     /// that float over the frame are drawn.
     fn finish_frame(&mut self, ctx: &egui::Context) {
+        self.toolbox_window(ctx);
         self.workspace =
             dockui::mode_after_frame(self.workspace, self.drew_view3d, self.drew_sketch);
         self.report_window(ctx);
@@ -3250,6 +3258,26 @@ impl App {
     }
 
     /// What the window knows when it decides which entries of the menus can be chosen.
+    /// Shows what a picture of the window was asked for: a panel, the window of the tools or a list held unfolded.
+    fn show(&mut self, what: Option<String>) {
+        let Some(what) = what else {
+            return;
+        };
+        let panel = match what.as_str() {
+            "constraints" => Some(dockui::id::CONSTRAINTS),
+            "dimensions" => Some(dockui::id::DIMENSIONS),
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            self.pending_dock
+                .push(DockAction::ShowPanel(panel.to_string()));
+            self.pending_active.push(panel);
+        } else if what.starts_with("tools") || what.starts_with("settings") || what == "notyet" {
+            self.open_toolbox(&what);
+        }
+        self.show_asked = Some(what);
+    }
+
     fn menu_facts(&self) -> MenuFacts {
         let sketch = self.workspace == StartView::Sketch;
         MenuFacts {
@@ -4223,6 +4251,8 @@ pub struct Start {
     pub viewer_tilt: [i8; 2],
     /// The window that signs the project of the suite opens with the window.
     pub sign_window: bool,
+    /// What a picture shows unfolded (`--show`).
+    pub show: Option<String>,
 }
 
 /// Opens what the command line asked to see besides the project.
@@ -4420,6 +4450,7 @@ pub fn run_shot(start: Start, request: ShotRequest) -> Result<(), String> {
     let (window, config) = (start.window, start.config.clone());
     let cut = start.viewer_cut.map(|axis| (axis, start.viewer_tilt));
     let (viewer, sign) = (start.viewer.clone(), start.sign_window);
+    let show = start.show.clone();
     let settings = config
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -4447,6 +4478,7 @@ pub fn run_shot(start: Start, request: ShotRequest) -> Result<(), String> {
             let mut app = App::new(win, sketch, view);
             open_asked(&mut app, viewer, cut, sign);
             app.settle_viewer();
+            app.show(show);
             app.shot = Some(ShotState {
                 request,
                 frame: 0,

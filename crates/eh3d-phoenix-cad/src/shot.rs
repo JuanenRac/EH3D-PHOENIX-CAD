@@ -124,6 +124,8 @@ pub struct WindowArgs {
     pub viewer_tilt: [i8; 2],
     /// The window that signs the project of the suite is opened at once (`--sign-window`).
     pub sign_window: bool,
+    /// What a picture shows unfolded (`--show constraints|dimensions|export|constraint-list|tools:ID|settings:SECTION|notyet`).
+    pub show: Option<String>,
     /// The picture mode: the window opens, saves a PNG file and closes by itself.
     pub shot: Option<ShotRequest>,
 }
@@ -229,6 +231,10 @@ pub fn parse_window_args(args: &[String], max_files: usize) -> Result<WindowArgs
                 parsed.viewer_tilt = tilt;
             }
             "--sign-window" => parsed.sign_window = true,
+            "--show" => {
+                let what = iter.next().ok_or("--show needs what to show")?;
+                parsed.show = Some(what.to_owned());
+            }
             "--open" => {
                 let path = iter.next().ok_or("--open needs a file")?;
                 add_file(&mut parsed, path, max_files)?;
@@ -249,7 +255,8 @@ pub fn parse_window_args(args: &[String], max_files: usize) -> Result<WindowArgs
             wait: picture.wait.unwrap_or(DEFAULT_WAIT),
         }),
         None => {
-            if picture.size.is_some()
+            if parsed.show.is_some()
+                || picture.size.is_some()
                 || picture.theme.is_some()
                 || picture.wait.is_some()
                 || picture.replace

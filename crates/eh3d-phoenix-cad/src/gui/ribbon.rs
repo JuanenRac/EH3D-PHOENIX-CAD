@@ -6,7 +6,7 @@ use super::*;
 use crate::dockui::SUITE_ENTRIES;
 use crate::export::Format;
 use crate::window::format_msg;
-use eh3d_dock::controls::{self, NOT_AVAILABLE};
+use eh3d_dock::controls::{self, Big, Tint, NOT_AVAILABLE};
 use eh3d_dock::texts::Text8;
 use eh3d_dock::tokens::TOOL;
 
@@ -51,16 +51,6 @@ const FEATURES: Text8 = Text8([
     "特征",
     "フィーチャー",
 ]);
-const PATTERNS: Text8 = Text8([
-    "Patterns",
-    "Patrones",
-    "Serie",
-    "Muster",
-    "Répétitions",
-    "Padrões",
-    "阵列",
-    "パターン",
-]);
 const ASSEMBLY: Text8 = Text8([
     "Parts and solids",
     "Piezas y sólidos",
@@ -70,16 +60,6 @@ const ASSEMBLY: Text8 = Text8([
     "Peças e sólidos",
     "零件与实体",
     "部品と立体",
-]);
-const INSERT: Text8 = Text8([
-    "Insert",
-    "Insertar",
-    "Inserisci",
-    "Einfügen",
-    "Insérer",
-    "Inserir",
-    "插入",
-    "挿入",
 ]);
 const INSPECT: Text8 = Text8([
     "Inspect",
@@ -113,9 +93,6 @@ const MODIFY: Text8 = Text8([
     "Modificar",
     "修改",
     "修正",
-]);
-const VALUE: Text8 = Text8([
-    "Value", "Valor", "Valore", "Wert", "Valeur", "Valor", "数值", "値",
 ]);
 const SKETCH: Text8 = Text8([
     "Sketch",
@@ -182,6 +159,143 @@ const ELLIPSE: Text8 = Text8([
     "Ellipse", "Elipse", "Ellisse", "Ellipse", "Ellipse", "Elipse", "椭圆", "楕円",
 ]);
 const TO_COME: Text8 = NOT_AVAILABLE;
+const TOOLS: Text8 = Text8([
+    "All tools",
+    "Todo",
+    "Tutto",
+    "Alles",
+    "Tout",
+    "Tudo",
+    "全部工具",
+    "全ツール",
+]);
+const COMMANDS: Text8 = Text8([
+    "Commands",
+    "Órdenes",
+    "Comandi",
+    "Befehle",
+    "Commandes",
+    "Comandos",
+    "命令",
+    "コマンド",
+]);
+const SETTINGS: Text8 = Text8([
+    "Settings",
+    "Ajustes",
+    "Opzioni",
+    "Optionen",
+    "Réglages",
+    "Definições",
+    "设置",
+    "設定",
+]);
+const OPEN_W: Text8 = Text8([
+    "Open", "Abrir", "Apri", "Öffnen", "Ouvrir", "Abrir", "打开", "開く",
+]);
+const SAVE_W: Text8 = Text8([
+    "Save",
+    "Guardar",
+    "Salva",
+    "Speichern",
+    "Enreg.",
+    "Guardar",
+    "保存",
+    "保存",
+]);
+const EXPORT_W: Text8 = Text8([
+    "Export", "Exportar", "Esporta", "Ausgeben", "Exporter", "Exportar", "导出", "出力",
+]);
+const MODEL_W: Text8 = Text8([
+    "Model",
+    "Modelo",
+    "Modello",
+    "Modell",
+    "Modèle",
+    "Modelo",
+    "模型",
+    "モデル",
+]);
+const HOLE_W: Text8 = Text8([
+    "Hole", "Agujero", "Foro", "Bohrung", "Trou", "Furo", "孔", "穴",
+]);
+const POST_W: Text8 = Text8([
+    "Post", "Poste", "Colonna", "Dom", "Plot", "Pilar", "支柱", "ボス",
+]);
+const EXTRUDE_W: Text8 = Text8([
+    "Extrude",
+    "Extruir",
+    "Estrudi",
+    "Extrusion",
+    "Extruder",
+    "Extrudir",
+    "拉伸",
+    "押出し",
+]);
+const POCKET_W: Text8 = Text8([
+    "Pocket",
+    "Vaciado",
+    "Tasca",
+    "Tasche",
+    "Poche",
+    "Cavidade",
+    "挖槽",
+    "ポケット",
+]);
+const PART_W: Text8 = Text8([
+    "Part", "Pieza", "Parte", "Teil", "Pièce", "Peça", "零件", "部品",
+]);
+const MATE_W: Text8 = Text8([
+    "Mate",
+    "Unir",
+    "Vincolo",
+    "Fügen",
+    "Assembler",
+    "Unir",
+    "配合",
+    "合致",
+]);
+const CHECK_W: Text8 = Text8([
+    "Check",
+    "Revisar",
+    "Verifica",
+    "Prüfen",
+    "Vérifier",
+    "Verificar",
+    "检查",
+    "検査",
+]);
+const KEEP_W: Text8 = Text8([
+    "Keep", "Guardar", "Conserva", "Behalten", "Garder", "Manter", "保留", "保持",
+]);
+const SELECT_W: Text8 = Text8([
+    "Select", "Elegir", "Scegli", "Wählen", "Choisir", "Escolher", "选择", "選択",
+]);
+const LINE_W: Text8 = Text8([
+    "Line", "Línea", "Linea", "Linie", "Ligne", "Linha", "直线", "線",
+]);
+const RECT_W: Text8 = Text8([
+    "Rectangle",
+    "Rectángulo",
+    "Rettangolo",
+    "Rechteck",
+    "Rectangle",
+    "Retângulo",
+    "矩形",
+    "長方形",
+]);
+const CIRCLE_W: Text8 = Text8([
+    "Circle", "Círculo", "Cerchio", "Kreis", "Cercle", "Círculo", "圆", "円",
+]);
+const CONSTRAIN: Text8 = Text8([
+    "Constrain and measure",
+    "Restringir y acotar",
+    "Vincola e quota",
+    "Bedingen und bemaßen",
+    "Contraindre et coter",
+    "Restringir e cotar",
+    "约束与标注",
+    "拘束と寸法",
+]);
 
 /// A step of the model that a button adds, with its words and its drawing.
 type Step = (NewStep, Msg, Icon);
@@ -208,6 +322,32 @@ fn change_icons() -> [(Icon, Msg, Msg); 8] {
     ]
 }
 
+/// The width of a group of big buttons with these words and `columns` of small tools.
+fn width_of(ui: &egui::Ui, big: &[&str], columns: usize) -> f32 {
+    let wide: f32 = big
+        .iter()
+        .map(|w| {
+            let font = egui::FontId::proportional(eh3d_dock::tokens::SMALL);
+            let words = ui
+                .painter()
+                .layout_no_wrap((*w).to_string(), font, Color32::PLACEHOLDER);
+            (words.size().x + 8.0).max(controls::BIG_WIDTH) + 2.0
+        })
+        .sum();
+    wide + columns as f32 * (TOOL + 2.0)
+}
+
+/// A list under a big button; `held` keeps it unfolded for a picture.
+fn big_list(ui: &mut egui::Ui, big: Big<'_>, held: bool, add: impl FnOnce(&mut egui::Ui)) {
+    let response = big.show(ui);
+    let popup = egui::Popup::menu(&response);
+    if held {
+        popup.open(true).show(add);
+    } else if response.enabled() {
+        popup.show(add);
+    }
+}
+
 impl App {
     pub(super) fn tool_strip(&mut self, ui: &mut egui::Ui) -> Option<Cmd> {
         let facts = self.menu_facts();
@@ -220,23 +360,93 @@ impl App {
             } else {
                 self.model_groups(ui, &mut cmd);
             }
-            let lang = self.win.lang;
-            let words = dockui::view_lang(lang);
-            controls::group(ui, VIEW.get(words), 3, |ui| {
-                if style::tool_button(ui, Icon::Fit, Msg::FitView.tr(lang), false, true) {
-                    cmd = Some(Cmd::FitView);
-                }
-                if style::tool_button(ui, Icon::Layers, Msg::PlTitle.tr(lang), false, true) {
-                    cmd = Some(Cmd::ShowDrawings);
-                }
-                let other = look().toggled().label().get(words);
-                toggle = style::tool_button(ui, Icon::Theme, other, false, true);
-            });
+            toggle = self.last_groups(ui, &mut cmd);
         });
         if toggle {
             self.choose_look(ui.ctx(), look().toggled());
         }
         cmd
+    }
+
+    /// The tools and the settings, what is to come and the view. The answer asks for the other look.
+    fn last_groups(&mut self, ui: &mut egui::Ui, cmd: &mut Option<Cmd>) -> bool {
+        let lang = self.win.lang;
+        let words = dockui::view_lang(lang);
+        let (commands, settings) = (COMMANDS.get(words), SETTINGS.get(words));
+        let width = width_of(ui, &[commands, settings], 0);
+        let mut open = None;
+        controls::tall_group(ui, TOOLS.get(words), width, |ui| {
+            if Big::new(Icon::Suite, commands, Tint::Accent)
+                .show(ui)
+                .clicked()
+            {
+                open = Some("tools");
+            }
+            if Big::new(Icon::Settings, settings, Tint::Plain)
+                .show(ui)
+                .clicked()
+            {
+                open = Some("settings");
+            }
+        });
+        if let Some(what) = open {
+            self.open_toolbox(what);
+        }
+        let not_yet = NOT_AVAILABLE.get(words);
+        let sketch = self.workspace == StartView::Sketch;
+        let pending: &[(Icon, Text8)] = if sketch {
+            &[(Icon::Spline, SPLINE), (Icon::Ellipse, ELLIPSE)]
+        } else {
+            &[
+                (Icon::Boolean, BOOLEAN),
+                (Icon::Fillet, FILLET),
+                (Icon::Thread, THREAD),
+                (Icon::Script, SCRIPT),
+            ]
+        };
+        let mut more = false;
+        let columns = pending.len().div_ceil(2) + 1;
+        controls::tall_group(ui, TO_COME.get(words), width_of(ui, &[], columns), |ui| {
+            let (top, bottom) = pending.split_at(pending.len().div_ceil(2));
+            controls::two_rows(
+                ui,
+                |ui| {
+                    for (icon, name) in top {
+                        controls::unavailable_tool(ui, *icon, name.get(words), not_yet);
+                    }
+                    more = style::tool_button(ui, Icon::Add, not_yet, false, true);
+                },
+                |ui| {
+                    for (icon, name) in bottom {
+                        controls::unavailable_tool(ui, *icon, name.get(words), not_yet);
+                    }
+                },
+            );
+        });
+        if more {
+            self.open_toolbox("notyet");
+        }
+        let mut toggle = false;
+        controls::tall_group(ui, VIEW.get(words), width_of(ui, &[], 2), |ui| {
+            controls::two_rows(
+                ui,
+                |ui| {
+                    let fit = Msg::FitView.tr(lang);
+                    if controls::tinted_tool(ui, Icon::Fit, fit, Tint::Blue, false, true) {
+                        *cmd = Some(Cmd::FitView);
+                    }
+                    let sheets = Msg::PlTitle.tr(lang);
+                    if controls::tinted_tool(ui, Icon::Layers, sheets, Tint::Violet, false, true) {
+                        *cmd = Some(Cmd::ShowDrawings);
+                    }
+                },
+                |ui| {
+                    let other = look().toggled().label().get(words);
+                    toggle = style::tool_button(ui, Icon::Theme, other, false, true);
+                },
+            );
+        });
+        toggle
     }
 
     /// The files, undo and redo, and the two modes.
@@ -245,20 +455,23 @@ impl App {
         let words = dockui::view_lang(lang);
         let sketch = facts.sketch_mode;
         let off = dockui::disabled_entries(facts);
-        controls::group(ui, FILE.get(words), 5, |ui| {
-            let std = |a: StdAction| Some(Cmd::Std(a));
-            if style::tool_button(ui, Icon::New, dock_word(words, DockText::New), false, true) {
-                *cmd = std(StdAction::New);
+        let (open, save, export) = (OPEN_W.get(words), SAVE_W.get(words), EXPORT_W.get(words));
+        let held = self.show_asked.as_deref() == Some("export");
+        let width = width_of(ui, &[open, save, export], 2);
+        controls::tall_group(ui, FILE.get(words), width, |ui| {
+            if Big::new(Icon::Open, open, Tint::Amber).show(ui).clicked() {
+                *cmd = Some(Cmd::Std(StdAction::Open));
             }
-            let open = dock_word(words, DockText::Open);
-            if style::tool_button(ui, Icon::Open, open, false, true) {
-                *cmd = std(StdAction::Open);
+            let mut keep = Big::new(Icon::Save, save, Tint::Blue);
+            keep.enabled = facts.can_save || sketch;
+            if keep.show(ui).clicked() {
+                *cmd = Some(Cmd::Std(StdAction::Save));
             }
-            let save = dock_word(words, DockText::Save);
-            if style::tool_button(ui, Icon::Save, save, false, facts.can_save || sketch) {
-                *cmd = std(StdAction::Save);
-            }
-            controls::tool_menu(ui, Icon::Export, Msg::ExportMenu.tr(lang), !sketch, |ui| {
+            // the main action of the model: getting it out
+            let mut out = Big::new(Icon::Export, export, Tint::Accent);
+            out.primary = !sketch;
+            out.enabled = !sketch;
+            big_list(ui, out, held, |ui| {
                 for format in Format::ALL {
                     if ui.button(format_msg(format).tr(lang)).clicked() {
                         *cmd = Some(Cmd::Export(format));
@@ -266,154 +479,226 @@ impl App {
                     }
                 }
             });
-            controls::tool_menu(ui, Icon::Suite, Msg::SuiteMenu.tr(lang), !sketch, |ui| {
-                for (id, msg, entry) in SUITE_ENTRIES {
-                    let enabled = !off.iter().any(|x| x == id);
-                    if ui
-                        .add_enabled(enabled, egui::Button::new(msg.tr(lang)))
-                        .clicked()
-                    {
-                        *cmd = Some(entry);
-                        ui.close();
+            controls::two_rows(
+                ui,
+                |ui| {
+                    let new = dock_word(words, DockText::New);
+                    if style::tool_button(ui, Icon::New, new, false, true) {
+                        *cmd = Some(Cmd::Std(StdAction::New));
                     }
-                }
-            });
+                    let name = Msg::SuiteMenu.tr(lang);
+                    controls::tool_menu(ui, Icon::Suite, name, !sketch, |ui| {
+                        for (id, msg, entry) in SUITE_ENTRIES {
+                            let enabled = !off.iter().any(|x| x == id);
+                            let button = egui::Button::new(msg.tr(lang));
+                            if ui.add_enabled(enabled, button).clicked() {
+                                *cmd = Some(entry);
+                                ui.close();
+                            }
+                        }
+                    });
+                },
+                |ui| {
+                    let undo = dock_word(words, DockText::Undo);
+                    if style::tool_button(ui, Icon::Undo, undo, false, facts.can_undo) {
+                        *cmd = Some(Cmd::Std(StdAction::Undo));
+                    }
+                    let redo = dock_word(words, DockText::Redo);
+                    if style::tool_button(ui, Icon::Redo, redo, false, facts.can_redo) {
+                        *cmd = Some(Cmd::Std(StdAction::Redo));
+                    }
+                },
+            );
         });
-        controls::group(ui, EDIT.get(words), 2, |ui| {
-            let undo = dock_word(words, DockText::Undo);
-            if style::tool_button(ui, Icon::Undo, undo, false, facts.can_undo) {
-                *cmd = Some(Cmd::Std(StdAction::Undo));
-            }
-            let redo = dock_word(words, DockText::Redo);
-            if style::tool_button(ui, Icon::Redo, redo, false, facts.can_redo) {
-                *cmd = Some(Cmd::Std(StdAction::Redo));
-            }
-        });
-        controls::group(ui, MODE.get(words), 2, |ui| {
-            if style::tool_button(ui, Icon::Cube, Msg::ModelTitle.tr(lang), !sketch, true) {
+        let (model, drawing) = (MODEL_W.get(words), SKETCH.get(words));
+        let width = width_of(ui, &[model, drawing], 0);
+        controls::tall_group(ui, MODE.get(words), width, |ui| {
+            let mut first = Big::new(Icon::Cube, model, Tint::Blue);
+            first.on = !sketch;
+            if first.show(ui).clicked() {
                 *cmd = Some(Cmd::EditModel);
             }
-            let drawing = Msg::WorkspaceSketch.tr(lang);
-            if style::tool_button(ui, Icon::Sketch, drawing, sketch, true) {
+            let mut second = Big::new(Icon::Sketch, drawing, Tint::Green);
+            second.on = sketch;
+            if second.show(ui).clicked() {
                 *cmd = Some(Cmd::EditSketch);
             }
         });
     }
 
-    /// The groups of the model: the steps that can be added, what is inserted, the checks and what is to come.
+    /// The groups of the model: the steps that can be added, what is inserted and the checks.
     fn model_groups(&mut self, ui: &mut egui::Ui, cmd: &mut Option<Cmd>) {
         let lang = self.win.lang;
         let words = dockui::view_lang(lang);
         let editable = !self.win.read_only && self.asking.is_none();
         let mut add = None;
-        let steps: [(Text8, &[Step]); 3] = [
-            (
-                FEATURES,
-                &[
-                    (NewStep::Hole, Msg::AddHole, Icon::Hole),
-                    (NewStep::Post, Msg::AddPost, Icon::Post),
-                    (NewStep::Edging, Msg::AddEdging, Icon::Edging),
-                    (NewStep::Extrude, Msg::AddExtrude, Icon::Extrude),
-                    (NewStep::Pocket, Msg::AddPocket, Icon::Pocket),
-                ],
-            ),
-            (
-                PATTERNS,
-                &[
-                    (NewStep::HolePattern, Msg::AddHolePattern, Icon::HolePattern),
-                    (NewStep::PostPattern, Msg::AddPostPattern, Icon::PostPattern),
-                ],
-            ),
-            (
-                ASSEMBLY,
-                &[
-                    (NewStep::Part, Msg::AddPart, Icon::Part),
-                    (NewStep::Mate, Msg::AddMate, Icon::Mate),
-                    (NewStep::Fins, Msg::AddFins, Icon::Fins),
-                    (NewStep::Turned, Msg::AddTurned, Icon::Turned),
-                    (NewStep::Swept, Msg::AddSwept, Icon::Swept),
-                ],
-            ),
-        ];
-        for (caption, tools) in steps {
-            controls::group(ui, caption.get(words), tools.len(), |ui| {
-                for (kind, msg, icon) in tools {
-                    if style::tool_button(ui, *icon, msg.tr(lang), false, editable) {
-                        add = Some(*kind);
-                    }
+        let big = |ui: &mut egui::Ui, add: &mut Option<NewStep>, step: Step, name: &str, tint| {
+            let (kind, msg, icon) = step;
+            let mut button = Big::new(icon, name, tint);
+            button.enabled = editable;
+            if button.show(ui).on_hover_text(msg.tr(lang)).clicked() {
+                *add = Some(kind);
+            }
+        };
+        let small = |ui: &mut egui::Ui, add: &mut Option<NewStep>, steps: &[Step], tint| {
+            for (kind, msg, icon) in steps {
+                if controls::tinted_tool(ui, *icon, msg.tr(lang), tint, false, editable) {
+                    *add = Some(*kind);
                 }
-            });
-        }
+            }
+        };
+        let names = [
+            HOLE_W.get(words),
+            POST_W.get(words),
+            EXTRUDE_W.get(words),
+            POCKET_W.get(words),
+        ];
+        controls::tall_group(ui, FEATURES.get(words), width_of(ui, &names, 3), |ui| {
+            let hole = (NewStep::Hole, Msg::AddHole, Icon::Hole);
+            big(ui, &mut add, hole, names[0], Tint::Red);
+            let post = (NewStep::Post, Msg::AddPost, Icon::Post);
+            big(ui, &mut add, post, names[1], Tint::Green);
+            let extrude = (NewStep::Extrude, Msg::AddExtrude, Icon::Extrude);
+            big(ui, &mut add, extrude, names[2], Tint::Green);
+            let pocket = (NewStep::Pocket, Msg::AddPocket, Icon::Pocket);
+            big(ui, &mut add, pocket, names[3], Tint::Red);
+            let mut second = None;
+            controls::two_rows(
+                ui,
+                |ui| {
+                    let top = [
+                        (NewStep::Edging, Msg::AddEdging, Icon::Edging),
+                        (NewStep::HolePattern, Msg::AddHolePattern, Icon::HolePattern),
+                        (NewStep::PostPattern, Msg::AddPostPattern, Icon::PostPattern),
+                    ];
+                    small(ui, &mut add, &top, Tint::Blue);
+                },
+                |ui| {
+                    let bottom = [
+                        (NewStep::Turned, Msg::AddTurned, Icon::Turned),
+                        (NewStep::Swept, Msg::AddSwept, Icon::Swept),
+                        (NewStep::Fins, Msg::AddFins, Icon::Fins),
+                    ];
+                    small(ui, &mut second, &bottom, Tint::Green);
+                },
+            );
+            add = add.or(second);
+        });
+        let names = [PART_W.get(words), MATE_W.get(words)];
+        controls::tall_group(ui, ASSEMBLY.get(words), width_of(ui, &names, 2), |ui| {
+            let part = (NewStep::Part, Msg::AddPart, Icon::Part);
+            big(ui, &mut add, part, names[0], Tint::Violet);
+            let mate = (NewStep::Mate, Msg::AddMate, Icon::Mate);
+            big(ui, &mut add, mate, names[1], Tint::Violet);
+            controls::two_rows(
+                ui,
+                |ui| {
+                    let library = Msg::OpenLibrary.tr(lang);
+                    if controls::tinted_tool(ui, Icon::Folder, library, Tint::Amber, false, true) {
+                        *cmd = Some(Cmd::OpenLibrary);
+                    }
+                    let dxf = Msg::PanelImportDxf.tr(lang);
+                    let tint = Tint::Amber;
+                    if controls::tinted_tool(ui, Icon::Polyline, dxf, tint, false, editable) {
+                        *cmd = Some(Cmd::ImportDxf);
+                    }
+                },
+                |ui| {
+                    let view = Msg::MvMenu.tr(lang);
+                    if controls::tinted_tool(ui, Icon::Open, view, Tint::Amber, false, true) {
+                        *cmd = Some(Cmd::ViewFile);
+                    }
+                },
+            );
+        });
         if let Some(kind) = add {
             self.win.add_step(kind);
         }
-        controls::group(ui, INSERT.get(words), 3, |ui| {
-            if style::tool_button(ui, Icon::Folder, Msg::OpenLibrary.tr(lang), false, true) {
-                *cmd = Some(Cmd::OpenLibrary);
-            }
-            let dxf = Msg::PanelImportDxf.tr(lang);
-            if style::tool_button(ui, Icon::Polyline, dxf, false, editable) {
-                *cmd = Some(Cmd::ImportDxf);
-            }
-            if style::tool_button(ui, Icon::Open, Msg::MvMenu.tr(lang), false, true) {
-                *cmd = Some(Cmd::ViewFile);
-            }
-        });
-        controls::group(ui, INSPECT.get(words), 5, |ui| {
-            for (tool, msg, icon) in [
-                (
-                    MeasureTool::Distance,
-                    Msg::MeasureDistanceTool,
-                    Icon::Measure,
-                ),
-                (MeasureTool::Angle, Msg::MeasureAngleTool, Icon::DimAngle),
-            ] {
-                let on = self.win.measure_tool == tool;
-                if style::tool_button(ui, icon, msg.tr(lang), on, true) {
-                    self.win
-                        .set_measure_tool(if on { MeasureTool::Off } else { tool });
-                }
-            }
-            if style::tool_button(ui, Icon::Info, Msg::ReportShow.tr(lang), false, true) {
+        let check = CHECK_W.get(words);
+        controls::tall_group(ui, INSPECT.get(words), width_of(ui, &[check], 2), |ui| {
+            let button = Big::new(Icon::Info, check, Tint::Green);
+            if button
+                .show(ui)
+                .on_hover_text(Msg::ReportShow.tr(lang))
+                .clicked()
+            {
                 *cmd = Some(Cmd::FitReport);
             }
-            controls::tool_menu(ui, Icon::Report, Msg::ReportsMenu.tr(lang), true, |ui| {
-                for panel in Panel::ALL {
-                    if ui.button(panel.title().tr(lang)).clicked() {
-                        *cmd = Some(Cmd::Report(panel));
-                        ui.close();
-                    }
+            let measure = |app: &mut App, ui: &mut egui::Ui, tool, msg: Msg, icon| {
+                let on = app.win.measure_tool == tool;
+                if controls::tinted_tool(ui, icon, msg.tr(lang), Tint::Blue, on, true) {
+                    app.win
+                        .set_measure_tool(if on { MeasureTool::Off } else { tool });
                 }
+            };
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+                ui.horizontal(|ui| {
+                    let msg = Msg::MeasureDistanceTool;
+                    measure(self, ui, MeasureTool::Distance, msg, Icon::Measure);
+                    let msg = Msg::MeasureAngleTool;
+                    measure(self, ui, MeasureTool::Angle, msg, Icon::DimAngle);
+                });
+                ui.horizontal(|ui| {
+                    let reports = Msg::ReportsMenu.tr(lang);
+                    controls::tool_menu(ui, Icon::Report, reports, true, |ui| {
+                        for panel in Panel::ALL {
+                            if ui.button(panel.title().tr(lang)).clicked() {
+                                *cmd = Some(Cmd::Report(panel));
+                                ui.close();
+                            }
+                        }
+                    });
+                    let variants = Msg::VariantsMenu.tr(lang);
+                    if style::tool_button(ui, Icon::Grid, variants, false, true) {
+                        *cmd = Some(Cmd::Variants);
+                    }
+                });
             });
-            let variants = Msg::VariantsMenu.tr(lang);
-            if style::tool_button(ui, Icon::Grid, variants, false, true) {
-                *cmd = Some(Cmd::Variants);
-            }
-        });
-        let not_yet = NOT_AVAILABLE.get(words);
-        controls::group(ui, TO_COME.get(words), 4, |ui| {
-            for (icon, name) in [
-                (Icon::Boolean, BOOLEAN),
-                (Icon::Fillet, FILLET),
-                (Icon::Thread, THREAD),
-                (Icon::Script, SCRIPT),
-            ] {
-                controls::unavailable_tool(ui, icon, name.get(words), not_yet);
-            }
         });
     }
 
-    /// The groups of the sketch: the drawing tools, the changes with the value they use, the sketch itself and what is to come.
+    /// The groups of the sketch: the drawing tools, the changes with the value they use, the constraints and the sketch itself.
     fn sketch_groups(&mut self, ui: &mut egui::Ui, cmd: &mut Option<Cmd>) {
         let lang = self.win.lang;
         let words = dockui::view_lang(lang);
         let idle = self.asking.is_none();
-        controls::group(ui, DRAW.get(words), Tool::ALL.len(), |ui| {
-            for tool in Tool::ALL {
-                let on = self.sketch.tool == tool;
-                if style::tool_button(ui, tool_icon(tool), tool.msg().tr(lang), on, true) {
+        let names = [
+            SELECT_W.get(words),
+            LINE_W.get(words),
+            RECT_W.get(words),
+            CIRCLE_W.get(words),
+        ];
+        controls::tall_group(ui, DRAW.get(words), width_of(ui, &names, 2), |ui| {
+            for (tool, name) in [Tool::Select, Tool::Line, Tool::Rectangle, Tool::Circle]
+                .into_iter()
+                .zip(names)
+            {
+                let mut button = Big::new(tool_icon(tool), name, Tint::Green);
+                button.on = self.sketch.tool == tool;
+                if button.show(ui).on_hover_text(tool.msg().tr(lang)).clicked() {
                     self.sketch.set_tool(tool);
                 }
+            }
+            let mut picked = None;
+            let small = |ui: &mut egui::Ui, picked: &mut Option<Tool>, tool: Tool, on: bool| {
+                let tip = tool.msg().tr(lang);
+                if controls::tinted_tool(ui, tool_icon(tool), tip, Tint::Green, on, true) {
+                    *picked = Some(tool);
+                }
+            };
+            let now = self.sketch.tool;
+            let mut below = None;
+            controls::two_rows(
+                ui,
+                |ui| {
+                    small(ui, &mut picked, Tool::Polyline, now == Tool::Polyline);
+                    small(ui, &mut picked, Tool::Arc, now == Tool::Arc);
+                },
+                |ui| small(ui, &mut below, Tool::Point, now == Tool::Point),
+            );
+            if let Some(tool) = picked.or(below) {
+                self.sketch.set_tool(tool);
             }
         });
         let can = [
@@ -427,13 +712,24 @@ impl App {
             self.sketch.can_offset_outline(),
         ];
         let mut change = None;
-        controls::group(ui, MODIFY.get(words), can.len(), |ui| {
-            for (i, (icon, name, hint)) in change_icons().into_iter().enumerate() {
-                let tip = format!("{}: {}", name.tr(lang), hint.tr(lang));
-                if style::tool_button(ui, icon, &tip, false, idle && can[i]) {
-                    change = Some(i);
+        controls::tall_group(ui, MODIFY.get(words), width_of(ui, &[], 4), |ui| {
+            let row = |ui: &mut egui::Ui, change: &mut Option<usize>, from: usize| {
+                for (i, (icon, name, hint)) in
+                    change_icons().into_iter().enumerate().skip(from).take(4)
+                {
+                    let tip = format!("{}: {}", name.tr(lang), hint.tr(lang));
+                    if controls::tinted_tool(ui, icon, &tip, Tint::Blue, false, idle && can[i]) {
+                        *change = Some(i);
+                    }
                 }
-            }
+            };
+            let mut below = None;
+            controls::two_rows(
+                ui,
+                |ui| row(ui, &mut change, 0),
+                |ui| row(ui, &mut below, 4),
+            );
+            change = change.or(below);
         });
         match change {
             Some(0) => self.sketch.round_corner(),
@@ -446,39 +742,85 @@ impl App {
             Some(7) => self.sketch.offset_selection(),
             _ => {}
         }
-        controls::group(ui, VALUE.get(words), 4, |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.sketch.dim_input)
-                    .hint_text(Msg::DimValueHint.tr(lang))
-                    .desired_width(4.0 * TOOL)
-                    .min_size(Vec2::new(4.0 * TOOL, TOOL))
-                    .align(egui::Align2::LEFT_CENTER),
-            );
+        let constraints = self.sketch.available();
+        let dimensions = self.sketch.dimensions_available();
+        let mut constraint = None;
+        let mut dimension = None;
+        let held = self.show_asked.as_deref() == Some("constraint-list");
+        controls::tall_group(ui, CONSTRAIN.get(words), 4.0 * TOOL + 8.0, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+                ui.horizontal(|ui| {
+                    let title = Msg::ConstraintsTitle.tr(lang);
+                    controls::tool_menu_held(ui, Icon::Constraint, title, true, held, |ui| {
+                        for tool in ConstraintTool::ALL {
+                            let enabled = idle && constraints.contains(&tool);
+                            let button = egui::Button::new(tool.msg().tr(lang));
+                            if ui.add_enabled(enabled, button).clicked() {
+                                constraint = Some(tool);
+                                ui.close();
+                            }
+                        }
+                    });
+                    let title = Msg::DimensionsTitle.tr(lang);
+                    controls::tool_menu(ui, Icon::DimLength, title, true, |ui| {
+                        for tool in DimTool::ALL {
+                            let enabled = idle && dimensions.contains(&tool);
+                            let button = egui::Button::new(tool.msg().tr(lang));
+                            if ui.add_enabled(enabled, button).clicked() {
+                                dimension = Some(tool);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.sketch.dim_input)
+                        .hint_text(Msg::DimValueHint.tr(lang))
+                        .desired_width(4.0 * TOOL),
+                );
+            });
         });
-        controls::group(ui, SKETCH.get(words), 4, |ui| {
-            let words = Msg::ToggleConstruction.tr(lang);
-            let elements = !self.sketch.picked.elements.is_empty();
-            if style::tool_button(ui, Icon::Construction, words, false, idle && elements) {
-                self.sketch.toggle_construction();
-            }
-            let words = Msg::DeleteSelection.tr(lang);
-            let any = !self.sketch.picked.is_empty();
-            if style::tool_button(ui, Icon::Delete, words, false, idle && any) {
-                self.sketch.delete_selection();
-            }
-            if style::tool_button(ui, Icon::Info, Msg::CheckMenu.tr(lang), false, true) {
-                *cmd = Some(Cmd::CheckSketch);
-            }
-            let words = Msg::KeepSketch.tr(lang);
-            if style::tool_button(ui, Icon::Save, words, false, !self.win.read_only) {
+        if let Some(tool) = constraint {
+            self.sketch.add_constraint(tool);
+        }
+        if let Some(tool) = dimension {
+            self.sketch.add_dimension(tool);
+        }
+        let keep = KEEP_W.get(words);
+        controls::tall_group(ui, SKETCH.get(words), width_of(ui, &[keep], 2), |ui| {
+            let mut button = Big::new(Icon::Save, keep, Tint::Accent);
+            button.primary = true;
+            button.enabled = !self.win.read_only;
+            if button
+                .show(ui)
+                .on_hover_text(Msg::KeepSketch.tr(lang))
+                .clicked()
+            {
                 *cmd = Some(Cmd::KeepSketch);
             }
-        });
-        let not_yet = NOT_AVAILABLE.get(words);
-        controls::group(ui, TO_COME.get(words), 2, |ui| {
-            for (icon, name) in [(Icon::Spline, SPLINE), (Icon::Ellipse, ELLIPSE)] {
-                controls::unavailable_tool(ui, icon, name.get(words), not_yet);
-            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+                ui.horizontal(|ui| {
+                    let tip = Msg::ToggleConstruction.tr(lang);
+                    let elements = !self.sketch.picked.elements.is_empty();
+                    if style::tool_button(ui, Icon::Construction, tip, false, idle && elements) {
+                        self.sketch.toggle_construction();
+                    }
+                    let tip = Msg::DeleteSelection.tr(lang);
+                    let any = !self.sketch.picked.is_empty();
+                    let tint = Tint::Red;
+                    if controls::tinted_tool(ui, Icon::Delete, tip, tint, false, idle && any) {
+                        self.sketch.delete_selection();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let tip = Msg::CheckMenu.tr(lang);
+                    if style::tool_button(ui, Icon::Info, tip, false, true) {
+                        *cmd = Some(Cmd::CheckSketch);
+                    }
+                });
+            });
         });
     }
 }

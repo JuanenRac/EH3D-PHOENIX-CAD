@@ -77,6 +77,20 @@ jobs:
           done
           # one picture of the light look, to see that both read
           xvfb-run -a -s "-screen 0 2560x1440x24" timeout 90 "$exe" gui box.phoenixproj --view model --lang en --size 2100x1080 --theme light --wait 12 --shot "$out/en/phoenix-cad-05-light.png"
+          # what is folded away: the tabs, the lists under the buttons, the tools and the settings
+          more() { xvfb-run -a -s "-screen 0 2560x1440x24" timeout 90 "$exe" gui "$1" --view "$2" --lang es --size "$3" --theme "$4" --wait 12 --show "$5" --shot "$out/es/$6.png"; }
+          more box.phoenixsketch sketch 2100x1080 forge constraints show-01-constraints
+          more box.phoenixsketch sketch 2100x1080 forge dimensions show-02-dimensions
+          more box.phoenixsketch sketch 2100x1080 forge constraint-list show-03-constraint-list
+          more box.phoenixproj model 2100x1080 forge export show-04-export-list
+          more box.phoenixproj model 2100x1080 forge tools:export show-05-command-export
+          more box.phoenixproj model 2100x1080 forge tools:mesh-transform show-06-command-mesh
+          more box.phoenixproj model 2100x1080 forge tools:server-save show-07-command-server
+          more box.phoenixproj model 2100x1080 forge tools:iso-fit show-08-command-iso
+          more box.phoenixproj model 2100x1080 forge settings:drawing show-09-settings
+          more box.phoenixproj model 2100x1080 forge notyet show-10-not-yet
+          more box.phoenixproj model 2100x1080 light settings:units show-11-settings-light
+          more box.phoenixproj model 1280x760 forge export show-12-narrow
           ls -lR "$out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

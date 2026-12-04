@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Every command of the program and every setting in the window:** big buttons with coloured drawings and the main action in the colour of the program; a window of tools with a form for each command (meshes, server, interference, comparison, ISO fits, templates and the rest), an editor of every key of the settings saved to a file of the user that the window reads when it opens, and the list of what does not exist yet, shown off. `--show` unfolds a part of the window for a picture.
 - **A compact ribbon in the window:** the tools of the model and of the sketch are drawings in captioned groups, with lists for the exports, the reports and the project of the suite; constraints, dimensions and changes of a sketch are drawings too, and switches replace the check boxes. What does not exist yet (joining solids, rounded edges of the box, threads, scripting, splines and ellipses) is shown off and says so.
 
 - **The look chosen is kept and is in the View menu:** the dark or light theme is written to a file of the settings folder of the user and comes back the next time. The buttons of the steps of the model are in two rows, the result of the last action is said once in the status bar (a refusal also in the console), and the construction, delete and keep buttons of the sketch have drawings

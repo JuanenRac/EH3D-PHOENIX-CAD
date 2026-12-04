@@ -1,0 +1,2919 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Every command of the program as data, so that the window can offer each one as a form: what it is called in the eight languages, what it
+//! asks for and how the line of arguments is made from what was filled in. The window runs the program itself with that line, so a command of
+//! the window does exactly what the command of a terminal does. The functions that do not exist yet are listed here too, to be shown off.
+
+use crate::lang::Lang;
+
+/// Words in the order English, Spanish, Italian, German, French, Portuguese (of Portugal), Chinese and Japanese.
+pub type Words = [&'static str; 8];
+
+/// The words in a language.
+pub fn say(words: &Words, lang: Lang) -> &'static str {
+    let at = match lang {
+        Lang::En => 0,
+        Lang::Es => 1,
+        Lang::It => 2,
+        Lang::De => 3,
+        Lang::Fr => 4,
+        Lang::Pt => 5,
+        Lang::Zh => 6,
+        Lang::Ja => 7,
+    };
+    words[at]
+}
+
+/// What a field of a form holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// A file to read; the project of the window is proposed when its extension is listed.
+    File(&'static str),
+    /// A file or a folder to write.
+    Out,
+    /// A text.
+    Text,
+    /// Several words, each an argument of its own.
+    Several,
+    /// A quantity with a unit.
+    Quantity(&'static str),
+    /// A whole number between two limits.
+    Count(i64, i64),
+    /// One of a list.
+    Choice(&'static [&'static str]),
+    /// A switch that is on or off at the start.
+    Flag(bool),
+    /// The password of the server, given to the program through its environment.
+    ServerPassword,
+    /// The password of a signing key, written to the standard input of the program.
+    KeyPassword,
+}
+
+/// A field of a form.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arg {
+    /// The option (`--axis`), or empty for a value given by its place.
+    pub flag: &'static str,
+    /// Its name.
+    pub label: &'static Words,
+    /// What it holds.
+    pub kind: Kind,
+    /// The command cannot run without it.
+    pub required: bool,
+}
+
+/// The family of a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// Checks and lists of the project.
+    Reports,
+    /// Writing files from the project.
+    Export,
+    /// Sketches.
+    Sketch,
+    /// Files of triangles and STEP files.
+    Mesh,
+    /// The history of features and the drawing sheets.
+    History,
+    /// The project file of the suite.
+    Suite,
+    /// The server.
+    Server,
+    /// Calculators and the rest.
+    Utilities,
+}
+
+impl Group {
+    /// Every family, in order.
+    pub const ALL: [Group; 8] = [
+        Group::Reports,
+        Group::Export,
+        Group::Sketch,
+        Group::Mesh,
+        Group::History,
+        Group::Suite,
+        Group::Server,
+        Group::Utilities,
+    ];
+
+    /// Its name.
+    pub fn words(self) -> &'static Words {
+        match self {
+            Group::Reports => &[
+                "Checks and lists",
+                "Comprobaciones y listas",
+                "Controlli e distinte",
+                "Prüfungen und Listen",
+                "Contrôles et listes",
+                "Verificações e listas",
+                "检查与清单",
+                "検査と一覧",
+            ],
+            Group::Export => &[
+                "Write files",
+                "Escribir ficheros",
+                "Scrivi file",
+                "Dateien schreiben",
+                "Écrire des fichiers",
+                "Escrever ficheiros",
+                "写出文件",
+                "ファイル出力",
+            ],
+            Group::Sketch => &[
+                "Sketches",
+                "Croquis",
+                "Schizzi",
+                "Skizzen",
+                "Esquisses",
+                "Esboços",
+                "草图",
+                "スケッチ",
+            ],
+            Group::Mesh => &[
+                "Meshes and STEP",
+                "Mallas y STEP",
+                "Mesh e STEP",
+                "Netze und STEP",
+                "Maillages et STEP",
+                "Malhas e STEP",
+                "网格与 STEP",
+                "メッシュと STEP",
+            ],
+            Group::History => &[
+                "History and sheets",
+                "Historial y planos",
+                "Cronologia e tavole",
+                "Historie und Blätter",
+                "Historique et plans",
+                "Histórico e folhas",
+                "历史与图纸",
+                "履歴と図面",
+            ],
+            Group::Suite => &[
+                "Suite project",
+                "Proyecto de la suite",
+                "Progetto della suite",
+                "Suite-Projekt",
+                "Projet de la suite",
+                "Projeto da suite",
+                "套件项目",
+                "スイート プロジェクト",
+            ],
+            Group::Server => &[
+                "Server",
+                "Servidor",
+                "Server",
+                "Server",
+                "Serveur",
+                "Servidor",
+                "服务器",
+                "サーバー",
+            ],
+            Group::Utilities => &[
+                "Utilities",
+                "Utilidades",
+                "Utilità",
+                "Hilfsmittel",
+                "Utilitaires",
+                "Utilitários",
+                "实用工具",
+                "ユーティリティ",
+            ],
+        }
+    }
+}
+
+/// A command of the program as the window offers it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Command {
+    /// The name that tells this form from the others.
+    pub id: &'static str,
+    /// The command of the program.
+    pub name: &'static str,
+    /// The words that always follow the command.
+    pub fixed: &'static [&'static str],
+    /// The family.
+    pub group: Group,
+    /// What it is called.
+    pub title: &'static Words,
+    /// What it asks for.
+    pub args: &'static [Arg],
+    /// It takes `--lang`.
+    pub lang: bool,
+    /// It takes `--config`.
+    pub config: bool,
+}
+
+macro_rules! words {
+    ($($name:ident = [$($w:expr),+];)+) => { $(const $name: &Words = &[$($w),+];)+ };
+}
+
+words! {
+    PROJECT = ["Project", "Proyecto", "Progetto", "Projekt", "Projet", "Projeto", "项目", "プロジェクト"];
+    SKETCHF = ["Sketch or project", "Croquis o proyecto", "Schizzo o progetto", "Skizze oder Projekt", "Esquisse ou projet", "Esboço ou projeto", "草图或项目", "スケッチまたはプロジェクト"];
+    FILEIN = ["File to read", "Fichero de entrada", "File da leggere", "Eingabedatei", "Fichier à lire", "Ficheiro a ler", "输入文件", "入力ファイル"];
+    OUTF = ["Write to", "Escribir en", "Scrivi in", "Schreiben nach", "Écrire dans", "Escrever em", "写入到", "出力先"];
+    OVER = ["Write over", "Sobrescribir", "Sovrascrivi", "Überschreiben", "Écraser", "Substituir", "覆盖", "上書き"];
+    TEXTOUT = ["As readable text", "Como texto legible", "Come testo leggibile", "Als lesbarer Text", "En texte lisible", "Como texto legível", "以可读文本", "読める文章で"];
+    FORMAT = ["Format", "Formato", "Formato", "Format", "Format", "Formato", "格式", "形式"];
+    AXIS = ["Axis", "Eje", "Asse", "Achse", "Axe", "Eixo", "轴", "軸"];
+    ANGLE = ["Angle", "Ángulo", "Angolo", "Winkel", "Angle", "Ângulo", "角度", "角度"];
+    HEIGHT = ["Height", "Altura", "Altezza", "Höhe", "Hauteur", "Altura", "高度", "高さ"];
+    POSITION = ["Position", "Posición", "Posizione", "Position", "Position", "Posição", "位置", "位置"];
+    NAME = ["Name", "Nombre", "Nome", "Name", "Nom", "Nome", "名称", "名前"];
+    VALUE = ["Value", "Valor", "Valore", "Wert", "Valeur", "Valor", "数值", "値"];
+    SKETCHN = ["Sketch name", "Nombre del croquis", "Nome dello schizzo", "Skizzenname", "Nom de l'esquisse", "Nome do esboço", "草图名称", "スケッチ名"];
+    MATERIAL = ["Material", "Material", "Materiale", "Material", "Matériau", "Material", "材料", "材料"];
+    DENSITY = ["Density", "Densidad", "Densità", "Dichte", "Masse volumique", "Densidade", "密度", "密度"];
+    COUNT = ["Count", "Cantidad", "Numero", "Anzahl", "Nombre de copies", "Quantidade", "数量", "個数"];
+    DIAMETER = ["Diameter", "Diámetro", "Diametro", "Durchmesser", "Diamètre", "Diâmetro", "直径", "直径"];
+    STEPV = ["Step X:Y:Z", "Paso X:Y:Z", "Passo X:Y:Z", "Schritt X:Y:Z", "Pas X:Y:Z", "Passo X:Y:Z", "步距 X:Y:Z", "ピッチ X:Y:Z"];
+    CENTER = ["Centre", "Centro", "Centro", "Mitte", "Centre", "Centro", "中心", "中心"];
+    UNIT = ["Unit", "Unidad", "Unità", "Einheit", "Unité", "Unidade", "单位", "単位"];
+    DECIMALS = ["Decimals", "Decimales", "Decimali", "Nachkommastellen", "Décimales", "Decimais", "小数位", "小数点以下"];
+    LIMIT = ["Limit", "Límite", "Limite", "Grenze", "Limite", "Limite", "限值", "上限"];
+    USER = ["User", "Usuario", "Utente", "Benutzer", "Utilisateur", "Utilizador", "用户", "ユーザー"];
+    PASSWORD = ["Password", "Contraseña", "Password", "Passwort", "Mot de passe", "Palavra-passe", "密码", "パスワード"];
+    COMMENT = ["Comment", "Comentario", "Commento", "Kommentar", "Commentaire", "Comentário", "备注", "コメント"];
+    KEY = ["Key file", "Fichero de clave", "File della chiave", "Schlüsseldatei", "Fichier de clé", "Ficheiro da chave", "密钥文件", "鍵ファイル"];
+    KINDW = ["Kind", "Tipo", "Tipo", "Art", "Type", "Tipo", "类型", "種類"];
+    TITLEW = ["Title", "Título", "Titolo", "Titel", "Titre", "Título", "标题", "タイトル"];
+    DESCRIPTION = ["Description", "Descripción", "Descrizione", "Beschreibung", "Description", "Descrição", "说明", "説明"];
+    CLEARANCE = ["Clearance", "Holgura", "Gioco", "Spiel", "Jeu", "Folga", "间隙", "すきま"];
+    GAP = ["Gap", "Separación", "Distanza", "Abstand", "Écart", "Afastamento", "间距", "間隔"];
+    SHEETW = ["Sheet width", "Ancho de la plancha", "Larghezza del foglio", "Plattenbreite", "Largeur de la plaque", "Largura da chapa", "板宽", "板の幅"];
+    ELEMENTS = ["Elements", "Elementos", "Elementi", "Elemente", "Éléments", "Elementos", "元素", "要素"];
+    POINTS = ["Points", "Puntos", "Punti", "Punkte", "Points", "Pontos", "点", "点"];
+    FACEA = ["From face", "Desde la cara", "Dalla faccia", "Von Fläche", "De la face", "Da face", "起始面", "始点の面"];
+    FACEB = ["To face", "Hasta la cara", "Alla faccia", "Bis Fläche", "À la face", "Até à face", "目标面", "終点の面"];
+    VARIABLE = ["Variable", "Variable", "Variabile", "Variable", "Variable", "Variável", "变量", "変数"];
+    SELECTOR = ["Selector", "Selector", "Selettore", "Auswahl", "Sélecteur", "Seletor", "选择器", "セレクター"];
+    PERCENT = ["Percent", "Porcentaje", "Percentuale", "Prozent", "Pourcentage", "Percentagem", "百分比", "パーセント"];
+    GROUPBY = ["Group by", "Agrupar por", "Raggruppa per", "Gruppieren nach", "Grouper par", "Agrupar por", "分组依据", "まとめ方"];
+    OPTION = ["Option", "Opción", "Opzione", "Option", "Option", "Opção", "选项", "オプション"];
+    SECOND = ["Second file", "Segundo fichero", "Secondo file", "Zweite Datei", "Second fichier", "Segundo ficheiro", "第二个文件", "2番目のファイル"];
+    PATHF = ["Path sketch", "Croquis del recorrido", "Schizzo del percorso", "Pfadskizze", "Esquisse du chemin", "Esboço do percurso", "路径草图", "経路のスケッチ"];
+}
+
+const fn arg(flag: &'static str, label: &'static Words, kind: Kind) -> Arg {
+    Arg {
+        flag,
+        label,
+        kind,
+        required: false,
+    }
+}
+
+const fn need(flag: &'static str, label: &'static Words, kind: Kind) -> Arg {
+    Arg {
+        flag,
+        label,
+        kind,
+        required: true,
+    }
+}
+
+const PROJ: Arg = need("", PROJECT, Kind::File("phoenixproj"));
+const SKP: Arg = need("", SKETCHF, Kind::File("phoenixsketch"));
+const SUITEF: Arg = need("", FILEIN, Kind::File("eh3d"));
+const MESHIN: Arg = need("", FILEIN, Kind::File("stl"));
+const TEXT_ON: Arg = arg("--text", TEXTOUT, Kind::Flag(true));
+const OUT: Arg = arg("--out", OUTF, Kind::Out);
+const MESHOUT: Arg = need("", OUTF, Kind::Out);
+const OVERW: Arg = arg("--overwrite", OVER, Kind::Flag(false));
+const USERA: Arg = arg("--user", USER, Kind::Text);
+const PASS: Arg = arg("", PASSWORD, Kind::ServerPassword);
+const KEYPASS: Arg = arg("--password-stdin", PASSWORD, Kind::KeyPassword);
+const AXES: &[&str] = &["x", "y", "z"];
+const FLAT: &[&str] = &["dxf", "svg", "step"];
+const LENGTH_UNITS: &[&str] = &["", "nm", "um", "mm", "cm", "m", "in", "mil"];
+
+macro_rules! command {
+    ($id:expr, $name:expr, $fixed:expr, $group:ident, $lang:expr, $config:expr, [$($w:expr),+], [$($a:expr),* $(,)?]) => {
+        Command {
+            id: $id,
+            name: $name,
+            fixed: &$fixed,
+            group: Group::$group,
+            title: &[$($w),+],
+            args: &[$($a),*],
+            lang: $lang,
+            config: $config,
+        }
+    };
+}
+
+/// Every command the window offers: all of the program but the window itself.
+pub const COMMANDS: &[Command] = &[
+    command!(
+        "check",
+        "check",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Check the project",
+            "Comprobar el proyecto",
+            "Controlla il progetto",
+            "Projekt prüfen",
+            "Vérifier le projet",
+            "Verificar o projeto",
+            "检查项目",
+            "プロジェクトを検査"
+        ],
+        [PROJ]
+    ),
+    command!(
+        "interference",
+        "interference",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Interference between parts",
+            "Interferencias entre piezas",
+            "Interferenze tra parti",
+            "Durchdringungen der Teile",
+            "Interférences entre pièces",
+            "Interferências entre peças",
+            "零件干涉",
+            "部品の干渉"
+        ],
+        [PROJ]
+    ),
+    command!(
+        "clearance",
+        "clearance",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Parts that are too close",
+            "Piezas demasiado juntas",
+            "Parti troppo vicine",
+            "Zu nahe Teile",
+            "Pièces trop proches",
+            "Peças demasiado próximas",
+            "过近的零件",
+            "近すぎる部品"
+        ],
+        [PROJ, TEXT_ON]
+    ),
+    command!(
+        "compare",
+        "compare",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Compare two versions",
+            "Comparar dos versiones",
+            "Confronta due versioni",
+            "Zwei Stände vergleichen",
+            "Comparer deux versions",
+            "Comparar duas versões",
+            "比较两个版本",
+            "2つの版を比較"
+        ],
+        [PROJ, need("", SECOND, Kind::File("")), TEXT_ON]
+    ),
+    command!(
+        "bill",
+        "bill",
+        [],
+        Reports,
+        false,
+        true,
+        [
+            "Bill of materials (parts)",
+            "Lista de piezas y cortes",
+            "Distinta dei pezzi",
+            "Stückliste der Teile",
+            "Liste des pièces et coupes",
+            "Lista de peças e cortes",
+            "零件下料单",
+            "部品表"
+        ],
+        [PROJ]
+    ),
+    command!(
+        "bom",
+        "bom",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Bill of materials with cost",
+            "Lista de materiales con coste",
+            "Distinta con costi",
+            "Stückliste mit Kosten",
+            "Nomenclature chiffrée",
+            "Lista de materiais com custo",
+            "带成本的物料清单",
+            "原価付き部品表"
+        ],
+        [
+            PROJ,
+            TEXT_ON,
+            arg(
+                "--group",
+                GROUPBY,
+                Kind::Choice(&["", "material", "kind", "name"])
+            ),
+            arg("--by-assembly", OPTION, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "bom-costs",
+        "bom-costs",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Where the cost goes",
+            "En qué se va el coste",
+            "Dove va il costo",
+            "Wohin die Kosten gehen",
+            "Répartition des coûts",
+            "Onde vai o custo",
+            "成本构成",
+            "原価の内訳"
+        ],
+        [
+            PROJ,
+            arg("--tax", PERCENT, Kind::Quantity("")),
+            arg("--top", COUNT, Kind::Count(0, 1000)),
+            TEXT_ON
+        ]
+    ),
+    command!(
+        "partlist",
+        "partlist",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "List of the placed parts",
+            "Lista de piezas colocadas",
+            "Elenco delle parti",
+            "Liste der Teile",
+            "Liste des pièces posées",
+            "Lista das peças colocadas",
+            "已放置零件清单",
+            "配置部品の一覧"
+        ],
+        [PROJ, TEXT_ON]
+    ),
+    command!(
+        "cutplan",
+        "cutplan",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Cutting plan of the profiles",
+            "Plan de corte de perfiles",
+            "Piano di taglio",
+            "Zuschnittplan",
+            "Plan de débit",
+            "Plano de corte",
+            "型材下料方案",
+            "切断計画"
+        ],
+        [PROJ, TEXT_ON]
+    ),
+    command!(
+        "holes",
+        "holes",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Schedule of holes",
+            "Tabla de taladros",
+            "Tabella dei fori",
+            "Bohrungstabelle",
+            "Tableau des perçages",
+            "Tabela de furos",
+            "孔位表",
+            "穴あけ表"
+        ],
+        [PROJ, arg("--tools", OPTION, Kind::Flag(false)), TEXT_ON]
+    ),
+    command!(
+        "placements",
+        "placements",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Places of the parts",
+            "Colocaciones y despiece",
+            "Posizioni delle parti",
+            "Lage der Teile",
+            "Positions des pièces",
+            "Posições das peças",
+            "零件位置",
+            "部品の配置"
+        ],
+        [
+            PROJ,
+            arg("--explode", PERCENT, Kind::Count(0, 500)),
+            TEXT_ON
+        ]
+    ),
+    command!(
+        "balance",
+        "balance",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Mass and centre of mass",
+            "Masa y centro de masas",
+            "Massa e baricentro",
+            "Masse und Schwerpunkt",
+            "Masse et centre de gravité",
+            "Massa e centro de massa",
+            "质量与质心",
+            "質量と重心"
+        ],
+        [PROJ]
+    ),
+    command!(
+        "faces",
+        "faces",
+        [],
+        Reports,
+        true,
+        true,
+        [
+            "Measure between faces",
+            "Medir entre caras",
+            "Misura tra facce",
+            "Zwischen Flächen messen",
+            "Mesurer entre faces",
+            "Medir entre faces",
+            "面间测量",
+            "面の間を測定"
+        ],
+        [
+            PROJ,
+            need(
+                "--from",
+                FACEA,
+                Kind::Choice(&["front", "back", "left", "right", "top", "bottom"])
+            ),
+            need(
+                "--to",
+                FACEB,
+                Kind::Choice(&["back", "front", "right", "left", "bottom", "top"])
+            )
+        ]
+    ),
+    command!(
+        "select",
+        "select",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Names picked by a selector",
+            "Nombres que elige un selector",
+            "Nomi scelti da un selettore",
+            "Namen einer Auswahl",
+            "Noms choisis par un sélecteur",
+            "Nomes de um seletor",
+            "选择器匹配的名称",
+            "セレクターで選ぶ名前"
+        ],
+        [PROJ, need("", SELECTOR, Kind::Text)]
+    ),
+    command!(
+        "params",
+        "params",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Parameters and limits",
+            "Parámetros y límites",
+            "Parametri e limiti",
+            "Parameter und Grenzen",
+            "Paramètres et limites",
+            "Parâmetros e limites",
+            "参数与限值",
+            "パラメータと限界"
+        ],
+        [PROJ, arg("--limits", LIMIT, Kind::File("")), TEXT_ON]
+    ),
+    command!(
+        "variables",
+        "variables",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "List the variables",
+            "Listar las variables",
+            "Elenca le variabili",
+            "Variablen auflisten",
+            "Lister les variables",
+            "Listar as variáveis",
+            "列出变量",
+            "変数の一覧"
+        ],
+        [PROJ, TEXT_ON]
+    ),
+    command!(
+        "variables-add",
+        "variables",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Add a variable",
+            "Añadir una variable",
+            "Aggiungi una variabile",
+            "Variable hinzufügen",
+            "Ajouter une variable",
+            "Adicionar uma variável",
+            "添加变量",
+            "変数を追加"
+        ],
+        [
+            PROJ,
+            need("--add", NAME, Kind::Text),
+            need("--value", VALUE, Kind::Text),
+            arg(
+                "--kind",
+                KINDW,
+                Kind::Choice(&["length", "number", "angle"])
+            )
+        ]
+    ),
+    command!(
+        "variables-set",
+        "variables",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Change a variable",
+            "Cambiar una variable",
+            "Cambia una variabile",
+            "Variable ändern",
+            "Modifier une variable",
+            "Alterar uma variável",
+            "修改变量",
+            "変数を変更"
+        ],
+        [
+            PROJ,
+            need("--set", NAME, Kind::Text),
+            need("--value", VALUE, Kind::Text)
+        ]
+    ),
+    command!(
+        "variables-follow",
+        "variables",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Variable that follows a dimension",
+            "Variable que sigue una cota",
+            "Variabile che segue una quota",
+            "Variable folgt einem Maß",
+            "Variable liée à une cote",
+            "Variável que segue uma cota",
+            "跟随尺寸的变量",
+            "寸法に追従する変数"
+        ],
+        [
+            PROJ,
+            need("--follow", NAME, Kind::Text),
+            need("--sketch", SKETCHN, Kind::Text),
+            need("--constraint", ELEMENTS, Kind::Text)
+        ]
+    ),
+    command!(
+        "variables-stop",
+        "variables",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Stop following",
+            "Dejar de seguir",
+            "Smetti di seguire",
+            "Nicht mehr folgen",
+            "Cesser de suivre",
+            "Deixar de seguir",
+            "停止跟随",
+            "追従を解除"
+        ],
+        [PROJ, need("--stop", NAME, Kind::Text)]
+    ),
+    command!(
+        "variants",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "List the variants",
+            "Listar las variantes",
+            "Elenca le varianti",
+            "Varianten auflisten",
+            "Lister les variantes",
+            "Listar as variantes",
+            "列出变型",
+            "バリエーション一覧"
+        ],
+        [
+            PROJ,
+            arg("--check", OPTION, Kind::Flag(false)),
+            arg("--figures", OPTION, Kind::Flag(false)),
+            arg("--grid", OPTION, Kind::Flag(false)),
+            arg("--steps", OPTION, Kind::Flag(false)),
+            TEXT_ON
+        ]
+    ),
+    command!(
+        "variants-keep",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Keep the values as a variant",
+            "Guardar como variante",
+            "Salva come variante",
+            "Als Variante merken",
+            "Garder comme variante",
+            "Guardar como variante",
+            "保存为变型",
+            "バリエーションとして保存"
+        ],
+        [
+            PROJ,
+            need("--keep", NAME, Kind::Text),
+            arg("--only", VARIABLE, Kind::Text)
+        ]
+    ),
+    command!(
+        "variants-set",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Change a value of a variant",
+            "Cambiar un valor de variante",
+            "Cambia un valore di variante",
+            "Variantenwert ändern",
+            "Modifier une valeur de variante",
+            "Alterar um valor de variante",
+            "修改变型的值",
+            "バリエーションの値を変更"
+        ],
+        [
+            PROJ,
+            need("--set", NAME, Kind::Text),
+            need("--variable", VARIABLE, Kind::Text),
+            need("--value", VALUE, Kind::Text)
+        ]
+    ),
+    command!(
+        "variants-step",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Step of a variant on or off",
+            "Paso de una variante sí o no",
+            "Passo di una variante",
+            "Schritt einer Variante",
+            "Étape d'une variante",
+            "Passo de uma variante",
+            "变型中的步骤开关",
+            "バリエーションの工程"
+        ],
+        [
+            PROJ,
+            need("--set", NAME, Kind::Text),
+            need("--step", ELEMENTS, Kind::Text),
+            need("--state", OPTION, Kind::Choice(&["off", "on", "keep"]))
+        ]
+    ),
+    command!(
+        "variants-apply",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Apply a variant",
+            "Aplicar una variante",
+            "Applica una variante",
+            "Variante anwenden",
+            "Appliquer une variante",
+            "Aplicar uma variante",
+            "应用变型",
+            "バリエーションを適用"
+        ],
+        [PROJ, need("--apply", NAME, Kind::Text)]
+    ),
+    command!(
+        "variants-remove",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Remove a variant",
+            "Quitar una variante",
+            "Rimuovi una variante",
+            "Variante entfernen",
+            "Supprimer une variante",
+            "Remover uma variante",
+            "删除变型",
+            "バリエーションを削除"
+        ],
+        [PROJ, need("--remove", NAME, Kind::Text)]
+    ),
+    command!(
+        "variants-import",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Import a table of variants",
+            "Importar tabla de variantes",
+            "Importa tabella varianti",
+            "Variantentabelle einlesen",
+            "Importer un tableau de variantes",
+            "Importar tabela de variantes",
+            "导入变型表",
+            "バリエーション表を読込"
+        ],
+        [PROJ, need("--import", FILEIN, Kind::File("csv"))]
+    ),
+    command!(
+        "variants-export",
+        "variants",
+        [],
+        Reports,
+        true,
+        false,
+        [
+            "Export every variant",
+            "Exportar cada variante",
+            "Esporta ogni variante",
+            "Alle Varianten ausgeben",
+            "Exporter chaque variante",
+            "Exportar cada variante",
+            "导出全部变型",
+            "全バリエーションを出力"
+        ],
+        [
+            PROJ,
+            need("--export", OUTF, Kind::Out),
+            arg("--format", FORMAT, Kind::Choice(&["stl", "step", "script"])),
+            OVERW
+        ]
+    ),
+    command!(
+        "export",
+        "export",
+        [],
+        Export,
+        true,
+        true,
+        [
+            "Export the model",
+            "Exportar el modelo",
+            "Esporta il modello",
+            "Modell ausgeben",
+            "Exporter le modèle",
+            "Exportar o modelo",
+            "导出模型",
+            "モデルを出力"
+        ],
+        [
+            PROJ,
+            need(
+                "--format",
+                FORMAT,
+                Kind::Choice(&[
+                    "stl", "obj", "3mf", "dxf", "svg", "pdf", "step", "script", "report", "bill",
+                    "order"
+                ])
+            ),
+            arg(
+                "--view",
+                OPTION,
+                Kind::Choice(&["", "top", "front", "side", "sheet"])
+            ),
+            OUT,
+            OVERW,
+            arg("--ascii", OPTION, Kind::Flag(false)),
+            arg("--title-field", TITLEW, Kind::Text),
+            arg("--cut-line", POSITION, Kind::Text)
+        ]
+    ),
+    command!(
+        "panels",
+        "panels",
+        [],
+        Export,
+        true,
+        false,
+        [
+            "Faces as flat panels",
+            "Caras como paneles planos",
+            "Facce come pannelli piani",
+            "Flächen als Platten",
+            "Faces en panneaux plats",
+            "Faces como painéis planos",
+            "展开为平板",
+            "面を板材に展開"
+        ],
+        [
+            PROJ,
+            MESHOUT,
+            arg("--sheet-width", SHEETW, Kind::Quantity("mm")),
+            arg("--gap", GAP, Kind::Quantity("mm")),
+            OVERW
+        ]
+    ),
+    command!(
+        "section",
+        "section",
+        [],
+        Export,
+        true,
+        true,
+        [
+            "Section of the model",
+            "Sección del modelo",
+            "Sezione del modello",
+            "Schnitt durch das Modell",
+            "Coupe du modèle",
+            "Secção do modelo",
+            "模型剖面",
+            "モデルの断面"
+        ],
+        [
+            PROJ,
+            need("--axis", AXIS, Kind::Choice(AXES)),
+            need("--at", POSITION, Kind::Quantity("mm")),
+            arg("--format", FORMAT, Kind::Choice(&["", "dxf", "svg"])),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "new",
+        "new",
+        [],
+        Export,
+        true,
+        false,
+        [
+            "New project from a template",
+            "Proyecto nuevo desde plantilla",
+            "Nuovo progetto da modello",
+            "Neues Projekt aus Vorlage",
+            "Nouveau projet d'après modèle",
+            "Novo projeto a partir de modelo",
+            "从模板新建项目",
+            "テンプレートから新規作成"
+        ],
+        [
+            need(
+                "--template",
+                NAME,
+                Kind::Choice(&["box", "plate", "frame", "assembly"])
+            ),
+            need("--out", OUTF, Kind::Out),
+            OVERW
+        ]
+    ),
+    command!(
+        "templates",
+        "templates",
+        [],
+        Export,
+        true,
+        false,
+        [
+            "List the templates",
+            "Listar plantillas",
+            "Elenca i modelli",
+            "Vorlagen auflisten",
+            "Lister les modèles",
+            "Listar modelos",
+            "列出模板",
+            "テンプレート一覧"
+        ],
+        []
+    ),
+    command!(
+        "project-units",
+        "project-units",
+        [],
+        Export,
+        true,
+        true,
+        [
+            "Units kept in the project",
+            "Unidades del proyecto",
+            "Unità del progetto",
+            "Einheiten des Projekts",
+            "Unités du projet",
+            "Unidades do projeto",
+            "项目单位",
+            "プロジェクトの単位"
+        ],
+        [
+            PROJ,
+            arg("--unit", UNIT, Kind::Choice(LENGTH_UNITS)),
+            arg("--decimals", DECIMALS, Kind::Count(0, 12)),
+            arg("--clear", OPTION, Kind::Flag(false)),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "library",
+        "library",
+        [],
+        Export,
+        false,
+        true,
+        [
+            "Check a library of parts",
+            "Comprobar biblioteca de piezas",
+            "Controlla libreria di parti",
+            "Teilebibliothek prüfen",
+            "Vérifier une bibliothèque",
+            "Verificar biblioteca de peças",
+            "检查零件库",
+            "部品ライブラリを検査"
+        ],
+        [need("", FILEIN, Kind::File("phoenixlib"))]
+    ),
+    command!(
+        "sketch-export",
+        "sketch-export",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Export a sketch",
+            "Exportar un croquis",
+            "Esporta uno schizzo",
+            "Skizze ausgeben",
+            "Exporter une esquisse",
+            "Exportar um esboço",
+            "导出草图",
+            "スケッチを出力"
+        ],
+        [
+            SKP,
+            need("--format", FORMAT, Kind::Choice(FLAT)),
+            arg("--height", HEIGHT, Kind::Quantity("mm")),
+            arg("--sketch", SKETCHN, Kind::Text),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-import",
+        "sketch-import",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Import a DXF or SVG drawing",
+            "Importar dibujo DXF o SVG",
+            "Importa disegno DXF o SVG",
+            "DXF- oder SVG-Zeichnung lesen",
+            "Importer un dessin DXF ou SVG",
+            "Importar desenho DXF ou SVG",
+            "导入 DXF 或 SVG",
+            "DXF・SVG を読込"
+        ],
+        [
+            need("", FILEIN, Kind::File("dxf")),
+            OUT,
+            arg("--name", NAME, Kind::Text),
+            arg(
+                "--face",
+                OPTION,
+                Kind::Choice(&["", "front", "back", "left", "right", "top", "bottom"])
+            ),
+            arg(
+                "--unit",
+                UNIT,
+                Kind::Choice(&["", "mm", "cm", "m", "in", "auto"])
+            ),
+            arg("--layers", ELEMENTS, Kind::Text),
+            arg("--list-layers", OPTION, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "revolve",
+        "revolve",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Revolve a sketch",
+            "Revolucionar un croquis",
+            "Rivoluziona uno schizzo",
+            "Skizze rotieren",
+            "Révolution d'une esquisse",
+            "Revolução de um esboço",
+            "旋转草图",
+            "スケッチを回転体に"
+        ],
+        [
+            SKP,
+            need("--axis", AXIS, Kind::Choice(&["x", "y"])),
+            arg("--angle", ANGLE, Kind::Quantity("")),
+            arg("--sketch", SKETCHN, Kind::Text),
+            arg("--material", MATERIAL, Kind::Text),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sweep",
+        "sweep",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Sweep a profile along a path",
+            "Barrer un perfil por un recorrido",
+            "Estrudi lungo un percorso",
+            "Profil entlang Pfad ziehen",
+            "Balayer un profil",
+            "Varrer um perfil",
+            "沿路径扫掠",
+            "経路に沿って掃引"
+        ],
+        [
+            SKP,
+            need("--path", PATHF, Kind::File("phoenixsketch")),
+            arg("--profile-sketch", SKETCHN, Kind::Text),
+            arg("--path-sketch", PATHF, Kind::Text),
+            arg("--material", MATERIAL, Kind::Text),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-info",
+        "sketch-info",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "What a sketch holds",
+            "Contenido de un croquis",
+            "Contenuto di uno schizzo",
+            "Inhalt einer Skizze",
+            "Contenu d'une esquisse",
+            "Conteúdo de um esboço",
+            "草图内容",
+            "スケッチの内容"
+        ],
+        [SKP]
+    ),
+    command!(
+        "sketch-check",
+        "sketch-check",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Check a sketch",
+            "Comprobar un croquis",
+            "Controlla uno schizzo",
+            "Skizze prüfen",
+            "Vérifier une esquisse",
+            "Verificar um esboço",
+            "检查草图",
+            "スケッチを検査"
+        ],
+        [SKP, arg("--sketch", SKETCHN, Kind::Text), TEXT_ON]
+    ),
+    command!(
+        "sketch-points",
+        "sketch-points",
+        [],
+        Sketch,
+        true,
+        false,
+        [
+            "Points from typed coordinates",
+            "Puntos por coordenadas",
+            "Punti da coordinate",
+            "Punkte aus Koordinaten",
+            "Points par coordonnées",
+            "Pontos por coordenadas",
+            "按坐标输入点",
+            "座標入力で点を置く"
+        ],
+        [
+            need("", POINTS, Kind::Several),
+            arg("--start", POSITION, Kind::Text),
+            TEXT_ON
+        ]
+    ),
+    command!(
+        "sketch-chamfer",
+        "sketch-edit",
+        ["--op", "chamfer"],
+        Sketch,
+        false,
+        true,
+        [
+            "Chamfer a corner (file)",
+            "Achaflanar esquina (fichero)",
+            "Smussa angolo (file)",
+            "Ecke fasen (Datei)",
+            "Chanfreiner un coin (fichier)",
+            "Chanfrar canto (ficheiro)",
+            "倒角(文件)",
+            "面取り(ファイル)"
+        ],
+        [
+            SKP,
+            need("--lines", ELEMENTS, Kind::Text),
+            need("--distance", GAP, Kind::Quantity("mm")),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-trim",
+        "sketch-edit",
+        ["--op", "trim"],
+        Sketch,
+        false,
+        true,
+        [
+            "Trim a line (file)",
+            "Recortar línea (fichero)",
+            "Taglia linea (file)",
+            "Linie stutzen (Datei)",
+            "Ajuster une ligne (fichier)",
+            "Aparar linha (ficheiro)",
+            "修剪直线(文件)",
+            "トリム(ファイル)"
+        ],
+        [
+            SKP,
+            need("--line", ELEMENTS, Kind::Text),
+            need("--cutter", ELEMENTS, Kind::Text),
+            arg("--drop", ELEMENTS, Kind::Text),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-extend",
+        "sketch-edit",
+        ["--op", "extend"],
+        Sketch,
+        false,
+        true,
+        [
+            "Extend a line (file)",
+            "Alargar línea (fichero)",
+            "Estendi linea (file)",
+            "Linie verlängern (Datei)",
+            "Prolonger une ligne (fichier)",
+            "Prolongar linha (ficheiro)",
+            "延伸直线(文件)",
+            "延長(ファイル)"
+        ],
+        [
+            SKP,
+            need("--line", ELEMENTS, Kind::Text),
+            need("--to", ELEMENTS, Kind::Text),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-linear",
+        "sketch-edit",
+        ["--op", "linear"],
+        Sketch,
+        false,
+        true,
+        [
+            "Linear pattern (file)",
+            "Patrón lineal (fichero)",
+            "Serie lineare (file)",
+            "Lineares Muster (Datei)",
+            "Répétition linéaire (fichier)",
+            "Padrão linear (ficheiro)",
+            "线性阵列(文件)",
+            "直線パターン(ファイル)"
+        ],
+        [
+            SKP,
+            need("--items", ELEMENTS, Kind::Text),
+            need("--step", GAP, Kind::Text),
+            need("--count", COUNT, Kind::Count(2, 500)),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-circular",
+        "sketch-edit",
+        ["--op", "circular"],
+        Sketch,
+        false,
+        true,
+        [
+            "Circular pattern (file)",
+            "Patrón circular (fichero)",
+            "Serie circolare (file)",
+            "Kreismuster (Datei)",
+            "Répétition circulaire (fichier)",
+            "Padrão circular (ficheiro)",
+            "环形阵列(文件)",
+            "円形パターン(ファイル)"
+        ],
+        [
+            SKP,
+            need("--items", ELEMENTS, Kind::Text),
+            need("--center", CENTER, Kind::Text),
+            need("--count", COUNT, Kind::Count(2, 500)),
+            arg("--step", ANGLE, Kind::Quantity("")),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-offset",
+        "sketch-edit",
+        ["--op", "offset"],
+        Sketch,
+        false,
+        true,
+        [
+            "Offset an outline (file)",
+            "Desfase de contorno (fichero)",
+            "Offset di un contorno (file)",
+            "Kontur versetzen (Datei)",
+            "Décaler un contour (fichier)",
+            "Desviar contorno (ficheiro)",
+            "轮廓偏移(文件)",
+            "オフセット(ファイル)"
+        ],
+        [
+            SKP,
+            need("--items", ELEMENTS, Kind::Text),
+            need("--distance", GAP, Kind::Quantity("mm")),
+            OUT,
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-reference",
+        "sketch-edit",
+        ["--op", "reference"],
+        Sketch,
+        false,
+        true,
+        [
+            "Dimension as reference (file)",
+            "Cota de referencia (fichero)",
+            "Quota di riferimento (file)",
+            "Maß als Referenz (Datei)",
+            "Cote de référence (fichier)",
+            "Cota de referência (ficheiro)",
+            "设为参考尺寸(文件)",
+            "参照寸法にする(ファイル)"
+        ],
+        [SKP, need("--constraint", ELEMENTS, Kind::Text), OUT, OVERW]
+    ),
+    command!(
+        "sketch-driving",
+        "sketch-edit",
+        ["--op", "driving"],
+        Sketch,
+        false,
+        true,
+        [
+            "Dimension that drives (file)",
+            "Cota motriz (fichero)",
+            "Quota guida (file)",
+            "Treibendes Maß (Datei)",
+            "Cote pilotante (fichier)",
+            "Cota motriz (ficheiro)",
+            "设为驱动尺寸(文件)",
+            "駆動寸法にする(ファイル)"
+        ],
+        [SKP, need("--constraint", ELEMENTS, Kind::Text), OUT, OVERW]
+    ),
+    command!(
+        "mesh-info",
+        "mesh-info",
+        [],
+        Mesh,
+        false,
+        true,
+        [
+            "Information about a solid",
+            "Información de un sólido",
+            "Informazioni su un solido",
+            "Angaben zu einem Körper",
+            "Informations sur un solide",
+            "Informações de um sólido",
+            "实体信息",
+            "立体の情報"
+        ],
+        [
+            MESHIN,
+            arg("--density", DENSITY, Kind::Quantity("")),
+            arg("--material", MATERIAL, Kind::Text)
+        ]
+    ),
+    command!(
+        "mesh-check",
+        "mesh-check",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Check and repair a mesh",
+            "Comprobar y reparar malla",
+            "Controlla e ripara mesh",
+            "Netz prüfen und reparieren",
+            "Vérifier et réparer un maillage",
+            "Verificar e reparar malha",
+            "检查与修复网格",
+            "メッシュの検査と修復"
+        ],
+        [MESHIN, arg("--repair", OUTF, Kind::Out), OVERW]
+    ),
+    command!(
+        "mesh-convert",
+        "mesh-convert",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Convert a solid",
+            "Convertir un sólido",
+            "Converti un solido",
+            "Körper umwandeln",
+            "Convertir un solide",
+            "Converter um sólido",
+            "转换实体格式",
+            "形式を変換"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            arg("--ascii", OPTION, Kind::Flag(false)),
+            arg("--colors", OPTION, Kind::Flag(false)),
+            arg("--schema", OPTION, Kind::Choice(&["", "ap203", "ap214"])),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-transform",
+        "mesh-transform",
+        [],
+        Mesh,
+        true,
+        false,
+        [
+            "Scale, turn, mirror, move",
+            "Escalar, girar, reflejar, mover",
+            "Scala, ruota, specchia, sposta",
+            "Skalieren, drehen, spiegeln",
+            "Échelle, rotation, miroir",
+            "Escalar, rodar, espelhar, mover",
+            "缩放、旋转、镜像、移动",
+            "拡大・回転・反転・移動"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            arg("--scale", VALUE, Kind::Text),
+            arg("--rotate", ANGLE, Kind::Text),
+            arg("--about", CENTER, Kind::Text),
+            arg("--mirror", AXIS, Kind::Text),
+            arg("--move", POSITION, Kind::Text),
+            arg("--colors", OPTION, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-pattern-linear",
+        "mesh-pattern",
+        [],
+        Mesh,
+        true,
+        false,
+        [
+            "Repeat in a line",
+            "Repetir en línea",
+            "Ripeti in linea",
+            "In Reihe wiederholen",
+            "Répéter en ligne",
+            "Repetir em linha",
+            "直线复制",
+            "直線に複製"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            need("--linear", COUNT, Kind::Count(2, 500)),
+            need("--step", STEPV, Kind::Text),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-pattern-circular",
+        "mesh-pattern",
+        [],
+        Mesh,
+        true,
+        false,
+        [
+            "Repeat round an axis",
+            "Repetir alrededor de un eje",
+            "Ripeti intorno a un asse",
+            "Um Achse wiederholen",
+            "Répéter autour d'un axe",
+            "Repetir em torno de um eixo",
+            "环形复制",
+            "軸まわりに複製"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            need("--circular", COUNT, Kind::Count(2, 500)),
+            need("--axis", AXIS, Kind::Choice(AXES)),
+            arg("--center", CENTER, Kind::Text),
+            arg("--angle", ANGLE, Kind::Quantity("")),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-slice",
+        "mesh-slice",
+        [],
+        Mesh,
+        true,
+        false,
+        [
+            "Cut a section",
+            "Sacar una sección",
+            "Ricava una sezione",
+            "Schnitt erzeugen",
+            "Tirer une coupe",
+            "Obter uma secção",
+            "截取剖面",
+            "断面を作る"
+        ],
+        [
+            MESHIN,
+            need("--axis", AXIS, Kind::Choice(AXES)),
+            need("--at", POSITION, Kind::Quantity("mm")),
+            arg("--svg", OUTF, Kind::Out),
+            arg("--csv", OPTION, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-clip",
+        "mesh-clip",
+        [],
+        Mesh,
+        true,
+        false,
+        [
+            "Clip by a plane or a box",
+            "Recortar por plano o caja",
+            "Taglia con piano o box",
+            "Mit Ebene oder Box beschneiden",
+            "Découper par plan ou boîte",
+            "Recortar por plano ou caixa",
+            "按平面或盒裁剪",
+            "平面や箱で切り取る"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            arg("--axis", AXIS, Kind::Choice(&["", "x", "y", "z"])),
+            arg("--at", POSITION, Kind::Quantity("mm")),
+            arg("--keep", OPTION, Kind::Choice(&["", "above", "below"])),
+            arg("--box", LIMIT, Kind::Text),
+            OVERW
+        ]
+    ),
+    command!(
+        "history-check",
+        "history-check",
+        [],
+        History,
+        true,
+        true,
+        [
+            "Check the history of features",
+            "Comprobar el historial",
+            "Controlla la cronologia",
+            "Historie prüfen",
+            "Vérifier l'historique",
+            "Verificar o histórico",
+            "检查特征历史",
+            "フィーチャー履歴を検査"
+        ],
+        [
+            PROJ,
+            TEXT_ON,
+            arg("--glb", OUTF, Kind::Out),
+            arg("--stl", OUTF, Kind::Out),
+            arg("--export", OUTF, Kind::Out),
+            OVERW
+        ]
+    ),
+    command!(
+        "history-graph",
+        "history-graph",
+        [],
+        History,
+        true,
+        true,
+        [
+            "Graph of dependencies",
+            "Grafo de dependencias",
+            "Grafo delle dipendenze",
+            "Abhängigkeitsgraph",
+            "Graphe des dépendances",
+            "Grafo de dependências",
+            "依赖关系图",
+            "依存関係のグラフ"
+        ],
+        [PROJ]
+    ),
+    command!(
+        "history-measure",
+        "history-measure",
+        [],
+        History,
+        true,
+        true,
+        [
+            "Volume, surface, thinnest wall",
+            "Volumen, superficie, pared mínima",
+            "Volume, superficie, parete minima",
+            "Volumen, Fläche, dünnste Wand",
+            "Volume, surface, paroi minimale",
+            "Volume, superfície, parede mínima",
+            "体积、面积、最薄壁",
+            "体積・表面積・最小肉厚"
+        ],
+        [
+            PROJ,
+            TEXT_ON,
+            arg("--min-wall", LIMIT, Kind::Quantity("mm")),
+            arg("--section", POSITION, Kind::Text)
+        ]
+    ),
+    command!(
+        "drawing-check",
+        "drawing-check",
+        [],
+        History,
+        true,
+        true,
+        [
+            "Check the drawing sheet",
+            "Comprobar el plano",
+            "Controlla la tavola",
+            "Zeichnungsblatt prüfen",
+            "Vérifier la mise en plan",
+            "Verificar a folha",
+            "检查图纸",
+            "図面を検査"
+        ],
+        [PROJ, TEXT_ON]
+    ),
+    command!(
+        "drawing-export",
+        "drawing-export",
+        [],
+        History,
+        true,
+        true,
+        [
+            "Export the drawing sheet",
+            "Exportar el plano",
+            "Esporta la tavola",
+            "Zeichnungsblatt ausgeben",
+            "Exporter la mise en plan",
+            "Exportar a folha",
+            "导出图纸",
+            "図面を出力"
+        ],
+        [
+            PROJ,
+            MESHOUT,
+            arg(
+                "--format",
+                FORMAT,
+                Kind::Choice(&["", "svg", "pdf", "dxf", "bom"])
+            ),
+            arg("--create", OPTION, Kind::Flag(false)),
+            arg("--sheet", NAME, Kind::Text),
+            arg("--portrait", OPTION, Kind::Flag(false)),
+            arg("--scale", VALUE, Kind::Text),
+            arg("--force", OPTION, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "eh3d-info",
+        "eh3d-info",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "What the suite file holds",
+            "Contenido del fichero de la suite",
+            "Contenuto del file della suite",
+            "Inhalt der Suite-Datei",
+            "Contenu du fichier de la suite",
+            "Conteúdo do ficheiro da suite",
+            "套件文件内容",
+            "スイートファイルの内容"
+        ],
+        [SUITEF, TEXT_ON, arg("--key", KEY, Kind::File("pub"))]
+    ),
+    command!(
+        "eh3d-save",
+        "eh3d-save",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Put the project in a suite file",
+            "Guardar en fichero de la suite",
+            "Salva nel file della suite",
+            "In Suite-Datei speichern",
+            "Mettre dans un fichier suite",
+            "Guardar no ficheiro da suite",
+            "存入套件文件",
+            "スイートファイルに保存"
+        ],
+        [
+            PROJ,
+            MESHOUT,
+            arg("--seal", NAME, Kind::Text),
+            arg("--backup", OPTION, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "eh3d-open",
+        "eh3d-open",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Take the project out",
+            "Extraer el proyecto",
+            "Estrai il progetto",
+            "Projekt herausholen",
+            "Extraire le projet",
+            "Extrair o projeto",
+            "提取项目",
+            "プロジェクトを取り出す"
+        ],
+        [SUITEF, need("--out", OUTF, Kind::Out), OVERW]
+    ),
+    command!(
+        "eh3d-new",
+        "eh3d-new",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Box round the board",
+            "Caja alrededor de la placa",
+            "Scatola intorno alla scheda",
+            "Gehäuse um die Platine",
+            "Boîtier autour de la carte",
+            "Caixa em redor da placa",
+            "围绕电路板建盒",
+            "基板に合わせた箱"
+        ],
+        [
+            SUITEF,
+            arg("--gap", GAP, Kind::Quantity("mm")),
+            arg("--headroom", HEIGHT, Kind::Quantity("mm")),
+            arg("--post-height", HEIGHT, Kind::Quantity("mm")),
+            arg(
+                "--screw",
+                DIAMETER,
+                Kind::Choice(&["", "M2", "M2.5", "M3", "M4", "M5", "M6", "M8"])
+            ),
+            arg(
+                "--kind",
+                KINDW,
+                Kind::Choice(&["", "insert", "self-tapping"])
+            ),
+            OVERW
+        ]
+    ),
+    command!(
+        "eh3d-board",
+        "eh3d-board",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Take the board again",
+            "Volver a tomar la placa",
+            "Riprendi la scheda",
+            "Platine neu übernehmen",
+            "Reprendre la carte",
+            "Voltar a ler a placa",
+            "重新读取电路板",
+            "基板を取り込み直す"
+        ],
+        [SUITEF]
+    ),
+    command!(
+        "eh3d-check",
+        "eh3d-check",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Check box against board",
+            "Comprobar caja y placa",
+            "Controlla scatola e scheda",
+            "Gehäuse gegen Platine prüfen",
+            "Vérifier boîtier et carte",
+            "Verificar caixa e placa",
+            "检查盒与板",
+            "箱と基板を照合"
+        ],
+        [SUITEF, arg("--clearance", CLEARANCE, Kind::Quantity("mm"))]
+    ),
+    command!(
+        "eh3d-openings",
+        "eh3d-openings",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Openings for the connectors",
+            "Aberturas para conectores",
+            "Aperture per i connettori",
+            "Öffnungen für Stecker",
+            "Ouvertures des connecteurs",
+            "Aberturas para conectores",
+            "接口开孔",
+            "コネクタの開口"
+        ],
+        [
+            SUITEF,
+            arg("--clearance", CLEARANCE, Kind::Quantity("mm")),
+            arg("--apply", OPTION, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "eh3d-publish",
+        "eh3d-publish",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Hand the box back",
+            "Entregar la caja",
+            "Consegna la scatola",
+            "Gehäuse zurückgeben",
+            "Rendre le boîtier",
+            "Entregar a caixa",
+            "发布盒体",
+            "箱を引き渡す"
+        ],
+        [
+            SUITEF,
+            arg("--sheet-width", SHEETW, Kind::Quantity("mm")),
+            arg("--gap", GAP, Kind::Quantity("mm"))
+        ]
+    ),
+    command!(
+        "eh3d-import",
+        "eh3d-import",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Keep a file of another program",
+            "Guardar fichero de otro programa",
+            "Conserva file di un altro programma",
+            "Fremddatei aufnehmen",
+            "Garder un fichier externe",
+            "Guardar ficheiro externo",
+            "保留外部文件",
+            "他形式のファイルを保管"
+        ],
+        [SUITEF, need("", SECOND, Kind::File("step"))]
+    ),
+    command!(
+        "eh3d-meta",
+        "eh3d-meta",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Title and description",
+            "Título y descripción",
+            "Titolo e descrizione",
+            "Titel und Beschreibung",
+            "Titre et description",
+            "Título e descrição",
+            "标题与说明",
+            "タイトルと説明"
+        ],
+        [
+            SUITEF,
+            arg("--title", TITLEW, Kind::Text),
+            arg("--description", DESCRIPTION, Kind::Text)
+        ]
+    ),
+    command!(
+        "eh3d-sign",
+        "eh3d-sign",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Sign the suite file",
+            "Firmar el fichero de la suite",
+            "Firma il file della suite",
+            "Suite-Datei signieren",
+            "Signer le fichier de la suite",
+            "Assinar o ficheiro da suite",
+            "签名套件文件",
+            "スイートファイルに署名"
+        ],
+        [
+            SUITEF,
+            need("--key", KEY, Kind::File("key")),
+            arg("--branch", NAME, Kind::Text),
+            arg("--project", OPTION, Kind::Flag(false)),
+            KEYPASS,
+            arg("--replace-signature", OPTION, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "eh3d-keygen",
+        "eh3d-keygen",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Make a signing key",
+            "Crear clave de firma",
+            "Crea chiave di firma",
+            "Signaturschlüssel erzeugen",
+            "Créer une clé de signature",
+            "Criar chave de assinatura",
+            "生成签名密钥",
+            "署名鍵を作成"
+        ],
+        [need("--out", OUTF, Kind::Out), KEYPASS]
+    ),
+    command!(
+        "server-status",
+        "server-status",
+        [],
+        Server,
+        true,
+        true,
+        [
+            "State of the server",
+            "Estado del servidor",
+            "Stato del server",
+            "Zustand des Servers",
+            "État du serveur",
+            "Estado do servidor",
+            "服务器状态",
+            "サーバーの状態"
+        ],
+        [arg("--metrics", OPTION, Kind::Flag(false))]
+    ),
+    command!(
+        "server-list",
+        "server-list",
+        [],
+        Server,
+        true,
+        true,
+        [
+            "Projects on the server",
+            "Proyectos del servidor",
+            "Progetti sul server",
+            "Projekte auf dem Server",
+            "Projets du serveur",
+            "Projetos no servidor",
+            "服务器上的项目",
+            "サーバーのプロジェクト"
+        ],
+        [arg("", NAME, Kind::Text), USERA, PASS]
+    ),
+    command!(
+        "server-save",
+        "server-save",
+        [],
+        Server,
+        true,
+        true,
+        [
+            "Save on the server",
+            "Guardar en el servidor",
+            "Salva sul server",
+            "Auf dem Server speichern",
+            "Enregistrer sur le serveur",
+            "Guardar no servidor",
+            "保存到服务器",
+            "サーバーに保存"
+        ],
+        [
+            PROJ,
+            arg("--name", NAME, Kind::Text),
+            arg("--comment", COMMENT, Kind::Text),
+            USERA,
+            PASS
+        ]
+    ),
+    command!(
+        "server-load",
+        "server-load",
+        [],
+        Server,
+        true,
+        true,
+        [
+            "Load from the server",
+            "Cargar del servidor",
+            "Carica dal server",
+            "Vom Server laden",
+            "Charger depuis le serveur",
+            "Carregar do servidor",
+            "从服务器载入",
+            "サーバーから読込"
+        ],
+        [
+            need("", NAME, Kind::Text),
+            need("--out", OUTF, Kind::Out),
+            OVERW,
+            USERA,
+            PASS
+        ]
+    ),
+    command!(
+        "server-report",
+        "server-report",
+        [],
+        Server,
+        true,
+        true,
+        [
+            "Send a report",
+            "Enviar un informe",
+            "Invia un rapporto",
+            "Bericht senden",
+            "Envoyer un rapport",
+            "Enviar um relatório",
+            "发送报告",
+            "レポートを送信"
+        ],
+        [
+            need("", NAME, Kind::Text),
+            need("--from", FILEIN, Kind::File("")),
+            arg("--report", NAME, Kind::Text),
+            arg("--comment", COMMENT, Kind::Text),
+            USERA,
+            PASS
+        ]
+    ),
+    command!(
+        "server-check",
+        "server-check",
+        [],
+        Server,
+        true,
+        true,
+        [
+            "Check on the CAD station",
+            "Comprobar en la estación CAD",
+            "Controlla sulla stazione CAD",
+            "Auf der CAD-Station prüfen",
+            "Vérifier sur la station CAO",
+            "Verificar na estação CAD",
+            "在 CAD 工位检查",
+            "CADステーションで検査"
+        ],
+        [
+            PROJ,
+            arg("--name", NAME, Kind::Text),
+            arg("--kind", KINDW, Kind::Choice(&["check", "report"])),
+            USERA,
+            PASS
+        ]
+    ),
+    command!(
+        "server-contract",
+        "server-contract",
+        [],
+        Server,
+        false,
+        true,
+        [
+            "What the server would read",
+            "Lo que leería el servidor",
+            "Cosa leggerebbe il server",
+            "Was der Server liest",
+            "Ce que lirait le serveur",
+            "O que o servidor leria",
+            "服务器读取的内容",
+            "サーバーが読む内容"
+        ],
+        [PROJ, arg("--name", NAME, Kind::Text)]
+    ),
+    command!(
+        "convert",
+        "convert",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Convert units and angles",
+            "Convertir unidades y ángulos",
+            "Converti unità e angoli",
+            "Einheiten und Winkel umrechnen",
+            "Convertir unités et angles",
+            "Converter unidades e ângulos",
+            "单位与角度换算",
+            "単位・角度の換算"
+        ],
+        [
+            need("", VALUE, Kind::Text),
+            arg(
+                "--to",
+                UNIT,
+                Kind::Choice(&["", "nm", "um", "mm", "cm", "m", "in", "mil", "deg", "dms"])
+            ),
+            arg("--decimals", DECIMALS, Kind::Count(0, 12)),
+            arg(
+                "--fraction",
+                OPTION,
+                Kind::Choice(&["", "1", "2", "4", "8", "16", "32", "64", "128"])
+            )
+        ]
+    ),
+    command!(
+        "bolt-circle",
+        "bolt-circle",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Bolt circle",
+            "Círculo de taladros",
+            "Cerchio di fori",
+            "Lochkreis",
+            "Cercle de perçage",
+            "Círculo de furos",
+            "螺栓圆",
+            "ボルト円"
+        ],
+        [
+            need("--count", COUNT, Kind::Count(1, 360)),
+            need("--diameter", DIAMETER, Kind::Quantity("mm")),
+            arg("--start", ANGLE, Kind::Quantity("")),
+            arg("--center", CENTER, Kind::Text),
+            TEXT_ON
+        ]
+    ),
+    command!(
+        "iso-fit",
+        "iso-fit",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "ISO tolerances and fits",
+            "Tolerancias y ajustes ISO",
+            "Tolleranze e accoppiamenti ISO",
+            "ISO-Toleranzen und Passungen",
+            "Tolérances et ajustements ISO",
+            "Tolerâncias e ajustamentos ISO",
+            "ISO 公差与配合",
+            "ISO 公差とはめあい"
+        ],
+        [
+            need("", DIAMETER, Kind::Quantity("")),
+            need("", KINDW, Kind::Text),
+            arg("--table", FILEIN, Kind::File("csv")),
+            arg("--csv", OPTION, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "measure",
+        "measure",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Measure between typed points",
+            "Medir entre puntos escritos",
+            "Misura tra punti digitati",
+            "Zwischen Punkten messen",
+            "Mesurer entre points saisis",
+            "Medir entre pontos escritos",
+            "测量输入的点",
+            "入力した点を測定"
+        ],
+        [
+            need("", KINDW, Kind::Choice(&["distance", "angle"])),
+            need("", POINTS, Kind::Several)
+        ]
+    ),
+    command!(
+        "config-diff",
+        "config-diff",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Compare a settings file",
+            "Comparar fichero de ajustes",
+            "Confronta file impostazioni",
+            "Einstellungsdatei vergleichen",
+            "Comparer un fichier de réglages",
+            "Comparar ficheiro de definições",
+            "比较设置文件",
+            "設定ファイルを比較"
+        ],
+        [need("", FILEIN, Kind::File("cfg")), TEXT_ON]
+    ),
+];
+
+/// The command with an id.
+pub fn command(id: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.id == id)
+}
+
+/// What a form starts with: the switches and the choices a command cannot do without.
+pub fn blank(command: &Command) -> Vec<String> {
+    command
+        .args
+        .iter()
+        .map(|a| match a.kind {
+            Kind::Flag(true) => "on".to_string(),
+            Kind::Choice(values) if a.required => values.first().copied().unwrap_or("").to_string(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+/// A line of arguments ready to run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Line {
+    /// The arguments after the name of the program.
+    pub args: Vec<String>,
+    /// The password of the server, for the environment.
+    pub server_password: Option<String>,
+    /// The password of a key, for the standard input.
+    pub key_password: Option<String>,
+}
+
+/// The line of a filled form. The error is the place of the first field that is needed and empty.
+pub fn line(
+    command: &Command,
+    values: &[String],
+    lang: &str,
+    config: Option<&str>,
+) -> Result<Line, usize> {
+    let mut out = Line::default();
+    out.args.push(command.name.to_string());
+    out.args
+        .extend(command.fixed.iter().map(|s| (*s).to_string()));
+    for (i, a) in command.args.iter().enumerate() {
+        let value = values.get(i).map_or("", |v| v.trim());
+        if value.is_empty() {
+            if a.required {
+                return Err(i);
+            }
+            continue;
+        }
+        let option = !a.flag.is_empty();
+        match a.kind {
+            Kind::Flag(_) => {
+                if value == "on" {
+                    out.args.push(a.flag.to_string());
+                }
+            }
+            Kind::ServerPassword => out.server_password = Some(value.to_string()),
+            Kind::KeyPassword => {
+                out.args.push(a.flag.to_string());
+                out.key_password = Some(value.to_string());
+            }
+            Kind::Several => out
+                .args
+                .extend(value.split_whitespace().map(str::to_string)),
+            _ => {
+                if option {
+                    out.args.push(a.flag.to_string());
+                }
+                out.args.push(value.to_string());
+            }
+        }
+    }
+    if command.lang {
+        out.args.extend(["--lang".to_string(), lang.to_string()]);
+    }
+    if let (true, Some(path)) = (command.config, config) {
+        out.args.extend(["--config".to_string(), path.to_string()]);
+    }
+    Ok(out)
+}
+
+/// The functions that do not exist yet, in the order of `docs/NOT_YET.md`: they are shown off in the window.
+pub const NOT_YET: &[Words] = &[
+    [
+        "General geometry kernel and free surfaces",
+        "Núcleo geométrico general y superficies libres",
+        "Kernel geometrico generale e superfici libere",
+        "Allgemeiner Geometriekern und Freiformflächen",
+        "Noyau géométrique général et surfaces libres",
+        "Núcleo geométrico geral e superfícies livres",
+        "通用几何内核与自由曲面",
+        "汎用形状カーネルと自由曲面",
+    ],
+    [
+        "Booleans between any solids",
+        "Booleanas entre sólidos cualesquiera",
+        "Booleane tra solidi qualsiasi",
+        "Boolesche Operationen beliebiger Körper",
+        "Booléennes entre solides quelconques",
+        "Booleanas entre quaisquer sólidos",
+        "任意实体布尔运算",
+        "任意の立体のブーリアン",
+    ],
+    [
+        "Embedded scripting",
+        "Guiones integrados",
+        "Script integrati",
+        "Eingebaute Skripte",
+        "Scripts intégrés",
+        "Guiões integrados",
+        "内置脚本",
+        "組み込みスクリプト",
+    ],
+    [
+        "glTF with colours and materials",
+        "glTF con colores y materiales",
+        "glTF con colori e materiali",
+        "glTF mit Farben und Materialien",
+        "glTF avec couleurs et matériaux",
+        "glTF com cores e materiais",
+        "带颜色材质的 glTF",
+        "色と材質付き glTF",
+    ],
+    [
+        "Broken sections, welding and roughness symbols",
+        "Secciones quebradas, soldadura y rugosidad",
+        "Sezioni spezzate, saldature e rugosità",
+        "Stufenschnitte, Schweiß- und Rauheitszeichen",
+        "Coupes brisées, soudures et rugosité",
+        "Cortes quebrados, soldadura e rugosidade",
+        "转折剖面、焊接与粗糙度符号",
+        "折れ断面・溶接・粗さ記号",
+    ],
+    [
+        "Finite elements and fluid flow",
+        "Elementos finitos y fluidos",
+        "Elementi finiti e fluidodinamica",
+        "FEM und Strömung",
+        "Éléments finis et fluides",
+        "Elementos finitos e fluidos",
+        "有限元与流体",
+        "有限要素・流体解析",
+    ],
+    [
+        "Functions of your own in formulas",
+        "Funciones propias en las fórmulas",
+        "Funzioni proprie nelle formule",
+        "Eigene Funktionen in Formeln",
+        "Fonctions personnelles dans les formules",
+        "Funções próprias nas fórmulas",
+        "公式中的自定义函数",
+        "数式の独自関数",
+    ],
+    [
+        "Ribs, gussets and other supports",
+        "Nervios, cartelas y otros soportes",
+        "Nervature e altri supporti",
+        "Rippen und weitere Stützen",
+        "Nervures et autres supports",
+        "Nervuras e outros apoios",
+        "加强筋与其他支撑",
+        "リブと支持形状",
+    ],
+    [
+        "Posts that follow the board",
+        "Postes que siguen a la placa",
+        "Colonnine che seguono la scheda",
+        "Dome folgen der Platine",
+        "Plots qui suivent la carte",
+        "Pilares que seguem a placa",
+        "随板移动的支柱",
+        "基板に追従するボス",
+    ],
+    [
+        "Snaps and tabs for the lid",
+        "Clips y pestañas para la tapa",
+        "Scatti e linguette per il coperchio",
+        "Schnapphaken für den Deckel",
+        "Clips et languettes du couvercle",
+        "Encaixes e patilhas para a tampa",
+        "盖子卡扣",
+        "ふたのスナップ",
+    ],
+    [
+        "Tapered, symmetric or partial extrusion",
+        "Extrusión cónica, simétrica o parcial",
+        "Estrusione conica, simmetrica o parziale",
+        "Konische, symmetrische, teilweise Extrusion",
+        "Extrusion conique, symétrique ou partielle",
+        "Extrusão cónica, simétrica ou parcial",
+        "锥形、对称或部分拉伸",
+        "テーパー・対称・部分押し出し",
+    ],
+    [
+        "Sketch on an offset plane or a feature face",
+        "Croquis en plano desfasado o cara",
+        "Schizzo su piano sfalsato o faccia",
+        "Skizze auf versetzter Ebene oder Fläche",
+        "Esquisse sur plan décalé ou face",
+        "Esboço em plano desviado ou face",
+        "偏置平面或特征面上草图",
+        "オフセット面へのスケッチ",
+    ],
+    [
+        "Several sketches shown together",
+        "Varios croquis a la vez",
+        "Più schizzi insieme",
+        "Mehrere Skizzen zugleich",
+        "Plusieurs esquisses ensemble",
+        "Vários esboços em simultâneo",
+        "同时显示多个草图",
+        "複数スケッチの同時表示",
+    ],
+    [
+        "Mates between faces and moving joints",
+        "Uniones entre caras y articulaciones",
+        "Vincoli tra facce e giunti mobili",
+        "Flächenverknüpfungen und Gelenke",
+        "Contraintes entre faces et liaisons",
+        "Uniões entre faces e juntas",
+        "面配合与运动副",
+        "面の合致と可動ジョイント",
+    ],
+    [
+        "Pin, louvred or tapered fins",
+        "Aletas de espiga, rejilla o cónicas",
+        "Alette a perno o rastremate",
+        "Stift- und konische Rippen",
+        "Ailettes picots ou effilées",
+        "Alhetas em pino ou cónicas",
+        "针状与锥形散热片",
+        "ピン・テーパーフィン",
+    ],
+    [
+        "Centre of mass with fins",
+        "Centro de masas con aletas",
+        "Baricentro con alette",
+        "Schwerpunkt mit Rippen",
+        "Centre de gravité avec ailettes",
+        "Centro de massa com alhetas",
+        "含散热片的质心",
+        "フィンを含む重心",
+    ],
+    [
+        "Several boards in one box",
+        "Varias placas en una caja",
+        "Più schede in una scatola",
+        "Mehrere Platinen im Gehäuse",
+        "Plusieurs cartes dans un boîtier",
+        "Várias placas numa caixa",
+        "一盒多板",
+        "1つの箱に複数基板",
+    ],
+    [
+        "Rounded edges of lid and floor",
+        "Aristas redondeadas de tapa y suelo",
+        "Spigoli raccordati di coperchio e fondo",
+        "Verrundete Deckel- und Bodenkanten",
+        "Arêtes arrondies du couvercle et du fond",
+        "Arestas arredondadas da tampa e do fundo",
+        "盖与底的圆角棱边",
+        "ふたと底の角丸",
+    ],
+    [
+        "T-slot, tube and angle profiles, nuts and washers",
+        "Perfiles en T, tubo y ángulo, tuercas y arandelas",
+        "Profili a T, tubi, dadi e rondelle",
+        "T-Nut-, Rohr- und Winkelprofile, Muttern",
+        "Profilés, tubes, écrous et rondelles",
+        "Perfis em T, tubo, porcas e anilhas",
+        "T 型材、管材、螺母垫圈",
+        "Tスロット材・管・ナット",
+    ],
+    [
+        "Threads and holes in profiles",
+        "Roscas y taladros en perfiles",
+        "Filetti e fori nei profili",
+        "Gewinde und Bohrungen in Profilen",
+        "Filetages et trous dans les profilés",
+        "Roscas e furos em perfis",
+        "型材螺纹与孔",
+        "ねじと型材の穴",
+    ],
+    [
+        "Exact shared volume and true screw heads",
+        "Volumen común exacto y cabezas reales",
+        "Volume comune esatto e teste reali",
+        "Exaktes Schnittvolumen, echte Köpfe",
+        "Volume commun exact et vraies têtes",
+        "Volume comum exato e cabeças reais",
+        "精确干涉体积与真实螺钉头",
+        "正確な干渉体積と頭形状",
+    ],
+    [
+        "Curved faces of placed parts in STEP",
+        "Caras curvas de piezas en STEP",
+        "Facce curve delle parti in STEP",
+        "Gekrümmte Teileflächen im STEP",
+        "Faces courbes des pièces en STEP",
+        "Faces curvas das peças em STEP",
+        "STEP 中零件曲面",
+        "STEP の部品曲面",
+    ],
+    [
+        "Library inside the project and library editor",
+        "Biblioteca en el proyecto y su editor",
+        "Libreria nel progetto ed editor",
+        "Bibliothek im Projekt und Editor",
+        "Bibliothèque dans le projet et éditeur",
+        "Biblioteca no projeto e editor",
+        "项目内零件库与编辑器",
+        "プロジェクト内ライブラリと編集",
+    ],
+    [
+        "Exact moments of rounded edges",
+        "Momentos exactos de aristas tratadas",
+        "Momenti esatti degli spigoli",
+        "Exakte Momente verrundeter Kanten",
+        "Moments exacts des arêtes traitées",
+        "Momentos exatos de arestas",
+        "圆角棱边的精确惯量",
+        "角丸の正確なモーメント",
+    ],
+    [
+        "Self-intersection test and exact union",
+        "Prueba de autointersección y unión exacta",
+        "Test di autointersezione e unione esatta",
+        "Selbstschnittprüfung, exakte Vereinigung",
+        "Auto-intersection et union exacte",
+        "Teste de autointerseção e união exata",
+        "自相交检查与精确并集",
+        "自己交差検査と正確な和",
+    ],
+    [
+        "Section in a view and PDF in the drawings",
+        "Sección en vista y PDF en planos",
+        "Sezione in vista e PDF nei disegni",
+        "Schnitt in Ansicht und PDF",
+        "Coupe dans une vue et PDF",
+        "Corte numa vista e PDF",
+        "视图剖面与 PDF 图纸",
+        "ビュー内断面と PDF",
+    ],
+    [
+        "3D sweep paths and arcs at corners",
+        "Recorridos 3D y esquinas en arco",
+        "Percorsi 3D e angoli ad arco",
+        "3D-Pfade und Bogenecken",
+        "Chemins 3D et coins en arc",
+        "Percursos 3D e cantos em arco",
+        "三维扫掠路径与圆弧角",
+        "3次元経路と円弧コーナー",
+    ],
+    [
+        "Turn about a line of the sketch",
+        "Revolución sobre una línea del croquis",
+        "Rivoluzione attorno a una linea",
+        "Rotation um eine Skizzenlinie",
+        "Révolution autour d'une ligne",
+        "Revolução em torno de uma linha",
+        "绕草图直线旋转",
+        "スケッチ線を軸に回転",
+    ],
+    [
+        "Offset of arcs and associative patterns",
+        "Desfase de arcos y patrones asociativos",
+        "Offset di archi e serie associative",
+        "Bogenversatz und assoziative Muster",
+        "Décalage d'arcs et motifs associatifs",
+        "Desvio de arcos e padrões associativos",
+        "圆弧偏移与关联阵列",
+        "円弧オフセットと連動パターン",
+    ],
+    [
+        "More kinds of STEP surfaces",
+        "Más superficies de STEP",
+        "Altre superfici STEP",
+        "Weitere STEP-Flächen",
+        "Autres surfaces STEP",
+        "Mais superfícies STEP",
+        "更多 STEP 曲面类型",
+        "STEP 曲面の追加対応",
+    ],
+    [
+        "Colours of PLY, OFF and mapped items",
+        "Colores de PLY, OFF y elementos mapeados",
+        "Colori di PLY, OFF ed elementi mappati",
+        "Farben von PLY, OFF und Abbildungen",
+        "Couleurs PLY, OFF et éléments liés",
+        "Cores de PLY, OFF e itens mapeados",
+        "PLY、OFF 颜色与映射项",
+        "PLY・OFF の色と参照",
+    ],
+    [
+        "Editing lock and login window of the server",
+        "Bloqueo de edición y ventana de acceso",
+        "Blocco modifica e finestra di accesso",
+        "Bearbeitungssperre und Anmeldefenster",
+        "Verrou d'édition et fenêtre de connexion",
+        "Bloqueio de edição e janela de entrada",
+        "服务器编辑锁与登录窗口",
+        "編集ロックとログイン画面",
+    ],
+    [
+        "Union and difference of two meshes",
+        "Unión y diferencia de dos mallas",
+        "Unione e differenza di due mesh",
+        "Vereinigung und Differenz zweier Netze",
+        "Union et différence de deux maillages",
+        "União e diferença de duas malhas",
+        "两网格并差运算",
+        "2メッシュの和・差",
+    ],
+    [
+        "All ISO limits and sizes over 500 mm",
+        "Todos los límites ISO y más de 500 mm",
+        "Tutti i limiti ISO e oltre 500 mm",
+        "Alle ISO-Grenzen und über 500 mm",
+        "Toutes les limites ISO et plus de 500 mm",
+        "Todos os limites ISO e acima de 500 mm",
+        "全部 ISO 限值与超 500 mm",
+        "全公差域と500 mm超",
+    ],
+    [
+        "3MF extensions, ZIP64 and compressed STEP",
+        "Extensiones 3MF, ZIP64 y STEP comprimido",
+        "Estensioni 3MF, ZIP64 e STEP compresso",
+        "3MF-Erweiterungen, ZIP64, STEPZ",
+        "Extensions 3MF, ZIP64 et STEP compressé",
+        "Extensões 3MF, ZIP64 e STEP comprimido",
+        "3MF 扩展、ZIP64 与压缩 STEP",
+        "3MF拡張・ZIP64・圧縮STEP",
+    ],
+    [
+        "IGES and JT files",
+        "Ficheros IGES y JT",
+        "File IGES e JT",
+        "IGES- und JT-Dateien",
+        "Fichiers IGES et JT",
+        "Ficheiros IGES e JT",
+        "IGES 与 JT 文件",
+        "IGES・JT ファイル",
+    ],
+    [
+        "Colours, widths and text of SVG drawings",
+        "Colores, grosores y texto de SVG",
+        "Colori, spessori e testo SVG",
+        "Farben, Strichstärken, Text aus SVG",
+        "Couleurs, épaisseurs et texte SVG",
+        "Cores, espessuras e texto SVG",
+        "SVG 颜色、线宽与文字",
+        "SVG の色・線幅・文字",
+    ],
+    [
+        "Exact inertia of prisms and free rotations",
+        "Inercia exacta y giros libres",
+        "Inerzia esatta e rotazioni libere",
+        "Exakte Trägheit und freie Drehungen",
+        "Inertie exacte et rotations libres",
+        "Inércia exata e rotações livres",
+        "精确惯量与任意旋转",
+        "正確な慣性と任意回転",
+    ],
+    [
+        "Round offset of a solid",
+        "Desfase redondeado de un sólido",
+        "Offset arrotondato di un solido",
+        "Runder Körperversatz",
+        "Décalage arrondi d'un solide",
+        "Desvio arredondado de um sólido",
+        "实体圆角偏置",
+        "立体の丸めオフセット",
+    ],
+    [
+        "Finger joints and kerf in flat faces",
+        "Ensambles dentados y sangría en paneles",
+        "Incastri e kerf nei pannelli",
+        "Fingerzinken und Schnittfuge",
+        "Assemblages à entailles et trait de coupe",
+        "Encaixes dentados e fenda de corte",
+        "指接榫与切缝补偿",
+        "あられ組みと切り代",
+    ],
+    [
+        "True shape of the board parts",
+        "Forma real de los componentes",
+        "Forma reale dei componenti",
+        "Echte Form der Bauteile",
+        "Forme réelle des composants",
+        "Forma real dos componentes",
+        "元件真实外形",
+        "部品の実形状",
+    ],
+    [
+        "Encryption of a branch",
+        "Cifrado de una rama",
+        "Cifratura di un ramo",
+        "Verschlüsselung eines Zweigs",
+        "Chiffrement d'une branche",
+        "Cifra de um ramo",
+        "分支加密",
+        "ブランチの暗号化",
+    ],
+    [
+        "Grid of variants edited in the window",
+        "Rejilla de variantes editable",
+        "Griglia di varianti modificabile",
+        "Variantentabelle im Fenster bearbeiten",
+        "Grille de variantes modifiable",
+        "Grelha de variantes editável",
+        "窗口内编辑变型表",
+        "画面上のバリエーション表編集",
+    ],
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_of_the_help_has_its_form_and_no_form_is_of_a_command_that_is_not_there() {
+        let help = include_str!("main.rs");
+        let start = help.find("const HELP").unwrap_or(0);
+        let named: Vec<&str> = help[start..]
+            .lines()
+            .take_while(|l| !l.starts_with("--open FILE"))
+            .filter_map(|l| l.strip_prefix("  eh3d-phoenix-cad "))
+            .filter_map(|l| l.split_whitespace().next())
+            .filter(|w| !w.starts_with('[') && *w != "gui" && *w != "config")
+            .collect();
+        assert!(named.len() > 50, "{named:?}");
+        for name in &named {
+            assert!(
+                COMMANDS.iter().any(|c| c.name == *name),
+                "no form for {name}"
+            );
+        }
+        for c in COMMANDS {
+            assert!(named.contains(&c.name), "{} is not in the help", c.name);
+            assert_eq!(
+                COMMANDS.iter().filter(|x| x.id == c.id).count(),
+                1,
+                "{}",
+                c.id
+            );
+            assert!(c.title.iter().all(|w| !w.is_empty()), "{}", c.id);
+        }
+        assert!(NOT_YET.iter().all(|w| w.iter().all(|s| !s.is_empty())));
+    }
+
+    #[test]
+    fn a_line_has_what_was_filled_in_and_asks_for_what_is_missing() {
+        let Some(c) = command("export") else {
+            panic!("export");
+        };
+        let mut values = blank(c);
+        assert_eq!(line(c, &values, "es", None), Err(0));
+        values[0] = "box.phoenixproj".to_string();
+        values[4] = "on".to_string();
+        let made = line(c, &values, "es", Some("my.cfg"));
+        let args = made.map(|l| l.args).unwrap_or_default();
+        assert_eq!(
+            args,
+            [
+                "export",
+                "box.phoenixproj",
+                "--format",
+                "stl",
+                "--overwrite",
+                "--lang",
+                "es",
+                "--config",
+                "my.cfg"
+            ]
+        );
+        let Some(c) = command("server-list") else {
+            panic!("server-list");
+        };
+        let mut values = blank(c);
+        values[2] = "secret".to_string();
+        let made = line(c, &values, "en", None).unwrap_or_default();
+        assert_eq!(made.server_password.as_deref(), Some("secret"));
+        assert!(!made.args.iter().any(|a| a.contains("secret")));
+    }
+}
