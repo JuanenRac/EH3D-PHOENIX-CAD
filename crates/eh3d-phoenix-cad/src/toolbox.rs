@@ -218,9 +218,7 @@ words! {
     AXIS = ["Axis", "Eje", "Asse", "Achse", "Axe", "Eixo", "轴", "軸"];
     ANGLE = ["Angle", "Ángulo", "Angolo", "Winkel", "Angle", "Ângulo", "角度", "角度"];
     HEIGHT = ["Height", "Altura", "Altezza", "Höhe", "Hauteur", "Altura", "高度", "高さ"];
-    POSITION = ["Position", "Posición", "Posizione", "Position", "Position", "Posição", "位置", "位置"];
     NAME = ["Name", "Nombre", "Nome", "Name", "Nom", "Nome", "名称", "名前"];
-    VALUE = ["Value", "Valor", "Valore", "Wert", "Valeur", "Valor", "数值", "値"];
     SKETCHN = ["Sketch name", "Nombre del croquis", "Nome dello schizzo", "Skizzenname", "Nom de l'esquisse", "Nome do esboço", "草图名称", "スケッチ名"];
     MATERIAL = ["Material", "Material", "Materiale", "Material", "Matériau", "Material", "材料", "材料"];
     DENSITY = ["Density", "Densidad", "Densità", "Dichte", "Masse volumique", "Densidade", "密度", "密度"];
@@ -249,9 +247,42 @@ words! {
     SELECTOR = ["Selector", "Selector", "Selettore", "Auswahl", "Sélecteur", "Seletor", "选择器", "セレクター"];
     PERCENT = ["Percent", "Porcentaje", "Percentuale", "Prozent", "Pourcentage", "Percentagem", "百分比", "パーセント"];
     GROUPBY = ["Group by", "Agrupar por", "Raggruppa per", "Gruppieren nach", "Grouper par", "Agrupar por", "分组依据", "まとめ方"];
-    OPTION = ["Option", "Opción", "Opzione", "Option", "Option", "Opção", "选项", "オプション"];
     SECOND = ["Second file", "Segundo fichero", "Secondo file", "Zweite Datei", "Second fichier", "Segundo ficheiro", "第二个文件", "2番目のファイル"];
     PATHF = ["Path sketch", "Croquis del recorrido", "Schizzo del percorso", "Pfadskizze", "Esquisse du chemin", "Esboço do percurso", "路径草图", "経路のスケッチ"];
+    BYASSEMBLY = ["By assembly", "Por conjunto", "Per assieme", "Nach Baugruppe", "Par assemblage", "Por conjunto", "按装配体", "アセンブリ別"];
+    DRILLSNEEDED = ["Drills and cutters needed", "Brocas y fresas necesarias", "Punte e frese necessarie", "Benötigte Bohrer und Fräser", "Forets et fraises nécessaires", "Brocas e fresas necessárias", "所需钻头和铣刀", "必要なドリルとカッター"];
+    VARVALUE = ["Value of the variable", "Valor de la variable", "Valore della variabile", "Wert der Variable", "Valeur de la variable", "Valor da variável", "变量值", "変数の値"];
+    CHECKVARIANTS = ["Check every variant", "Comprobar cada variante", "Controlla ogni variante", "Jede Variante prüfen", "Vérifier chaque variante", "Verificar cada variante", "检查每个变体", "全バリエーションを検査"];
+    FIGURES = ["Sizes and volume", "Medidas y volumen", "Misure e volume", "Maße und Volumen", "Dimensions et volume", "Medidas e volume", "尺寸与体积", "寸法と体積"];
+    GRID = ["Table for a spreadsheet", "Tabla para hoja de cálculo", "Tabella per foglio di calcolo", "Tabelle für Kalkulation", "Tableau pour tableur", "Tabela para folha de cálculo", "电子表格用表", "表計算用の表"];
+    LISTSTEPS = ["List the steps", "Listar los pasos", "Elenca i passi", "Schritte auflisten", "Lister les étapes", "Listar os passos", "列出步骤", "手順を一覧表示"];
+    STEPSTATE = ["State of the step", "Estado del paso", "Stato del passo", "Zustand des Schritts", "État de l'étape", "Estado do passo", "步骤状态", "手順の状態"];
+    VIEWW = ["View", "Vista", "Vista", "Ansicht", "Vue", "Vista", "视图", "ビュー"];
+    ASCIIW = ["ASCII text file", "Fichero de texto ASCII", "File di testo ASCII", "ASCII-Textdatei", "Fichier texte ASCII", "Ficheiro de texto ASCII", "ASCII 文本文件", "ASCII テキスト形式"];
+    CUTLINE = ["Section line", "Línea de corte", "Linea di sezione", "Schnittlinie", "Trait de coupe", "Linha de corte", "剖切线", "切断線"];
+    CUTAT = ["Cut position", "Posición del corte", "Posizione del taglio", "Schnittposition", "Position de la coupe", "Posição do corte", "剖切位置", "切断位置"];
+    CLEARUNITS = ["Remove the project units", "Quitar las unidades del proyecto", "Rimuovi le unità del progetto", "Projekteinheiten entfernen", "Retirer les unités du projet", "Remover as unidades do projeto", "清除项目单位", "プロジェクトの単位を削除"];
+    BOXFACE = ["Face of the box", "Cara de la caja", "Faccia della scatola", "Fläche des Gehäuses", "Face du boîtier", "Face da caixa", "盒体面", "箱の面"];
+    LISTLAYERS = ["Only list the layers", "Solo listar las capas", "Elenca solo i livelli", "Nur Layer auflisten", "Lister seulement les calques", "Apenas listar as camadas", "仅列出图层", "レイヤー一覧のみ"];
+    STARTPOINT = ["Start point", "Punto inicial", "Punto iniziale", "Startpunkt", "Point de départ", "Ponto inicial", "起点", "始点"];
+    COLORSW = ["Keep the colours", "Conservar los colores", "Mantieni i colori", "Farben behalten", "Conserver les couleurs", "Manter as cores", "保留颜色", "色を保持"];
+    STEPSCHEMA = ["STEP schema", "Esquema STEP", "Schema STEP", "STEP-Schema", "Schéma STEP", "Esquema STEP", "STEP 架构", "STEP スキーマ"];
+    SCALEFACTOR = ["Scale factor", "Factor de escala", "Fattore di scala", "Skalierungsfaktor", "Facteur d'échelle", "Fator de escala", "缩放系数", "拡大縮小の倍率"];
+    MOVEBY = ["Move by X:Y:Z", "Desplazar X:Y:Z", "Sposta di X:Y:Z", "Verschieben um X:Y:Z", "Déplacer de X:Y:Z", "Deslocar X:Y:Z", "平移 X:Y:Z", "移動量 X:Y:Z"];
+    ASCSV = ["As CSV values", "Como valores CSV", "Come valori CSV", "Als CSV-Werte", "En valeurs CSV", "Como valores CSV", "以 CSV 输出", "CSV 形式"];
+    KEEPSIDE = ["Side to keep", "Lado que se conserva", "Lato da tenere", "Zu behaltende Seite", "Côté à conserver", "Lado a manter", "保留侧", "残す側"];
+    SECTIONPLANE = ["Section plane", "Plano de corte", "Piano di sezione", "Schnittebene", "Plan de coupe", "Plano de corte", "剖切平面", "切断面"];
+    CREATEVIEWS = ["Create the views if missing", "Crear las vistas si faltan", "Crea le viste mancanti", "Fehlende Ansichten anlegen", "Créer les vues manquantes", "Criar as vistas em falta", "缺少时创建视图", "ビューがなければ作成"];
+    PORTRAIT = ["Portrait sheet", "Hoja vertical", "Foglio verticale", "Hochformat", "Feuille en portrait", "Folha vertical", "纵向图纸", "縦向きの用紙"];
+    DRAWSCALE = ["Drawing scale", "Escala del plano", "Scala del disegno", "Zeichnungsmaßstab", "Échelle du dessin", "Escala do desenho", "图纸比例", "図面の尺度"];
+    FORCEW = ["Write even if the check fails", "Escribir aunque falle la comprobación", "Scrivi anche se il controllo fallisce", "Trotz Prüffehler schreiben", "Écrire malgré l'échec du contrôle", "Escrever mesmo se a verificação falhar", "检查未通过也写出", "検査に失敗しても出力"];
+    BACKUPW = ["Keep a backup copy", "Guardar copia de seguridad", "Tieni una copia di sicurezza", "Sicherungskopie behalten", "Garder une copie de sauvegarde", "Guardar cópia de segurança", "保留备份副本", "バックアップを残す"];
+    APPLYBOX = ["Write into the box", "Escribir en la caja", "Scrivi nella scatola", "Ins Gehäuse übernehmen", "Écrire dans le boîtier", "Escrever na caixa", "写入盒体", "箱に反映"];
+    WHOLEPROJECT = ["Sign the whole project", "Firmar todo el proyecto", "Firma l'intero progetto", "Gesamtes Projekt signieren", "Signer tout le projet", "Assinar todo o projeto", "签名整个项目", "プロジェクト全体に署名"];
+    REPLACESIG = ["Replace another key's signature", "Sustituir la firma de otra clave", "Sostituisci la firma di un'altra chiave", "Fremde Signatur ersetzen", "Remplacer la signature d'une autre clé", "Substituir a assinatura de outra chave", "替换其他密钥的签名", "他の鍵の署名を置き換え"];
+    METRICS = ["Link statistics", "Estadísticas del enlace", "Statistiche del collegamento", "Verbindungsstatistik", "Statistiques de la liaison", "Estatísticas da ligação", "连接统计", "通信の統計"];
+    QUANTITYIN = ["Length or angle", "Longitud o ángulo", "Lunghezza o angolo", "Länge oder Winkel", "Longueur ou angle", "Comprimento ou ângulo", "长度或角度", "長さまたは角度"];
+    FRACTION = ["Inch fraction (1/N)", "Fracción de pulgada (1/N)", "Frazione di pollice (1/N)", "Zollbruch (1/N)", "Fraction de pouce (1/N)", "Fração de polegada (1/N)", "英寸分数 (1/N)", "インチ分数 (1/N)"];
 }
 
 const fn arg(flag: &'static str, label: &'static Words, kind: Kind) -> Arg {
@@ -424,7 +455,7 @@ pub const COMMANDS: &[Command] = &[
                 GROUPBY,
                 Kind::Choice(&["", "material", "kind", "name"])
             ),
-            arg("--by-assembly", OPTION, Kind::Flag(false))
+            arg("--by-assembly", BYASSEMBLY, Kind::Flag(false))
         ]
     ),
     command!(
@@ -506,7 +537,11 @@ pub const COMMANDS: &[Command] = &[
             "孔位表",
             "穴あけ表"
         ],
-        [PROJ, arg("--tools", OPTION, Kind::Flag(false)), TEXT_ON]
+        [
+            PROJ,
+            arg("--tools", DRILLSNEEDED, Kind::Flag(false)),
+            TEXT_ON
+        ]
     ),
     command!(
         "placements",
@@ -658,7 +693,7 @@ pub const COMMANDS: &[Command] = &[
         [
             PROJ,
             need("--add", NAME, Kind::Text),
-            need("--value", VALUE, Kind::Text),
+            need("--value", VARVALUE, Kind::Text),
             arg(
                 "--kind",
                 KINDW,
@@ -686,7 +721,7 @@ pub const COMMANDS: &[Command] = &[
         [
             PROJ,
             need("--set", NAME, Kind::Text),
-            need("--value", VALUE, Kind::Text)
+            need("--value", VARVALUE, Kind::Text)
         ]
     ),
     command!(
@@ -751,10 +786,10 @@ pub const COMMANDS: &[Command] = &[
         ],
         [
             PROJ,
-            arg("--check", OPTION, Kind::Flag(false)),
-            arg("--figures", OPTION, Kind::Flag(false)),
-            arg("--grid", OPTION, Kind::Flag(false)),
-            arg("--steps", OPTION, Kind::Flag(false)),
+            arg("--check", CHECKVARIANTS, Kind::Flag(false)),
+            arg("--figures", FIGURES, Kind::Flag(false)),
+            arg("--grid", GRID, Kind::Flag(false)),
+            arg("--steps", LISTSTEPS, Kind::Flag(false)),
             TEXT_ON
         ]
     ),
@@ -802,7 +837,7 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             need("--set", NAME, Kind::Text),
             need("--variable", VARIABLE, Kind::Text),
-            need("--value", VALUE, Kind::Text)
+            need("--value", VARVALUE, Kind::Text)
         ]
     ),
     command!(
@@ -826,7 +861,7 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             need("--set", NAME, Kind::Text),
             need("--step", ELEMENTS, Kind::Text),
-            need("--state", OPTION, Kind::Choice(&["off", "on", "keep"]))
+            need("--state", STEPSTATE, Kind::Choice(&["off", "on", "keep"]))
         ]
     ),
     command!(
@@ -939,14 +974,14 @@ pub const COMMANDS: &[Command] = &[
             ),
             arg(
                 "--view",
-                OPTION,
+                VIEWW,
                 Kind::Choice(&["", "top", "front", "side", "sheet"])
             ),
             OUT,
             OVERW,
-            arg("--ascii", OPTION, Kind::Flag(false)),
+            arg("--ascii", ASCIIW, Kind::Flag(false)),
             arg("--title-field", TITLEW, Kind::Text),
-            arg("--cut-line", POSITION, Kind::Text)
+            arg("--cut-line", CUTLINE, Kind::Text)
         ]
     ),
     command!(
@@ -994,7 +1029,7 @@ pub const COMMANDS: &[Command] = &[
         [
             PROJ,
             need("--axis", AXIS, Kind::Choice(AXES)),
-            need("--at", POSITION, Kind::Quantity("mm")),
+            need("--at", CUTAT, Kind::Quantity("mm")),
             arg("--format", FORMAT, Kind::Choice(&["", "dxf", "svg"])),
             OUT,
             OVERW
@@ -1067,7 +1102,7 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             arg("--unit", UNIT, Kind::Choice(LENGTH_UNITS)),
             arg("--decimals", DECIMALS, Kind::Count(0, 12)),
-            arg("--clear", OPTION, Kind::Flag(false)),
+            arg("--clear", CLEARUNITS, Kind::Flag(false)),
             OUT,
             OVERW
         ]
@@ -1140,7 +1175,7 @@ pub const COMMANDS: &[Command] = &[
             arg("--name", NAME, Kind::Text),
             arg(
                 "--face",
-                OPTION,
+                BOXFACE,
                 Kind::Choice(&["", "front", "back", "left", "right", "top", "bottom"])
             ),
             arg(
@@ -1149,7 +1184,7 @@ pub const COMMANDS: &[Command] = &[
                 Kind::Choice(&["", "mm", "cm", "m", "in", "auto"])
             ),
             arg("--layers", ELEMENTS, Kind::Text),
-            arg("--list-layers", OPTION, Kind::Flag(false)),
+            arg("--list-layers", LISTLAYERS, Kind::Flag(false)),
             OVERW
         ]
     ),
@@ -1264,7 +1299,7 @@ pub const COMMANDS: &[Command] = &[
         ],
         [
             need("", POINTS, Kind::Several),
-            arg("--start", POSITION, Kind::Text),
+            arg("--start", STARTPOINT, Kind::Text),
             TEXT_ON
         ]
     ),
@@ -1522,9 +1557,13 @@ pub const COMMANDS: &[Command] = &[
         [
             MESHIN,
             MESHOUT,
-            arg("--ascii", OPTION, Kind::Flag(false)),
-            arg("--colors", OPTION, Kind::Flag(false)),
-            arg("--schema", OPTION, Kind::Choice(&["", "ap203", "ap214"])),
+            arg("--ascii", ASCIIW, Kind::Flag(false)),
+            arg("--colors", COLORSW, Kind::Flag(false)),
+            arg(
+                "--schema",
+                STEPSCHEMA,
+                Kind::Choice(&["", "ap203", "ap214"])
+            ),
             OVERW
         ]
     ),
@@ -1548,12 +1587,12 @@ pub const COMMANDS: &[Command] = &[
         [
             MESHIN,
             MESHOUT,
-            arg("--scale", VALUE, Kind::Text),
+            arg("--scale", SCALEFACTOR, Kind::Text),
             arg("--rotate", ANGLE, Kind::Text),
             arg("--about", CENTER, Kind::Text),
             arg("--mirror", AXIS, Kind::Text),
-            arg("--move", POSITION, Kind::Text),
-            arg("--colors", OPTION, Kind::Flag(false)),
+            arg("--move", MOVEBY, Kind::Text),
+            arg("--colors", COLORSW, Kind::Flag(false)),
             OVERW
         ]
     ),
@@ -1629,9 +1668,9 @@ pub const COMMANDS: &[Command] = &[
         [
             MESHIN,
             need("--axis", AXIS, Kind::Choice(AXES)),
-            need("--at", POSITION, Kind::Quantity("mm")),
+            need("--at", CUTAT, Kind::Quantity("mm")),
             arg("--svg", OUTF, Kind::Out),
-            arg("--csv", OPTION, Kind::Flag(false)),
+            arg("--csv", ASCSV, Kind::Flag(false)),
             OVERW
         ]
     ),
@@ -1656,8 +1695,8 @@ pub const COMMANDS: &[Command] = &[
             MESHIN,
             MESHOUT,
             arg("--axis", AXIS, Kind::Choice(&["", "x", "y", "z"])),
-            arg("--at", POSITION, Kind::Quantity("mm")),
-            arg("--keep", OPTION, Kind::Choice(&["", "above", "below"])),
+            arg("--at", CUTAT, Kind::Quantity("mm")),
+            arg("--keep", KEEPSIDE, Kind::Choice(&["", "above", "below"])),
             arg("--box", LIMIT, Kind::Text),
             OVERW
         ]
@@ -1728,7 +1767,7 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             TEXT_ON,
             arg("--min-wall", LIMIT, Kind::Quantity("mm")),
-            arg("--section", POSITION, Kind::Text)
+            arg("--section", SECTIONPLANE, Kind::Text)
         ]
     ),
     command!(
@@ -1775,11 +1814,11 @@ pub const COMMANDS: &[Command] = &[
                 FORMAT,
                 Kind::Choice(&["", "svg", "pdf", "dxf", "bom"])
             ),
-            arg("--create", OPTION, Kind::Flag(false)),
+            arg("--create", CREATEVIEWS, Kind::Flag(false)),
             arg("--sheet", NAME, Kind::Text),
-            arg("--portrait", OPTION, Kind::Flag(false)),
-            arg("--scale", VALUE, Kind::Text),
-            arg("--force", OPTION, Kind::Flag(false)),
+            arg("--portrait", PORTRAIT, Kind::Flag(false)),
+            arg("--scale", DRAWSCALE, Kind::Text),
+            arg("--force", FORCEW, Kind::Flag(false)),
             OVERW
         ]
     ),
@@ -1823,7 +1862,7 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             MESHOUT,
             arg("--seal", NAME, Kind::Text),
-            arg("--backup", OPTION, Kind::Flag(false))
+            arg("--backup", BACKUPW, Kind::Flag(false))
         ]
     ),
     command!(
@@ -1938,7 +1977,7 @@ pub const COMMANDS: &[Command] = &[
         [
             SUITEF,
             arg("--clearance", CLEARANCE, Kind::Quantity("mm")),
-            arg("--apply", OPTION, Kind::Flag(false))
+            arg("--apply", APPLYBOX, Kind::Flag(false))
         ]
     ),
     command!(
@@ -2027,9 +2066,9 @@ pub const COMMANDS: &[Command] = &[
             SUITEF,
             need("--key", KEY, Kind::File("key")),
             arg("--branch", NAME, Kind::Text),
-            arg("--project", OPTION, Kind::Flag(false)),
+            arg("--project", WHOLEPROJECT, Kind::Flag(false)),
             KEYPASS,
-            arg("--replace-signature", OPTION, Kind::Flag(false))
+            arg("--replace-signature", REPLACESIG, Kind::Flag(false))
         ]
     ),
     command!(
@@ -2068,7 +2107,7 @@ pub const COMMANDS: &[Command] = &[
             "服务器状态",
             "サーバーの状態"
         ],
-        [arg("--metrics", OPTION, Kind::Flag(false))]
+        [arg("--metrics", METRICS, Kind::Flag(false))]
     ),
     command!(
         "server-list",
@@ -2227,7 +2266,7 @@ pub const COMMANDS: &[Command] = &[
             "単位・角度の換算"
         ],
         [
-            need("", VALUE, Kind::Text),
+            need("", QUANTITYIN, Kind::Text),
             arg(
                 "--to",
                 UNIT,
@@ -2236,7 +2275,7 @@ pub const COMMANDS: &[Command] = &[
             arg("--decimals", DECIMALS, Kind::Count(0, 12)),
             arg(
                 "--fraction",
-                OPTION,
+                FRACTION,
                 Kind::Choice(&["", "1", "2", "4", "8", "16", "32", "64", "128"])
             )
         ]
@@ -2287,7 +2326,7 @@ pub const COMMANDS: &[Command] = &[
             need("", DIAMETER, Kind::Quantity("")),
             need("", KINDW, Kind::Text),
             arg("--table", FILEIN, Kind::File("csv")),
-            arg("--csv", OPTION, Kind::Flag(false))
+            arg("--csv", ASCSV, Kind::Flag(false))
         ]
     ),
     command!(
