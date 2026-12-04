@@ -173,6 +173,30 @@ fn faces_of(map: &BTreeMap<usize, Entity>, solid: &Entity) -> Vec<usize> {
     faces
 }
 
+/// The colour of every face that has one of its own: the first (in the order of the entities)
+/// styled item of the face whose colour can be read.
+pub(super) fn face_colours(map: &BTreeMap<usize, Entity>) -> BTreeMap<usize, [u8; 3]> {
+    let mut out = BTreeMap::new();
+    for e in map.values() {
+        if !matches!(e.name.as_str(), "STYLED_ITEM" | "OVER_RIDING_STYLED_ITEM") {
+            continue;
+        }
+        let Some(item) = reference(e.args.get(2)) else {
+            continue;
+        };
+        let face = map
+            .get(&item)
+            .is_some_and(|f| matches!(f.name.as_str(), "ADVANCED_FACE" | "FACE_SURFACE" | "FACE"));
+        if !face || out.contains_key(&item) {
+            continue;
+        }
+        if let Some(c) = styled_colour(map, e) {
+            out.insert(item, c);
+        }
+    }
+    out
+}
+
 /// The colour and the layers of the solids given, in the same order.
 pub(super) fn solid_styles(map: &BTreeMap<usize, Entity>, solids: &[usize]) -> Vec<Style> {
     // the styled items of each item, and the layers each item is on, in the order of the file
@@ -400,5 +424,85 @@ mod tests {
         assert_eq!(n.coloured_faces, 2);
         // the colours of the faces are not the colour of the solid
         assert_eq!(n.colour, None);
+    }
+
+    /// A tetrahedron painted blue with one face painted red.
+    fn painted() -> String {
+        let mut blue = chain(1400, "COLOUR_RGB('',0.0,0.0,1.0)");
+        blue.push(styled(1407, 1406, 1100));
+        let mut red = chain(1500, "COLOUR_RGB('',1.0,0.0,0.0)");
+        red.push(styled(1507, 1506, 1031));
+        file(&[tetra(1000, "plate"), blue, red])
+    }
+
+    #[test]
+    fn each_triangle_has_the_colour_of_its_face_or_else_of_its_solid() {
+        use crate::interchange::triangle_colours;
+        let body = read_step(&painted(), &limits()).unwrap().remove(0);
+        let colours = triangle_colours(&body).unwrap();
+        assert_eq!(colours.len(), 4);
+        let of = |c: [u8; 3]| colours.iter().filter(|x| **x == Some(c)).count();
+        assert_eq!((of([255, 0, 0]), of([0, 0, 255])), (1, 3));
+        // a surface with another number of triangles is not the one the faces speak of
+        let mut other = body.clone();
+        other.mesh.triangles.pop();
+        assert_eq!(triangle_colours(&other).unwrap(), [Some([0, 0, 255]); 3]);
+        let plain = read_step(&file(&[tetra(1000, "plate")]), &limits()).unwrap();
+        assert_eq!(triangle_colours(&plain[0]), None);
+    }
+
+    #[test]
+    fn the_3mf_and_obj_files_keep_the_colours_and_read_back_to_the_same_solid() {
+        use crate::interchange::{
+            obj_file_colours, read_obj, read_stored_zip, read_three_mf, three_mf_file_colours,
+        };
+        let bodies = read_step(&painted(), &limits()).unwrap();
+        let package = three_mf_file_colours(&bodies);
+        let entries = read_stored_zip(&package).unwrap();
+        let model = String::from_utf8(entries[2].1.clone()).unwrap();
+        assert!(model.contains("<base name=\"#0000FF\" displaycolor=\"#0000FF\"/>"));
+        assert!(model.contains("<base name=\"#FF0000\" displaycolor=\"#FF0000\"/>"));
+        assert!(model.contains("type=\"model\" pid=\"2\" pindex=\"0\">"));
+        assert_eq!(model.matches("pid=\"2\" p1=\"1\"/>").count(), 1);
+        assert_eq!(model.matches("p1=").count(), 1);
+        let back = read_three_mf(&package).unwrap();
+        assert_eq!(back[0].mesh.triangles.len(), 4);
+        let text = obj_file_colours(&bodies);
+        assert_eq!(text.matches(" 0.000 0.000 1.000\n").count(), 4);
+        assert_eq!(read_obj(&text).unwrap()[0].mesh.triangles.len(), 4);
+        // a solid with no colour has none in the package and is grey in the OBJ file
+        let plain = read_step(&file(&[tetra(1000, "plate")]), &limits()).unwrap();
+        let entries = read_stored_zip(&three_mf_file_colours(&plain)).unwrap();
+        let model = String::from_utf8(entries[2].1.clone()).unwrap();
+        assert!(!model.contains("basematerials") && !model.contains("pid="));
+        assert_eq!(
+            obj_file_colours(&plain)
+                .matches(" 0.745 0.745 0.745\n")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn the_command_keeps_the_colours_only_when_asked_and_only_where_they_fit() {
+        let dir = std::env::temp_dir().join(format!("pcad-colours-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let input = path("painted.step");
+        std::fs::write(&input, painted()).unwrap();
+        let run = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            crate::mesh_cli::run("mesh-convert", &words)
+        };
+        let (plain, with) = (path("plain.obj"), path("with.obj"));
+        run(&[&input, &plain]).unwrap();
+        run(&[&input, &with, "--colors"]).unwrap();
+        let read = |p: &str| std::fs::read_to_string(p).unwrap();
+        assert!(!read(&plain).contains("0.000 0.000 1.000"));
+        assert!(read(&with).contains("0.000 0.000 1.000"));
+        let why = run(&[&input, &path("no.stl"), "--colors"]).unwrap_err();
+        assert!(why.contains(".3mf or .obj"), "{why}");
+        assert!(!dir.join("no.stl").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

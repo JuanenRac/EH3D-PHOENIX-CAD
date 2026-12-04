@@ -61,7 +61,7 @@ mod place;
 mod spline;
 mod style;
 
-pub use names::StepNames;
+pub use names::{FaceColour, StepNames};
 pub use place::Affine;
 
 /// The limits of a STEP file that is read.
@@ -1314,6 +1314,7 @@ fn shell_mesh(
     faces_seen: &mut usize,
     triangles_left: &mut usize,
     limits: &StepLimits,
+    ranges: &mut Vec<(usize, usize, usize)>,
 ) -> Result<Mesh, String> {
     let mut id = shell;
     let mut e = r.entity(id)?;
@@ -1350,7 +1351,9 @@ fn shell_mesh(
     }
     let mut builder = Builder::new(*triangles_left);
     for face in faces {
+        let start = builder.triangle_count();
         add_face(r, &mut builder, face, faces_seen, limits, side)?;
+        ranges.push((face, start, builder.triangle_count()));
     }
     let mut mesh = builder.finish();
     *triangles_left = triangles_left.saturating_sub(mesh.triangles.len());
@@ -1482,7 +1485,8 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
     let mut bodies: Vec<Solid> = Vec::new();
     let (mut faces_seen, mut triangles_left) = (0usize, limits.max_triangles);
     let step_names = names::solid_names(&reader, &solids);
-    for (id, step_names) in solids.iter().copied().zip(step_names) {
+    let painted = style::face_colours(&map);
+    for (id, mut step_names) in solids.iter().copied().zip(step_names) {
         let e = &map[&id];
         *reader.round.borrow_mut() = None;
         let faces_before = faces_seen;
@@ -1496,6 +1500,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
         }
         let mut mesh = Mesh::default();
         for (shell, outward) in parts {
+            let mut ranges = Vec::new();
             let part = shell_mesh(
                 &reader,
                 shell,
@@ -1503,7 +1508,18 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
                 &mut faces_seen,
                 &mut triangles_left,
                 limits,
+                &mut ranges,
             )?;
+            let first = mesh.triangles.len();
+            step_names
+                .face_colours
+                .extend(ranges.iter().filter_map(|(face, start, end)| {
+                    painted.get(face).map(|colour| names::FaceColour {
+                        start: first + start,
+                        end: first + end,
+                        colour: *colour,
+                    })
+                }));
             let base = mesh.vertices.len() as u32;
             mesh.vertices.extend(part.vertices);
             mesh.triangles.extend(
@@ -1512,6 +1528,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
                     .map(|t| [t[0] + base, t[1] + base, t[2] + base]),
             );
         }
+        step_names.triangles_read = mesh.triangles.len();
         // a solid that is one whole round face, and nothing else, has exact values
         let exact = if e.name == "MANIFOLD_SOLID_BREP" && faces_seen - faces_before == 1 {
             reader.round.take().map(|round| round.exact())

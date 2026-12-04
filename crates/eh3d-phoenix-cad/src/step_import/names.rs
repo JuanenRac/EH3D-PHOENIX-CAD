@@ -70,6 +70,22 @@ pub struct StepNames {
     pub layers: Vec<String>,
     /// How many faces of the solid have a colour of their own.
     pub coloured_faces: usize,
+    /// The triangles of the surface that belong to a face with a colour of its own.
+    pub face_colours: Vec<FaceColour>,
+    /// How many triangles the surface had when `face_colours` was made; a surface with another
+    /// number is not the one the ranges speak of.
+    pub triangles_read: usize,
+}
+
+/// The triangles of one face that has a colour of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaceColour {
+    /// The first triangle of the face.
+    pub start: usize,
+    /// The triangle after the last one.
+    pub end: usize,
+    /// The colour as red, green and blue from 0 to 255.
+    pub colour: [u8; 3],
 }
 
 /// The text of an argument, as written, with the escapes of STEP read, the control characters
