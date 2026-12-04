@@ -479,6 +479,7 @@ impl App {
                     }
                 }
             });
+            let mut below_cmd = None;
             controls::two_rows(
                 ui,
                 |ui| {
@@ -492,7 +493,7 @@ impl App {
                             let enabled = !off.iter().any(|x| x == id);
                             let button = egui::Button::new(msg.tr(lang));
                             if ui.add_enabled(enabled, button).clicked() {
-                                *cmd = Some(entry);
+                                below_cmd = Some(entry);
                                 ui.close();
                             }
                         }
@@ -501,14 +502,17 @@ impl App {
                 |ui| {
                     let undo = dock_word(words, DockText::Undo);
                     if style::tool_button(ui, Icon::Undo, undo, false, facts.can_undo) {
-                        *cmd = Some(Cmd::Std(StdAction::Undo));
+                        below_cmd = Some(Cmd::Std(StdAction::Undo));
                     }
                     let redo = dock_word(words, DockText::Redo);
                     if style::tool_button(ui, Icon::Redo, redo, false, facts.can_redo) {
-                        *cmd = Some(Cmd::Std(StdAction::Redo));
+                        below_cmd = Some(Cmd::Std(StdAction::Redo));
                     }
                 },
             );
+            if below_cmd.is_some() {
+                *cmd = below_cmd;
+            }
         });
         let (model, drawing) = (MODEL_W.get(words), SKETCH.get(words));
         let width = width_of(ui, &[model, drawing], 0);
@@ -590,6 +594,7 @@ impl App {
             big(ui, &mut add, part, names[0], Tint::Violet);
             let mate = (NewStep::Mate, Msg::AddMate, Icon::Mate);
             big(ui, &mut add, mate, names[1], Tint::Violet);
+            let mut below_cmd = None;
             controls::two_rows(
                 ui,
                 |ui| {
@@ -606,10 +611,13 @@ impl App {
                 |ui| {
                     let view = Msg::MvMenu.tr(lang);
                     if controls::tinted_tool(ui, Icon::Open, view, Tint::Amber, false, true) {
-                        *cmd = Some(Cmd::ViewFile);
+                        below_cmd = Some(Cmd::ViewFile);
                     }
                 },
             );
+            if below_cmd.is_some() {
+                *cmd = below_cmd;
+            }
         });
         if let Some(kind) = add {
             self.win.add_step(kind);

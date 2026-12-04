@@ -362,8 +362,8 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .fixed_size([940.0, 620.0])
             .show(ctx, |ui| {
+                let not_yet = NOT_AVAILABLE.get(dockui::view_lang(lang));
                 ui.horizontal(|ui| {
-                    let not_yet = NOT_AVAILABLE.get(dockui::view_lang(lang));
                     for (tab, words) in [
                         (Tab::Commands, say(&TAB_COMMANDS, lang)),
                         (Tab::Settings, say(&TAB_SETTINGS, lang)),
