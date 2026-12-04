@@ -183,6 +183,9 @@ const ELLIPSE: Text8 = Text8([
 ]);
 const TO_COME: Text8 = NOT_AVAILABLE;
 
+/// A step of the model that a button adds, with its words and its drawing.
+type Step = (NewStep, Msg, Icon);
+
 /// The changes of a sketch: the drawing, the words and what to pick first, in the order of `sketch_groups`.
 fn change_icons() -> [(Icon, Msg, Msg); 8] {
     [
@@ -303,7 +306,7 @@ impl App {
         let words = dockui::view_lang(lang);
         let editable = !self.win.read_only && self.asking.is_none();
         let mut add = None;
-        let steps: [(Text8, &[(NewStep, Msg, Icon)]); 3] = [
+        let steps: [(Text8, &[Step]); 3] = [
             (
                 FEATURES,
                 &[
@@ -449,7 +452,7 @@ impl App {
                     .hint_text(Msg::DimValueHint.tr(lang))
                     .desired_width(4.0 * TOOL)
                     .min_size(Vec2::new(4.0 * TOOL, TOOL))
-                    .vertical_align(egui::Align::Center),
+                    .align(egui::Align2::LEFT_CENTER),
             );
         });
         controls::group(ui, SKETCH.get(words), 4, |ui| {
