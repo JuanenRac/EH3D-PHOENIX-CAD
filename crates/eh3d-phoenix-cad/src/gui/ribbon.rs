@@ -21,16 +21,6 @@ const FILE: Text8 = Text8([
     "文件",
     "ファイル",
 ]);
-const EDIT: Text8 = Text8([
-    "Edit",
-    "Editar",
-    "Modifica",
-    "Bearbeiten",
-    "Édition",
-    "Editar",
-    "编辑",
-    "編集",
-]);
 const MODE: Text8 = Text8([
     "Mode",
     "Modo",
