@@ -3510,10 +3510,6 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new("mm").color(dim_ink()));
-                if !sketch {
-                    ui.separator();
-                    ui.label(egui::RichText::new(self.win.measures_text()).color(dim_ink()));
-                }
             });
         });
     }
