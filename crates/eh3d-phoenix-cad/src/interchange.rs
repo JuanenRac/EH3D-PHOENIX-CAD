@@ -355,6 +355,31 @@ pub struct Body {
     pub mesh: Mesh,
     /// Every name that a STEP file gives the solid, as written; `None` for any other format.
     pub names: Option<crate::step_import::StepNames>,
+    /// The colours that a 3MF or an OBJ file gives the solid; `None` when it gives none and for
+    /// any other format (the colours of a STEP file are in `names`).
+    pub paint: Option<Paint>,
+}
+
+/// The colours that a file of triangles gives one solid.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Paint {
+    /// The colour of the whole solid, as red, green and blue from 0 to 255.
+    pub colour: Option<[u8; 3]>,
+    /// The colour of each triangle, in the order of the triangles of the surface.
+    pub triangles: Vec<Option<[u8; 3]>>,
+}
+
+impl Paint {
+    /// The colours of a solid: `colour` is the one the file gives the whole solid; without it, a
+    /// solid whose triangles all have one colour has that one. `None` when nothing has a colour.
+    pub fn new(colour: Option<[u8; 3]>, triangles: Vec<Option<[u8; 3]>>) -> Option<Paint> {
+        let colour = colour.or_else(|| {
+            let first = triangles.first().copied().flatten()?;
+            triangles.iter().all(|t| *t == Some(first)).then_some(first)
+        });
+        (colour.is_some() || triangles.iter().any(Option::is_some))
+            .then_some(Paint { colour, triangles })
+    }
 }
 
 impl Body {
@@ -364,15 +389,31 @@ impl Body {
             name: name.into(),
             mesh,
             names: None,
+            paint: None,
         }
     }
+}
+
+/// The colour that the file read gives the whole of a solid.
+pub fn solid_colour(body: &Body) -> Option<[u8; 3]> {
+    body.names
+        .as_ref()
+        .and_then(|n| n.colour)
+        .or_else(|| body.paint.as_ref().and_then(|p| p.colour))
 }
 
 /// The colour that the file read gives each triangle of a solid: that of the face when it has one
 /// of its own, else that of the solid. `None` when the file gives the solid no colour at all.
 pub fn triangle_colours(body: &Body) -> Option<Vec<Option<[u8; 3]>>> {
-    let names = body.names.as_ref()?;
     let count = body.mesh.triangles.len();
+    if let Some(paint) = &body.paint {
+        // a surface with another number of triangles is not the one the colours speak of
+        if paint.triangles.len() == count {
+            return Some(paint.triangles.iter().map(|t| t.or(paint.colour)).collect());
+        }
+        return paint.colour.map(|c| vec![Some(c); count]);
+    }
+    let names = body.names.as_ref()?;
     let faces: &[_] = if names.triangles_read == count {
         &names.face_colours
     } else {
@@ -408,7 +449,7 @@ pub fn three_mf_file_colours(bodies: &[Body]) -> Vec<u8> {
     let mut seen = std::collections::HashMap::new();
     let own: Vec<[u8; 3]> = bodies
         .iter()
-        .map(|b| b.names.as_ref().and_then(|n| n.colour).unwrap_or(NO_COLOUR))
+        .map(|b| solid_colour(b).unwrap_or(NO_COLOUR))
         .collect();
     for (colours, own) in painted.iter().zip(&own) {
         let Some(colours) = colours else {
@@ -488,11 +529,7 @@ pub fn obj_file_colours(bodies: &[Body]) -> String {
     let mut out = String::from("# EH3D PHOENIX-CAD, millimetres, colours of the file read\n");
     let mut base = 0usize;
     for body in bodies {
-        let c = body
-            .names
-            .as_ref()
-            .and_then(|n| n.colour)
-            .unwrap_or(NO_COLOUR);
+        let c = solid_colour(body).unwrap_or(NO_COLOUR);
         let rgb = c.map(|x| format!("{:.3}", f64::from(x) / 255.0));
         let _ = writeln!(out, "o {}", solid_name(&body.name));
         for v in &body.mesh.vertices {
@@ -550,6 +587,9 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
     let mut total = 0usize;
     // the first vertex (counted from 0 over the file) of the solid that is being read
     let mut first = 0usize;
+    // the colour of every vertex of the file, and of every triangle of every solid
+    let mut vertex_colours: Vec<Option<[u8; 3]>> = Vec::new();
+    let mut painted: Vec<Vec<Option<[u8; 3]>>> = Vec::new();
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
         let at = n + 1;
@@ -559,6 +599,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                 let name = words.collect::<Vec<_>>().join(" ");
                 first = total;
                 bodies.push(Body::new(name, Mesh::default()));
+                painted.push(Vec::new());
             }
             Some("v") => {
                 let w: Vec<&str> = words.collect();
@@ -568,6 +609,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                 if bodies.is_empty() {
                     first = total;
                     bodies.push(Body::new("solid", Mesh::default()));
+                    painted.push(Vec::new());
                 }
                 let what = format!("line {at}");
                 let v = [
@@ -578,6 +620,7 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                 if let Some(body) = bodies.last_mut() {
                     body.mesh.vertices.push(v);
                 }
+                vertex_colours.push(vertex_colour(&w));
                 total += 1;
             }
             Some("f") => {
@@ -609,16 +652,47 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                 let Some(body) = bodies.last_mut() else {
                     return Err(format!("line {at}: a face before any vertex"));
                 };
+                // a triangle has a colour when its three corners have the same one
+                let colour_of = |corner: u32| {
+                    vertex_colours
+                        .get(first + corner as usize)
+                        .copied()
+                        .flatten()
+                };
                 for k in 1..corners.len() - 1 {
-                    body.mesh
-                        .triangles
-                        .push([corners[0], corners[k], corners[k + 1]]);
+                    let triangle = [corners[0], corners[k], corners[k + 1]];
+                    let one = colour_of(triangle[0])
+                        .filter(|c| triangle.iter().all(|t| colour_of(*t) == Some(*c)));
+                    if let Some(of_body) = painted.last_mut() {
+                        of_body.push(one);
+                    }
+                    body.mesh.triangles.push(triangle);
                 }
             }
             _ => {}
         }
     }
+    for (body, colours) in bodies.iter_mut().zip(painted) {
+        body.paint = Paint::new(None, colours);
+    }
     Ok(bodies)
+}
+
+/// The colour of a vertex line of six numbers (`v x y z r g b`, the colours from 0 to 1); a line
+/// with another count or with a number outside that range has none and is not an error.
+fn vertex_colour(words: &[&str]) -> Option<[u8; 3]> {
+    if words.len() != 6 {
+        return None;
+    }
+    let mut out = [0u8; 3];
+    for (slot, word) in out.iter_mut().zip(&words[3..]) {
+        let v: f64 = word.parse().ok()?;
+        if !(0.0..=1.0).contains(&v) {
+            return None;
+        }
+        *slot = (v * 255.0).round() as u8;
+    }
+    Some(out)
 }
 
 /// The solids of a 3MF package, read back: the entries may be kept or compressed, the model is
@@ -1118,6 +1192,22 @@ mod tests {
             three_mf_model_coloured(&[("box", &a, "")]),
             three_mf_model(&[("box", &a)])
         );
+    }
+
+    #[test]
+    fn the_colours_of_obj_vertices_are_read_only_when_they_are_clear() {
+        let text = "o a\nv 0 0 0 1 0 0\nv 1 0 0 1 0 0\nv 0 1 0 1 0 0\nv 0 0 1 0 0 1\n\
+                    f 1 2 3\nf 1 2 4\no b\nv 0 0 0 2 0 0\nv 1 0 0 1 0\nv 0 1 0\nf 5 6 7\n";
+        let read = read_obj(text).unwrap();
+        let paint = read[0].paint.as_ref().unwrap();
+        assert_eq!(paint.colour, None);
+        assert_eq!(paint.triangles, [Some([255, 0, 0]), None]);
+        // a number out of range, another count and no colour give none, with no error
+        assert_eq!(read[1].paint, None);
+        assert_eq!(read[1].mesh.triangles.len(), 1);
+        // a solid of one colour has that colour
+        let read = read_obj(&obj_coloured(&[("p", &cube(0.0), "steel")])).unwrap();
+        assert_eq!(solid_colour(&read[0]), Some(material_colour("steel")));
     }
 
     #[test]

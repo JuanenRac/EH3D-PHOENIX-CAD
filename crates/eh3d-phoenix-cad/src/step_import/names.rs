@@ -61,6 +61,9 @@ pub struct StepNames {
     /// each occurrence on the path; `None` when an occurrence of the path has no transformation
     /// that this reader takes or the chain does not reach a top product (see the module `place`).
     pub placements: Vec<Option<Affine>>,
+    /// For the places that mapped items make, the colour each one gives (see the module `mapped`);
+    /// empty for the places of the occurrences of products.
+    pub placement_colours: Vec<Option<[u8; 3]>>,
     /// The name shown for the solid, different from that of every other solid of the file.
     pub label: String,
     /// The colour the file gives the solid (red, green and blue from 0 to 255); `None` when it

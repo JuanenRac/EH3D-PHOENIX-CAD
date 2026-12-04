@@ -126,7 +126,7 @@ fn write_out(
     schema: Schema,
 ) -> Result<String, String> {
     let bytes = if a.has("--colors") {
-        // only `mesh-convert` takes the option, and it has looked at the extension
+        // the commands that take the option have looked at the extension
         if target
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("3mf"))
@@ -204,6 +204,25 @@ fn takes_colours(target: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("3mf") || e.eq_ignore_ascii_case("obj"))
 }
 
+/// Refuses `--colors` for an output that cannot hold them, before anything is read.
+fn check_colours(a: &Args, output: &Path) -> Result<(), String> {
+    if a.has("--colors") && !takes_colours(output) {
+        return Err("--colors needs an output that ends in .3mf or .obj".to_owned());
+    }
+    Ok(())
+}
+
+/// The copies of a solid that a pattern made, each with the colours of the solid it repeats.
+fn repeated(of: &Body, mesh: Mesh) -> Body {
+    let colours = interchange::triangle_colours(of).and_then(|c| {
+        let copies = mesh.triangles.len().checked_div(c.len())?;
+        interchange::Paint::new(interchange::solid_colour(of), c.repeat(copies))
+    });
+    let mut body = Body::new(of.name.clone(), mesh);
+    body.paint = colours;
+    body
+}
+
 /// `mesh-convert IN OUT [--ascii] [--colors] [--schema ap203|ap214] [--overwrite]`.
 fn convert(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
@@ -212,9 +231,7 @@ fn convert(args: &[String]) -> Result<(String, bool), String> {
         &["--ascii", "--overwrite", "--colors"],
     )?;
     let (input, output) = two_files(&a)?;
-    if a.has("--colors") && !takes_colours(&output) {
-        return Err("--colors needs an output that ends in .3mf or .obj".to_owned());
-    }
+    check_colours(&a, &output)?;
     let (bodies, mut text, _, ui) = read_input(&input, a.value("--config"), a.lang)?;
     text.push_str(&write_out(&output, &bodies, &a, &ui, schema_of(&a)?)?);
     Ok((text, true))
@@ -228,9 +245,10 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
         &[
             "--config", "--scale", "--rotate", "--about", "--mirror", "--move",
         ],
-        &["--ascii", "--overwrite"],
+        &["--ascii", "--overwrite", "--colors"],
     )?;
     let (input, output) = two_files(&a)?;
+    check_colours(&a, &output)?;
     let (mut bodies, mut text, _, ui) = read_input(&input, a.value("--config"), a.lang)?;
     let about = match a.value("--about") {
         Some(t) => point_nm(t, a.lang)?,
@@ -297,9 +315,10 @@ fn pattern(args: &[String]) -> Result<(String, bool), String> {
             "--angle",
             "--schema",
         ],
-        &["--ascii", "--overwrite"],
+        &["--ascii", "--overwrite", "--colors"],
     )?;
     let (input, output) = two_files(&a)?;
+    check_colours(&a, &output)?;
     let (bodies, mut text, settings, ui) = read_input(&input, a.value("--config"), a.lang)?;
     let max = settings.mesh.max_triangles as usize;
     let mut out: Vec<Body> = Vec::new();
@@ -310,11 +329,9 @@ fn pattern(args: &[String]) -> Result<(String, bool), String> {
                 a.lang,
             )?;
             let count = count_of(n, "the number of copies")?;
-            for Body { name, mesh, .. } in &bodies {
-                out.push(Body::new(
-                    name.clone(),
-                    meshops::linear_pattern(mesh, count, step, max)?,
-                ));
+            for body in &bodies {
+                let mesh = meshops::linear_pattern(&body.mesh, count, step, max)?;
+                out.push(repeated(body, mesh));
             }
         }
         (None, Some(n)) => {
@@ -331,11 +348,9 @@ fn pattern(args: &[String]) -> Result<(String, bool), String> {
                 None => 360.0,
             };
             let count = count_of(n, "the number of copies")?;
-            for Body { name, mesh, .. } in &bodies {
-                out.push(Body::new(
-                    name.clone(),
-                    meshops::circular_pattern(mesh, count, axis, center, angle, max)?,
-                ));
+            for body in &bodies {
+                let mesh = meshops::circular_pattern(&body.mesh, count, axis, center, angle, max)?;
+                out.push(repeated(body, mesh));
             }
         }
         _ => return Err("give --linear COUNT or --circular COUNT, one of the two".to_owned()),
