@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # The tag of the sibling repository the window is built against.
-  COMMON_REF: "v0.4.0"
+  COMMON_REF: "v0.4.4"
 
 jobs:
   pictures:
@@ -75,6 +75,8 @@ jobs:
               asked box.eh3d --sign-window --config pictures.cfg --shot "$out/$lang/phoenix-cad-04-signature.png"
             )
           done
+          # one picture of the light look, to see that both read
+          xvfb-run -a -s "-screen 0 2560x1440x24" timeout 90 "$exe" gui box.phoenixproj --view model --lang en --size 2100x1080 --theme light --wait 12 --shot "$out/en/phoenix-cad-05-light.png"
           ls -lR "$out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

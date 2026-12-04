@@ -201,7 +201,7 @@ impl App {
                     ui.label(Msg::MvLoading.tr(lang));
                 }
                 Some(Err(why)) => {
-                    ui.colored_label(DANGER, why.as_str());
+                    ui.colored_label(danger_ink(), why.as_str());
                 }
                 Some(Ok(content)) => {
                     for line in modelview::facts(content, Some(inner), lang) {
@@ -286,7 +286,7 @@ impl App {
                             }
                         });
                     }
-                    ui.label(egui::RichText::new(Msg::MvHint.tr(lang)).color(DIM));
+                    ui.label(egui::RichText::new(Msg::MvHint.tr(lang)).color(dim_ink()));
                     let size = ui.available_size().max(Vec2::new(240.0, 200.0));
                     let (response, painter) =
                         ui.allocate_painter(size, egui::Sense::click_and_drag());

@@ -27,6 +27,7 @@ use eh3d_dock::model::{Layout, Node};
 use eh3d_dock::sectors::Sector;
 use eh3d_dock::stdmenus::{edit_menu, file_menu, help_menu, view_menu, window_menu, HelpOptions};
 use eh3d_dock::texts::Text8;
+use eh3d_dock::tokens::ThemeMode;
 use eh3d_dock::workspaces::Workspace;
 
 /// The look of the window «About»: which program of the family this is and its own picture, drawn in a ring of its colour.
@@ -283,6 +284,8 @@ pub enum Cmd {
     Report(Panel),
     /// Change the language of the window.
     Language(Lang),
+    /// Change the window to the dark or the light look.
+    Theme(ThemeMode),
 }
 
 impl From<StdAction> for Cmd {
@@ -344,6 +347,19 @@ pub fn language_id(l: Lang) -> String {
     format!("tools.language.{}", l.code())
 }
 
+/// The id of the entry that chooses a look.
+pub fn theme_id(mode: ThemeMode) -> String {
+    format!("view.theme.{}", mode.name())
+}
+
+/// The entries that are ticked among the looks: the one in use.
+pub fn theme_checks(mode: ThemeMode) -> Vec<(String, bool)> {
+    ThemeMode::ALL
+        .iter()
+        .map(|m| (theme_id(*m), *m == mode))
+        .collect()
+}
+
 /// The menu bar: File, Edit, View, Tools, Window and Help. File has the project file of the suite
 /// in a submenu after the recent files and the exports of the model in a submenu in the place of
 /// the standard Export entry; View has the fit of the views after the
@@ -395,7 +411,15 @@ pub fn menu_bar() -> MenuBar<Cmd> {
         .entry(own("file.fit_report", Msg::ReportShow, Cmd::FitReport));
     view = view
         .sep()
-        .entry(own("view.fit", Msg::FitView, Cmd::FitView));
+        .entry(own("view.fit", Msg::FitView, Cmd::FitView))
+        .sep();
+    for mode in ThemeMode::ALL {
+        view = view.entry(Entry::app(
+            &theme_id(mode),
+            Label::Own(mode.label()),
+            Cmd::Theme(mode),
+        ));
+    }
     let mut reports = Menu::new("tools.reports", Label::Own(t8(Msg::ReportsMenu)));
     for p in Panel::ALL {
         reports = reports.entry(own(&report_id(p), p.title(), Cmd::Report(p)));

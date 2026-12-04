@@ -40,20 +40,26 @@ use eh3d_attachpanel::{AttachPanel, Program};
 use eh3d_dock::about::Phoenix;
 use eh3d_dock::core::AboutInfo;
 use eh3d_dock::gui::Dock;
+use eh3d_dock::icons::Icon;
 use eh3d_dock::key_store::KeyStore;
 use eh3d_dock::menu::{Chosen as MenuChosen, DockAction, MenuBar, StdAction};
 use eh3d_dock::palette;
+use eh3d_dock::style;
+use eh3d_dock::texts::{tr as dock_word, DockText};
+use eh3d_dock::tokens::ThemeMode;
 use eh3d_project::suitetext::{Said, S};
 use eh3d_project::suiteview;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod modelview;
 mod signing;
 mod texts;
+mod themefile;
 mod variants;
 
 /// The extensions of the public key files that check signatures.
@@ -62,16 +68,50 @@ const KEY_EXTENSIONS: [&str; 1] = ["pub"];
 /// The extension offered for the secret key files; every file can be listed too.
 const SECRET_EXTENSIONS: [&str; 1] = ["key"];
 
-// the colours of the theme Forge, the one the other programs of the suite start with: charcoal, with
-// titles in the colour of the program and amber for what asks for attention and what is selected
-const BACKGROUND: Color32 = Color32::from_rgb(0x0f, 0x0d, 0x0b);
-const PANEL: Color32 = Color32::from_rgb(0x17, 0x13, 0x10);
-const RAISED: Color32 = Color32::from_rgb(0x22, 0x1c, 0x17);
-const TEXT: Color32 = Color32::from_rgb(0xf4, 0xec, 0xe0);
-const DIM: Color32 = Color32::from_rgb(0x9c, 0x8d, 0x7a);
-const ACCENT: Color32 = Color32::from_rgb(0xff, 0xb0, 0x00);
-const OK: Color32 = Color32::from_rgb(0x9b, 0xe3, 0x4a);
-const DANGER: Color32 = Color32::from_rgb(0xff, 0x54, 0x70);
+// the colours of the canvases of the drawings, which keep a dark ground in both looks; the words of the panels take theirs from the look
+// in use (see `text_ink` and its neighbours)
+const BACKGROUND: Color32 = Color32::from_rgb(0x13, 0x14, 0x17);
+const TEXT: Color32 = Color32::from_rgb(0xe4, 0xe6, 0xea);
+const DIM: Color32 = Color32::from_rgb(0x9e, 0xa4, 0xae);
+const ACCENT: Color32 = Color32::from_rgb(0xf2, 0xb5, 0x44);
+const OK: Color32 = Color32::from_rgb(0x6f, 0xcf, 0x7a);
+const DANGER: Color32 = Color32::from_rgb(0xff, 0x7a, 0x7a);
+
+/// Whether the window is in the light look.
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+fn look() -> ThemeMode {
+    if LIGHT.load(Ordering::Relaxed) {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    }
+}
+
+fn ink([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+fn text_ink() -> Color32 {
+    ink(look().tokens().text)
+}
+
+fn dim_ink() -> Color32 {
+    ink(look().tokens().dim)
+}
+
+fn warn_ink() -> Color32 {
+    ink(look().tokens().warn)
+}
+
+fn ok_ink() -> Color32 {
+    ink(look().tokens().good)
+}
+
+fn danger_ink() -> Color32 {
+    ink(look().tokens().bad)
+}
+
 const OUTER: Color32 = Color32::from_rgb(0xc9, 0xbf, 0xb0);
 const CAVITY: Color32 = Color32::from_rgb(0x6e, 0x64, 0x58);
 const HOLE: Color32 = Color32::from_rgb(0x4c, 0xc9, 0xf0);
@@ -195,6 +235,8 @@ struct App {
     key_store: Option<KeyStore>,
     /// The settings file given with `--config`, where the arrangement of the panels is kept.
     config_path: Option<PathBuf>,
+    /// Where the look chosen is kept; none keeps nothing.
+    theme_path: Option<PathBuf>,
     /// Whether the 3D view and the sketch were drawn in this frame.
     drew_view3d: bool,
     drew_sketch: bool,
@@ -248,6 +290,7 @@ impl App {
             asked_mark: None,
             key_store: None,
             config_path: None,
+            theme_path: None,
             drew_view3d: false,
             drew_sketch: false,
             plans: PlanState::with_defaults(),
@@ -488,11 +531,11 @@ impl App {
             ui.label(
                 egui::RichText::new(S::ConfirmTitle.tr(lang.code()))
                     .strong()
-                    .color(ACCENT),
+                    .color(warn_ink()),
             );
             ui.separator();
             for line in &lines {
-                ui.colored_label(DANGER, line.as_str());
+                ui.colored_label(danger_ink(), line.as_str());
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -531,9 +574,9 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
-                ui.colored_label(DANGER, line.as_str());
+                ui.colored_label(danger_ink(), line.as_str());
                 if self.win.dirty {
-                    ui.colored_label(ACCENT, Msg::Unsaved.tr(lang));
+                    ui.colored_label(warn_ink(), Msg::Unsaved.tr(lang));
                 }
                 ui.horizontal_wrapped(|ui| {
                     again = ui.button(S::ReadAgain.tr(code)).clicked();
@@ -623,7 +666,11 @@ impl App {
                                     ui.label(line.app.as_str());
                                     ui.label(line.format.as_str());
                                     ui.label(line.files.to_string());
-                                    let colour = if line.stale.is_empty() { TEXT } else { ACCENT };
+                                    let colour = if line.stale.is_empty() {
+                                        text_ink()
+                                    } else {
+                                        warn_ink()
+                                    };
                                     let state = suitewin::state_text(line, lang);
                                     ui.colored_label(colour, state);
                                     ui.end_row();
@@ -635,14 +682,17 @@ impl App {
                             ui.label(fill(Msg::SuiteProjectSignature.tr(lang), &[&words]));
                         }
                         if found.summary.any_wrong_signature() {
-                            ui.colored_label(DANGER, Msg::SuiteSigInvalid.tr(lang));
+                            ui.colored_label(danger_ink(), Msg::SuiteSigInvalid.tr(lang));
                         }
                         for problem in &found.key_problems {
-                            ui.colored_label(DANGER, problem.as_str());
+                            ui.colored_label(danger_ink(), problem.as_str());
                         }
                         if !found.summary.findings.is_empty() {
                             let count = found.summary.findings.len().to_string();
-                            ui.colored_label(DANGER, fill(Msg::SuiteFindings.tr(lang), &[&count]));
+                            ui.colored_label(
+                                danger_ink(),
+                                fill(Msg::SuiteFindings.tr(lang), &[&count]),
+                            );
                             for f in &found.summary.findings {
                                 ui.label(format!("{} {}", f.code.code(), f.detail));
                             }
@@ -661,7 +711,7 @@ impl App {
                         }
                     }
                     Err(why) => {
-                        ui.colored_label(DANGER, why.as_str());
+                        ui.colored_label(danger_ink(), why.as_str());
                     }
                 }
                 ui.horizontal(|ui| {
@@ -809,55 +859,53 @@ impl App {
 
     fn panel_model_tree(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(Msg::ModelTitle.tr(lang))
-                .strong()
-                .color(title_colour(ui.visuals())),
-        );
-        ui.separator();
         let editable = !self.win.read_only;
         let has_step = self.win.selection.step().is_some();
         let mut add = None;
         let mut remove = false;
         let mut break_now = false;
+        // two rows: the steps of the box, then the parts and the solids with what removes a step
         ui.horizontal_wrapped(|ui| {
-            for (kind, msg) in [
-                (NewStep::Hole, Msg::AddHole),
-                (NewStep::Post, Msg::AddPost),
-                (NewStep::Edging, Msg::AddEdging),
-                (NewStep::Extrude, Msg::AddExtrude),
-                (NewStep::Pocket, Msg::AddPocket),
-                (NewStep::HolePattern, Msg::AddHolePattern),
-                (NewStep::PostPattern, Msg::AddPostPattern),
-                (NewStep::Fins, Msg::AddFins),
-                (NewStep::Part, Msg::AddPart),
-                (NewStep::Mate, Msg::AddMate),
-                (NewStep::Turned, Msg::AddTurned),
-                (NewStep::Swept, Msg::AddSwept),
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            for (kind, msg, icon) in [
+                (NewStep::Hole, Msg::AddHole, Icon::Hole),
+                (NewStep::Post, Msg::AddPost, Icon::Post),
+                (NewStep::Edging, Msg::AddEdging, Icon::Edging),
+                (NewStep::Extrude, Msg::AddExtrude, Icon::Extrude),
+                (NewStep::Pocket, Msg::AddPocket, Icon::Pocket),
+                (NewStep::HolePattern, Msg::AddHolePattern, Icon::HolePattern),
+                (NewStep::PostPattern, Msg::AddPostPattern, Icon::PostPattern),
             ] {
-                if ui
-                    .add_enabled(editable, egui::Button::new(msg.tr(lang)))
-                    .clicked()
-                {
+                if style::tool_button(ui, icon, msg.tr(lang), false, editable) {
                     add = Some(kind);
                 }
             }
-            if ui
-                .add_enabled(
-                    editable && has_step,
-                    egui::Button::new(Msg::RemoveStep.tr(lang)),
-                )
-                .clicked()
-            {
-                remove = true;
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            for (kind, msg, icon) in [
+                (NewStep::Fins, Msg::AddFins, Icon::Fins),
+                (NewStep::Part, Msg::AddPart, Icon::Part),
+                (NewStep::Mate, Msg::AddMate, Icon::Mate),
+                (NewStep::Turned, Msg::AddTurned, Icon::Turned),
+                (NewStep::Swept, Msg::AddSwept, Icon::Swept),
+            ] {
+                if style::tool_button(ui, icon, msg.tr(lang), false, editable) {
+                    add = Some(kind);
+                }
             }
-            if matches!(self.win.selection, Selection::Pattern(_))
-                && ui
-                    .add_enabled(editable, egui::Button::new(Msg::PatternBreak.tr(lang)))
-                    .clicked()
-            {
-                break_now = true;
+            style::tool_separator(ui);
+            let can_remove = editable && has_step;
+            remove = style::tool_button(
+                ui,
+                Icon::Delete,
+                Msg::RemoveStep.tr(lang),
+                false,
+                can_remove,
+            );
+            if matches!(self.win.selection, Selection::Pattern(_)) {
+                let words = Msg::PatternBreak.tr(lang);
+                break_now = style::tool_button(ui, Icon::Break, words, false, editable);
             }
         });
         if let Some(kind) = add {
@@ -873,14 +921,13 @@ impl App {
         let mut picked = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for group in self.win.tree() {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(group.title.tr(lang)).color(DIM));
+                style::section(ui, group.title.tr(lang));
                 for item in group.items {
                     let (suffix, colour) = match item.mark {
-                        Mark::Normal => ("", TEXT),
-                        Mark::Suppressed => ("  [off]", DIM),
-                        Mark::Failed => ("  [!]", DANGER),
-                        Mark::AfterTip => ("  [-]", DIM),
+                        Mark::Normal => ("", text_ink()),
+                        Mark::Suppressed => ("  [off]", dim_ink()),
+                        Mark::Failed => ("  [!]", danger_ink()),
+                        Mark::AfterTip => ("  [-]", dim_ink()),
                     };
                     let text = egui::RichText::new(format!("{}{suffix}", item.label)).color(colour);
                     let selected = self.win.selection == item.selection;
@@ -896,14 +943,6 @@ impl App {
     }
 
     fn panel_properties(&mut self, ui: &mut egui::Ui) {
-        let lang = self.win.lang;
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(Msg::PropertiesTitle.tr(lang))
-                .strong()
-                .color(title_colour(ui.visuals())),
-        );
-        ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
             self.properties_body(ui);
         });
@@ -914,7 +953,7 @@ impl App {
     fn sheet_body(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
         let editable = !self.win.read_only;
-        ui.label(egui::RichText::new(Msg::SheetHint.tr(lang)).color(DIM));
+        ui.label(egui::RichText::new(Msg::SheetHint.tr(lang)).color(dim_ink()));
         ui.add_space(6.0);
         let mut edited: Option<(String, String)> = None;
         let mut removed: Option<String> = None;
@@ -929,23 +968,24 @@ impl App {
                         .strong()
                         .color(title_colour(ui.visuals())),
                 );
-                ui.label(egui::RichText::new(format!("= {}", row.text)).color(TEXT));
+                ui.label(egui::RichText::new(format!("= {}", row.text)).color(text_ink()));
                 if row.kind != VarKind::Length {
                     ui.label(
                         egui::RichText::new(format!("({})", var_kind_msg(row.kind).tr(lang)))
-                            .color(DIM),
+                            .color(dim_ink()),
                     );
                 }
             });
             ui.label(
-                egui::RichText::new(format!("{}: {used}", Msg::VariableUsedBy.tr(lang))).color(DIM),
+                egui::RichText::new(format!("{}: {used}", Msg::VariableUsedBy.tr(lang)))
+                    .color(dim_ink()),
             );
             let link = links.iter().find(|l| l.variable == row.name);
             if let Some(link) = link {
                 let words = fill(Msg::FollowRow.tr(lang), &[&link.constraint, &link.sketch]);
-                ui.label(egui::RichText::new(words).color(DIM));
+                ui.label(egui::RichText::new(words).color(dim_ink()));
                 if let Some(why) = &link.broken {
-                    ui.colored_label(DANGER, fill(Msg::FollowBroken.tr(lang), &[why]));
+                    ui.colored_label(danger_ink(), fill(Msg::FollowBroken.tr(lang), &[why]));
                 }
                 let stop = egui::Button::new(Msg::FollowStopButton.tr(lang));
                 if ui.add_enabled(editable, stop).clicked() {
@@ -987,7 +1027,7 @@ impl App {
             self.var_edits.remove(&name);
         }
         ui.separator();
-        ui.label(egui::RichText::new(Msg::AddVariable.tr(lang)).color(DIM));
+        ui.label(egui::RichText::new(Msg::AddVariable.tr(lang)).color(dim_ink()));
         let mut add = false;
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.new_name)
@@ -1027,7 +1067,7 @@ impl App {
             return;
         }
         ui.separator();
-        ui.label(egui::RichText::new(Msg::FollowHeading.tr(lang)).color(DIM));
+        ui.label(egui::RichText::new(Msg::FollowHeading.tr(lang)).color(dim_ink()));
         let mut follow = false;
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("follow-sketch")
@@ -1072,7 +1112,7 @@ impl App {
             return;
         }
         if self.win.fields.is_empty() && self.win.selection.step().is_none() {
-            ui.label(egui::RichText::new(Msg::NothingSelected.tr(lang)).color(DIM));
+            ui.label(egui::RichText::new(Msg::NothingSelected.tr(lang)).color(dim_ink()));
             return;
         }
         let hint = match self.win.selection {
@@ -1082,52 +1122,67 @@ impl App {
             _ => None,
         };
         if let Some(hint) = hint {
-            ui.label(egui::RichText::new(hint.tr(lang)).color(DIM));
+            ui.label(egui::RichText::new(hint.tr(lang)).color(dim_ink()));
             ui.add_space(6.0);
         }
-        for i in 0..self.win.fields.len() {
-            let field = self.win.fields[i].clone();
-            ui.label(egui::RichText::new(field.label.tr(lang)).color(DIM));
-            match &field.input {
-                Input::Text => {
-                    let mut text = field.text.clone();
-                    let edit = egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY);
-                    let response = ui.add_enabled(field.editable, edit);
-                    if response.changed() {
-                        self.win.type_in(i, text);
-                    }
-                    if response.lost_focus() {
-                        self.win.commit(i);
-                    }
-                    if !field.note.is_empty() {
-                        ui.label(egui::RichText::new(format!("= {}", field.note)).color(DIM));
-                    }
-                }
-                Input::Choice(choices) => {
-                    let current = choices
-                        .iter()
-                        .find(|(value, _)| *value == field.text)
-                        .map_or("", |(_, msg)| msg.tr(lang));
-                    let mut picked: Option<&'static str> = None;
-                    ui.add_enabled_ui(field.editable, |ui| {
-                        egui::ComboBox::from_id_salt(("choice", i))
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for (value, msg) in choices {
-                                    let chosen = *value == field.text;
-                                    if ui.selectable_label(chosen, msg.tr(lang)).clicked() {
-                                        picked = Some(*value);
-                                    }
-                                }
+        egui::Grid::new("properties")
+            .num_columns(2)
+            .spacing(egui::vec2(10.0, 6.0))
+            .max_col_width((ui.available_width() * 0.55).max(110.0))
+            .show(ui, |ui| {
+                for i in 0..self.win.fields.len() {
+                    let field = self.win.fields[i].clone();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(field.label.tr(lang)).color(dim_ink()),
+                        )
+                        .wrap(),
+                    );
+                    ui.vertical(|ui| match &field.input {
+                        Input::Text => {
+                            let mut text = field.text.clone();
+                            let edit =
+                                egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY);
+                            let response = ui.add_enabled(field.editable, edit);
+                            if response.changed() {
+                                self.win.type_in(i, text);
+                            }
+                            if response.lost_focus() {
+                                self.win.commit(i);
+                            }
+                            if !field.note.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(format!("= {}", field.note))
+                                        .color(dim_ink()),
+                                );
+                            }
+                        }
+                        Input::Choice(choices) => {
+                            let current = choices
+                                .iter()
+                                .find(|(value, _)| *value == field.text)
+                                .map_or("", |(_, msg)| msg.tr(lang));
+                            let mut picked: Option<&'static str> = None;
+                            ui.add_enabled_ui(field.editable, |ui| {
+                                egui::ComboBox::from_id_salt(("choice", i))
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for (value, msg) in choices {
+                                            let chosen = *value == field.text;
+                                            if ui.selectable_label(chosen, msg.tr(lang)).clicked() {
+                                                picked = Some(*value);
+                                            }
+                                        }
+                                    });
                             });
+                            if let Some(value) = picked {
+                                self.win.choose(i, value);
+                            }
+                        }
                     });
-                    if let Some(value) = picked {
-                        self.win.choose(i, value);
-                    }
+                    ui.end_row();
                 }
-            }
-            ui.add_space(4.0);
-        }
+            });
         self.step_state(ui);
     }
 
@@ -1139,17 +1194,17 @@ impl App {
         };
         ui.separator();
         let (word, colour) = match &state {
-            StepState::Valid => (Msg::StateValid, OK),
-            StepState::Suppressed => (Msg::StateSuppressed, DIM),
-            StepState::Failed(_) => (Msg::StateFailed, DANGER),
-            StepState::AfterTip => (Msg::StateAfterTip, DIM),
+            StepState::Valid => (Msg::StateValid, ok_ink()),
+            StepState::Suppressed => (Msg::StateSuppressed, dim_ink()),
+            StepState::Failed(_) => (Msg::StateFailed, danger_ink()),
+            StepState::AfterTip => (Msg::StateAfterTip, dim_ink()),
         };
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(Msg::StateLabel.tr(lang)).color(DIM));
+            ui.label(egui::RichText::new(Msg::StateLabel.tr(lang)).color(dim_ink()));
             ui.label(egui::RichText::new(word.tr(lang)).color(colour));
         });
         if let StepState::Failed(error) = &state {
-            ui.colored_label(DANGER, error_text(error, lang));
+            ui.colored_label(danger_ink(), error_text(error, lang));
         }
         let mut suppressed = self.win.selected_suppressed();
         let editable = !self.win.read_only;
@@ -1166,29 +1221,24 @@ impl App {
 
     fn panel_console_model(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
+        if self.win.status.is_problem() {
+            ui.label(egui::RichText::new(self.win.status.text(lang)).color(danger_ink()));
+        }
         ui.horizontal(|ui| {
-            let colour = if self.win.status.is_problem() {
-                DANGER
-            } else {
-                OK
-            };
-            ui.label(egui::RichText::new(self.win.status.text(lang)).color(colour));
-        });
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(self.win.measures_text()).color(TEXT));
+            ui.label(egui::RichText::new(self.win.measures_text()).color(text_ink()));
             ui.separator();
             let fit = &self.win.info.fit;
             let colour = if fit.fits {
-                OK
+                ok_ink()
             } else if fit.fits_turned {
-                ACCENT
+                warn_ink()
             } else {
-                DANGER
+                danger_ink()
             };
             ui.label(egui::RichText::new(self.win.fit_text()).color(colour));
             if let Some(failed) = self.win.failed_text() {
                 ui.separator();
-                ui.label(egui::RichText::new(failed).color(DANGER));
+                ui.label(egui::RichText::new(failed).color(danger_ink()));
             }
         });
     }
@@ -1222,7 +1272,7 @@ impl App {
             } else {
                 Msg::MeasureHint
             };
-            ui.label(egui::RichText::new(hint.tr(lang)).color(DIM));
+            ui.label(egui::RichText::new(hint.tr(lang)).color(dim_ink()));
         });
         let rows: Vec<String> = self
             .win
@@ -1235,7 +1285,7 @@ impl App {
             .max_height(84.0)
             .show(ui, |ui| {
                 if rows.is_empty() {
-                    ui.label(egui::RichText::new(Msg::NoMeasurements.tr(lang)).color(DIM));
+                    ui.label(egui::RichText::new(Msg::NoMeasurements.tr(lang)).color(dim_ink()));
                 }
                 for (i, row) in rows.iter().enumerate() {
                     ui.horizontal(|ui| {
@@ -1865,7 +1915,9 @@ impl App {
                             );
                         });
                         if self.panels.import_file.trim().is_empty() {
-                            ui.label(egui::RichText::new(Msg::PanelImportNone.tr(lang)).color(DIM));
+                            ui.label(
+                                egui::RichText::new(Msg::PanelImportNone.tr(lang)).color(dim_ink()),
+                            );
                         } else {
                             ui.horizontal(|ui| {
                                 if ui.button(Msg::PanelImportPreview.tr(lang)).clicked() {
@@ -1878,7 +1930,8 @@ impl App {
                         }
                         if !self.panels.import_look.is_empty() {
                             ui.label(
-                                egui::RichText::new(self.panels.import_look.as_str()).color(DIM),
+                                egui::RichText::new(self.panels.import_look.as_str())
+                                    .color(dim_ink()),
                             );
                         }
                         if !self.panels.import_lines.is_empty() {
@@ -1923,13 +1976,14 @@ impl App {
                         let side = self.win.ui.panels.section_preview_size as f32;
                         if !pictures.is_empty() {
                             ui.label(
-                                egui::RichText::new(Msg::PanelSectionPictures.tr(lang)).color(DIM),
+                                egui::RichText::new(Msg::PanelSectionPictures.tr(lang))
+                                    .color(dim_ink()),
                             );
                         }
                         ui.horizontal_wrapped(|ui| {
                             for (title, lines) in &pictures {
                                 ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(title.as_str()).color(DIM));
+                                    ui.label(egui::RichText::new(title.as_str()).color(dim_ink()));
                                     let (response, painter) = ui.allocate_painter(
                                         Vec2::new(side, side),
                                         egui::Sense::hover(),
@@ -2107,7 +2161,7 @@ impl App {
                 }
                 if panel == Panel::SketchExport {
                     if names.is_empty() {
-                        ui.label(egui::RichText::new(Msg::PanelNoSketch.tr(lang)).color(DIM));
+                        ui.label(egui::RichText::new(Msg::PanelNoSketch.tr(lang)).color(dim_ink()));
                     } else {
                         ui.horizontal(|ui| {
                             ui.label(Msg::FieldSketch.tr(lang));
@@ -2462,7 +2516,7 @@ fn show_dialog(ctx: &egui::Context, d: &mut Dialog, lang: Lang) -> Option<Outcom
                 }
             });
             if let Some(e) = &d.browser.error {
-                ui.colored_label(DANGER, e.as_str());
+                ui.colored_label(danger_ink(), e.as_str());
             }
             if ui
                 .checkbox(&mut d.browser.show_all, Msg::AllFiles.tr(lang))
@@ -2474,7 +2528,7 @@ fn show_dialog(ctx: &egui::Context, d: &mut Dialog, lang: Lang) -> Option<Outcom
                 .max_height(300.0)
                 .show(ui, |ui| {
                     if d.browser.entries.is_empty() {
-                        ui.label(egui::RichText::new(Msg::EmptyFolder.tr(lang)).color(DIM));
+                        ui.label(egui::RichText::new(Msg::EmptyFolder.tr(lang)).color(dim_ink()));
                     }
                     for e in d.browser.entries.clone() {
                         let label = if e.is_dir {
@@ -2688,18 +2742,15 @@ impl App {
     fn panel_sketch_tools(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
         ui.horizontal_wrapped(|ui| {
-            ui.label(
-                egui::RichText::new(Msg::ToolsTitle.tr(lang))
-                    .strong()
-                    .color(title_colour(ui.visuals())),
-            );
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             for tool in Tool::ALL {
                 let on = self.sketch.tool == tool;
-                if ui.selectable_label(on, tool.msg().tr(lang)).clicked() {
+                if style::tool_button(ui, tool_icon(tool), tool.msg().tr(lang), on, true) {
                     self.sketch.set_tool(tool);
                 }
             }
-            ui.separator();
+        });
+        ui.horizontal_wrapped(|ui| {
             ui.checkbox(
                 &mut self.sketch.construction_mode,
                 Msg::ConstructionMode.tr(lang),
@@ -2709,33 +2760,24 @@ impl App {
                 &mut self.sketch.auto_constraints,
                 Msg::AutoConstraints.tr(lang),
             );
-            ui.separator();
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             let has_elements = !self.sketch.picked.elements.is_empty();
-            if ui
-                .add_enabled(
-                    has_elements,
-                    egui::Button::new(Msg::ToggleConstruction.tr(lang)),
-                )
-                .clicked()
-            {
+            let words = Msg::ToggleConstruction.tr(lang);
+            if style::tool_button(ui, Icon::Construction, words, false, has_elements) {
                 self.sketch.toggle_construction();
             }
             let has_any = !self.sketch.picked.is_empty();
-            if ui
-                .add_enabled(has_any, egui::Button::new(Msg::DeleteSelection.tr(lang)))
-                .clicked()
-            {
+            let words = Msg::DeleteSelection.tr(lang);
+            if style::tool_button(ui, Icon::Delete, words, false, has_any) {
                 self.sketch.delete_selection();
             }
-            ui.separator();
+            style::tool_separator(ui);
             ui.add(egui::TextEdit::singleline(&mut self.sketch.name_input).desired_width(110.0));
-            if ui
-                .add_enabled(
-                    !self.win.read_only,
-                    egui::Button::new(Msg::KeepSketch.tr(lang)),
-                )
-                .clicked()
-            {
+            let words = Msg::KeepSketch.tr(lang);
+            let writable = !self.win.read_only;
+            if style::tool_button_labelled(ui, Icon::Save, words, false, writable) {
                 self.keep_sketch();
             }
         });
@@ -2745,13 +2787,7 @@ impl App {
     /// elements of the sketch.
     fn panel_constraints(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(Msg::ConstraintsTitle.tr(lang))
-                .strong()
-                .color(title_colour(ui.visuals())),
-        );
-        ui.label(egui::RichText::new(Msg::AddConstraintHint.tr(lang)).color(DIM));
+        ui.label(egui::RichText::new(Msg::AddConstraintHint.tr(lang)).color(dim_ink()));
         let available = self.sketch.available();
         let mut add = None;
         ui.horizontal_wrapped(|ui| {
@@ -2784,7 +2820,7 @@ impl App {
             .max_height(ui.available_height() * 0.55)
             .show(ui, |ui| {
                 if rows.is_empty() {
-                    ui.label(egui::RichText::new(Msg::NoConstraints.tr(lang)).color(DIM));
+                    ui.label(egui::RichText::new(Msg::NoConstraints.tr(lang)).color(dim_ink()));
                 }
                 for row in &rows {
                     ui.horizontal(|ui| {
@@ -2797,10 +2833,10 @@ impl App {
                             toggled = Some((row.id, on));
                         }
                         let colour = match (row.enabled, row.mark) {
-                            (false, _) => DIM,
-                            (true, RowMark::Ok) => TEXT,
+                            (false, _) => dim_ink(),
+                            (true, RowMark::Ok) => text_ink(),
                             (true, RowMark::Redundant) => POST,
-                            (true, RowMark::Conflict) => DANGER,
+                            (true, RowMark::Conflict) => danger_ink(),
                         };
                         let text = egui::RichText::new(format!(
                             "{}  {}  {}",
@@ -2846,7 +2882,7 @@ impl App {
                         row.label.tr(lang),
                         row.detail
                     ))
-                    .color(if row.construction { HOLE } else { TEXT });
+                    .color(if row.construction { HOLE } else { text_ink() });
                     if ui.selectable_label(row.selected, text).clicked() {
                         chosen = Some(row.id);
                     }
@@ -2861,13 +2897,7 @@ impl App {
     /// and the dimensions of the sketch with their values to edit.
     fn panel_dimensions(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
-        ui.add_space(4.0);
-        ui.label(
-            egui::RichText::new(Msg::DimensionsTitle.tr(lang))
-                .strong()
-                .color(title_colour(ui.visuals())),
-        );
-        ui.label(egui::RichText::new(Msg::DimensionsHint.tr(lang)).color(DIM));
+        ui.label(egui::RichText::new(Msg::DimensionsHint.tr(lang)).color(dim_ink()));
         ui.add(
             egui::TextEdit::singleline(&mut self.sketch.dim_input)
                 .hint_text(Msg::DimValueHint.tr(lang))
@@ -2888,7 +2918,7 @@ impl App {
                     Msg::GroupVariables.tr(lang),
                     names.join(", ")
                 ))
-                .color(DIM),
+                .color(dim_ink()),
             );
         }
         let available = self.sketch.dimensions_available();
@@ -3010,10 +3040,10 @@ impl App {
                             toggled = Some((row.id, on));
                         }
                         let colour = match (row.enabled, row.mark) {
-                            (false, _) => DIM,
-                            (true, RowMark::Ok) => TEXT,
+                            (false, _) => dim_ink(),
+                            (true, RowMark::Ok) => text_ink(),
                             (true, RowMark::Redundant) => POST,
-                            (true, RowMark::Conflict) => DANGER,
+                            (true, RowMark::Conflict) => danger_ink(),
                         };
                         let text = egui::RichText::new(format!(
                             "{}  {}  {}",
@@ -3044,7 +3074,7 @@ impl App {
                             text.clone_from(&shown);
                         }
                         let value = row.value.clone().unwrap_or_default();
-                        ui.label(egui::RichText::new(format!("= {value}")).color(DIM));
+                        ui.label(egui::RichText::new(format!("= {value}")).color(dim_ink()));
                     });
                     let mut reference = row.reference;
                     if ui
@@ -3084,20 +3114,21 @@ impl App {
             let colour = tone_colour(self.sketch.report.tone());
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
             ui.painter().circle_filled(rect.center(), 6.0, colour);
-            ui.label(egui::RichText::new(self.sketch.state_text()).color(colour));
-            ui.separator();
-            let status = if self.sketch.status.is_problem() {
-                DANGER
-            } else {
-                OK
+            let words = match self.sketch.report.tone() {
+                Tone::Green => ok_ink(),
+                Tone::Amber => warn_ink(),
+                Tone::Red => danger_ink(),
             };
-            ui.label(egui::RichText::new(self.sketch.status.text(lang)).color(status));
+            ui.label(egui::RichText::new(self.sketch.state_text()).color(words));
         });
+        if self.sketch.status.is_problem() {
+            ui.label(egui::RichText::new(self.sketch.status.text(lang)).color(danger_ink()));
+        }
         let lines = self.sketch.problem_lines();
         if !lines.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for line in &lines {
-                    ui.colored_label(DANGER, line.as_str());
+                    ui.colored_label(danger_ink(), line.as_str());
                 }
                 if !self.sketch.report.problems().is_empty()
                     && ui.button(Msg::DisableProblems.tr(lang)).clicked()
@@ -3106,7 +3137,7 @@ impl App {
                 }
             });
         }
-        ui.label(egui::RichText::new(self.sketch.tool.hint().tr(lang)).color(DIM));
+        ui.label(egui::RichText::new(self.sketch.tool.hint().tr(lang)).color(dim_ink()));
         // the entry line: a point typed as text is placed as a click would place it
         ui.horizontal(|ui| {
             ui.label(Msg::PointEntryLabel.tr(lang));
@@ -3207,7 +3238,7 @@ impl App {
                 let constraints = self.sketch.available();
                 let dimensions = self.sketch.dimensions_available();
                 if constraints.is_empty() && dimensions.is_empty() {
-                    ui.label(egui::RichText::new(Msg::AddConstraintHint.tr(lang)).color(DIM));
+                    ui.label(egui::RichText::new(Msg::AddConstraintHint.tr(lang)).color(dim_ink()));
                 }
                 for tool in constraints {
                     if ui.button(tool.msg().tr(lang)).clicked() {
@@ -3372,32 +3403,112 @@ impl App {
         }
     }
 
-    /// The name of the file in use, with what is said about it.
-    fn title_strip(&mut self, ui: &mut egui::Ui) {
+    /// The tool bar under the menus: the file, the changes, the two ways of working, the view and the look. The answer is the command
+    /// of the button pressed, which is done as the same entry of the menus.
+    fn tool_strip(&mut self, ui: &mut egui::Ui) -> Option<Cmd> {
         let lang = self.win.lang;
-        egui::Panel::top("title").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("EH3D-PHOENIX-CAD")
-                        .strong()
-                        .color(title_colour(ui.visuals())),
-                );
-                ui.separator();
-                let (path, dirty) = if self.workspace == StartView::Sketch {
-                    (self.sketch.path.as_ref(), self.sketch.dirty)
-                } else {
-                    (self.win.path.as_ref(), self.win.dirty)
-                };
-                let name = path
-                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                    .unwrap_or_default();
-                ui.label(egui::RichText::new(name).color(TEXT));
-                if dirty {
-                    ui.label(egui::RichText::new(Msg::Unsaved.tr(lang)).color(ACCENT));
-                }
-                if self.win.read_only {
-                    ui.label(egui::RichText::new(Msg::ReadOnlyBadge.tr(lang)).color(DANGER));
-                }
+        let words = dockui::view_lang(lang);
+        let facts = self.menu_facts();
+        let sketch = facts.sketch_mode;
+        let can_save = facts.can_save || sketch;
+        let mode = look();
+        let mut cmd = None;
+        let mut toggle = false;
+        style::tool_bar(ui, "tools", |ui| {
+            let std = |a: StdAction| Some(Cmd::Std(a));
+            if style::tool_button(ui, Icon::New, dock_word(words, DockText::New), false, true) {
+                cmd = std(StdAction::New);
+            }
+            if style::tool_button(
+                ui,
+                Icon::Open,
+                dock_word(words, DockText::Open),
+                false,
+                true,
+            ) {
+                cmd = std(StdAction::Open);
+            }
+            if style::tool_button(
+                ui,
+                Icon::Save,
+                dock_word(words, DockText::Save),
+                false,
+                can_save,
+            ) {
+                cmd = std(StdAction::Save);
+            }
+            style::tool_separator(ui);
+            let undo = dock_word(words, DockText::Undo);
+            if style::tool_button(ui, Icon::Undo, undo, false, facts.can_undo) {
+                cmd = std(StdAction::Undo);
+            }
+            let redo = dock_word(words, DockText::Redo);
+            if style::tool_button(ui, Icon::Redo, redo, false, facts.can_redo) {
+                cmd = std(StdAction::Redo);
+            }
+            style::tool_separator(ui);
+            let model = Msg::ModelTitle.tr(lang);
+            if style::tool_button_labelled(ui, Icon::Cube, model, !sketch, true) {
+                cmd = Some(Cmd::EditModel);
+            }
+            let drawing = Msg::WorkspaceSketch.tr(lang);
+            if style::tool_button_labelled(ui, Icon::Sketch, drawing, sketch, true) {
+                cmd = Some(Cmd::EditSketch);
+            }
+            style::tool_separator(ui);
+            if style::tool_button(ui, Icon::Fit, Msg::FitView.tr(lang), false, true) {
+                cmd = Some(Cmd::FitView);
+            }
+            if style::tool_button(ui, Icon::Layers, Msg::PlTitle.tr(lang), false, true) {
+                cmd = Some(Cmd::ShowDrawings);
+            }
+            if style::tool_button(ui, Icon::Measure, Msg::ReportShow.tr(lang), false, !sketch) {
+                cmd = Some(Cmd::FitReport);
+            }
+            style::tool_separator(ui);
+            let other = mode.toggled().label().get(words);
+            toggle = style::tool_button(ui, Icon::Theme, other, false, true);
+        });
+        if toggle {
+            self.choose_look(ui.ctx(), mode.toggled());
+        }
+        cmd
+    }
+
+    /// The status bar at the foot: the file in use with what is said about it, what the last action answered and the units.
+    fn status_strip(&mut self, ui: &mut egui::Ui) {
+        let lang = self.win.lang;
+        let sketch = self.workspace == StartView::Sketch;
+        style::status_bar(ui, "status", |ui| {
+            let (path, dirty) = if sketch {
+                (self.sketch.path.as_ref(), self.sketch.dirty)
+            } else {
+                (self.win.path.as_ref(), self.win.dirty)
+            };
+            let name = path
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            ui.label(egui::RichText::new(name).strong());
+            if dirty {
+                ui.colored_label(warn_ink(), Msg::Unsaved.tr(lang));
+            }
+            if self.win.read_only {
+                ui.colored_label(danger_ink(), Msg::ReadOnlyBadge.tr(lang));
+            }
+            ui.separator();
+            let status = if sketch {
+                &self.sketch.status
+            } else {
+                &self.win.status
+            };
+            let colour = if status.is_problem() {
+                danger_ink()
+            } else {
+                ok_ink()
+            };
+            ui.colored_label(colour, status.text(lang));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new("mm").color(dim_ink()));
             });
         });
     }
@@ -3473,9 +3584,9 @@ impl App {
         });
         let lines = self.plans.lines(lang);
         let tone = |t: PlanTone| match t {
-            PlanTone::Plain => TEXT,
-            PlanTone::Good => OK,
-            PlanTone::Bad => DANGER,
+            PlanTone::Plain => text_ink(),
+            PlanTone::Good => ok_ink(),
+            PlanTone::Bad => danger_ink(),
         };
         egui::ScrollArea::vertical().show(ui, |ui| {
             if let Some(h) = &lines.head {
@@ -3632,12 +3743,12 @@ impl App {
                 }
             }
             if !lines.issues.is_empty() {
-                ui.label(egui::RichText::new(Msg::PlIssues.tr(lang)).color(ACCENT));
+                ui.label(egui::RichText::new(Msg::PlIssues.tr(lang)).color(warn_ink()));
                 for l in &lines.issues {
                     ui.label(egui::RichText::new(&l.text).color(tone(l.tone)));
                 }
             } else if has_sheet {
-                ui.label(egui::RichText::new(Msg::PlClean.tr(lang)).color(OK));
+                ui.label(egui::RichText::new(Msg::PlClean.tr(lang)).color(ok_ink()));
             }
             if let Some(eval) = &self.plans.eval {
                 let width = ui.available_width().max(120.0);
@@ -3920,6 +4031,7 @@ impl App {
             }
             Cmd::Report(panel) => self.panels.open = Some(panel),
             Cmd::Language(lang) => self.win.lang = lang,
+            Cmd::Theme(mode) => self.choose_look(ctx, mode),
         }
     }
 
@@ -3948,6 +4060,17 @@ impl App {
         if let Some(kept) = self.sketch.sketch_for_project() {
             self.win.keep_sketch(kept);
             self.sketch.mark_kept();
+        }
+    }
+
+    /// Changes the look of the window and keeps the choice for the next time.
+    fn choose_look(&mut self, ctx: &egui::Context, mode: ThemeMode) {
+        apply_look(ctx, mode);
+        let Some(path) = self.theme_path.as_ref() else {
+            return;
+        };
+        if let Err(e) = themefile::save(path, mode) {
+            self.win.status = Status::Error(CadError::Io(format!("{}: {e}", path.display())));
         }
     }
 
@@ -4095,14 +4218,22 @@ impl eframe::App for Shell {
         self.dock.set_language(dockui::view_lang(lang));
         self.dock.set_about(Shell::about());
         self.dock.set_brand(dockui::about_brand());
+        let mut ticked = dockui::checks(lang);
+        ticked.extend(dockui::theme_checks(look()));
         self.dock
-            .set_menu_state(dockui::disabled_entries(&facts), dockui::checks(lang));
+            .set_menu_state(dockui::disabled_entries(&facts), ticked);
         // the menu bar, then the name of the file, then the panels
         let mut chosen = None;
         egui::Panel::top("menu").show(ui, |ui| {
             chosen = self.dock.menu_bar(ui, &self.bar);
         });
-        self.app.borrow_mut().title_strip(ui);
+        let tool = {
+            let mut app = self.app.borrow_mut();
+            let tool = app.tool_strip(ui);
+            app.status_strip(ui);
+            tool
+        };
+        let chosen = chosen.or_else(|| tool.map(MenuChosen::App));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.dock.show(ui));
@@ -4166,9 +4297,35 @@ fn install_fonts(ctx: &egui::Context) {
     }
 }
 
-/// The colours of the theme Forge for the controls of egui.
+/// Sets the look of the whole window.
 fn apply_theme(ctx: &egui::Context, theme: ShotTheme) {
-    ctx.set_visuals(theme_visuals(theme));
+    apply_look(ctx, theme_mode(theme));
+}
+
+fn apply_look(ctx: &egui::Context, mode: ThemeMode) {
+    LIGHT.store(mode == ThemeMode::Light, Ordering::Relaxed);
+    style::apply(ctx, Phoenix::Cad, mode);
+}
+
+/// The theme Forge, the one the window starts with, is the dark look of the programs.
+fn theme_mode(theme: ShotTheme) -> ThemeMode {
+    match theme {
+        ShotTheme::Forge | ShotTheme::Dark => ThemeMode::Dark,
+        ShotTheme::Light => ThemeMode::Light,
+    }
+}
+
+/// The drawing of a tool of the sketch.
+fn tool_icon(tool: Tool) -> Icon {
+    match tool {
+        Tool::Select => Icon::Select,
+        Tool::Point => Icon::Point,
+        Tool::Line => Icon::Segment,
+        Tool::Polyline => Icon::Polyline,
+        Tool::Rectangle => Icon::Rectangle,
+        Tool::Circle => Icon::Circle,
+        Tool::Arc => Icon::Arc,
+    }
 }
 
 /// The word for what a variable holds.
@@ -4196,29 +4353,9 @@ fn canvas_title_colour() -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+#[cfg(test)]
 fn theme_visuals(theme: ShotTheme) -> egui::Visuals {
-    match theme {
-        ShotTheme::Forge => {}
-        ShotTheme::Dark => return egui::Visuals::dark(),
-        ShotTheme::Light => return egui::Visuals::light(),
-    }
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = PANEL;
-    v.window_fill = RAISED;
-    v.extreme_bg_color = Color32::from_rgb(0x14, 0x11, 0x0e);
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = Color32::from_rgba_unmultiplied(0xff, 0xb0, 0x00, 110);
-    v.selection.stroke = Stroke::new(1.5, ACCENT);
-    v.widgets.inactive.bg_stroke =
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xff, 0xb0, 0x00, 110));
-    v.widgets.inactive.weak_bg_fill = RAISED;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.5, ACCENT);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x33, 0x28, 0x1c);
-    v.widgets.active.bg_stroke = Stroke::new(2.0, ACCENT);
-    v.widgets.inactive.corner_radius = 6.0.into();
-    v.widgets.hovered.corner_radius = 6.0.into();
-    v.widgets.active.corner_radius = 6.0.into();
-    v
+    style::visuals(Phoenix::Cad, theme_mode(theme))
 }
 
 /// What the window needs to start.
@@ -4325,6 +4462,11 @@ pub fn run(start: Start) -> Result<(), String> {
             install_fonts(&cc.egui_ctx);
             apply_theme(&cc.egui_ctx, ShotTheme::Forge);
             let mut app = App::new(win, sketch, view);
+            // the look chosen the last time
+            app.theme_path = themefile::for_user();
+            if let Some(mode) = app.theme_path.as_deref().and_then(themefile::load) {
+                apply_look(&cc.egui_ctx, mode);
+            }
             // the path of the signing key used last lives in the folder of the user too
             app.key_store = KeyStore::for_user(Phoenix::Cad);
             open_asked(&mut app, viewer, cut, sign);
