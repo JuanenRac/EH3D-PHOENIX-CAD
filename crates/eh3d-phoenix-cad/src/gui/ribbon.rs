@@ -493,7 +493,7 @@ impl App {
                             let enabled = !off.iter().any(|x| x == id);
                             let button = egui::Button::new(msg.tr(lang));
                             if ui.add_enabled(enabled, button).clicked() {
-                                below_cmd = Some(entry);
+                                *cmd = Some(entry);
                                 ui.close();
                             }
                         }
