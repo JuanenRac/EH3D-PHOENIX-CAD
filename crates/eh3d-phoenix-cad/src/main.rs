@@ -1793,8 +1793,13 @@ fn window_request(args: &[String]) -> Option<Result<shot::WindowArgs, String>> {
 
 #[cfg(feature = "gui")]
 fn start_of(parsed: &shot::WindowArgs) -> Result<eh3d_phoenix_cad::gui::Start, String> {
-    let (settings, ui) = load_settings(parsed.config.as_deref())?;
-    let (solver, sketch_ui) = load_sketch_settings(parsed.config.as_deref())?;
+    // without `--config` the window reads the file its editor of settings writes; a picture reads none
+    let config = parsed.config.clone().or_else(|| {
+        let user = eh3d_dock::recent_store::user_dir(&|name| std::env::var(name).ok())?;
+        Some(user.join("settings-phoenix-cad.cfg")).filter(|p| parsed.shot.is_none() && p.is_file())
+    });
+    let (settings, ui) = load_settings(config.as_deref())?;
+    let (solver, sketch_ui) = load_sketch_settings(config.as_deref())?;
     let (project, sketch) = match parsed.files.first().cloned() {
         Some(f) if shot::is_sketch_file(&f) => (None, Some(f)),
         other => (other, None),
@@ -1814,11 +1819,12 @@ fn start_of(parsed: &shot::WindowArgs) -> Result<eh3d_phoenix_cad::gui::Start, S
         sketch,
         view,
         window: parsed.window,
-        config: parsed.config.clone(),
+        config,
         viewer: parsed.viewer.clone(),
         viewer_cut: parsed.viewer_cut,
         viewer_tilt: parsed.viewer_tilt,
         sign_window: parsed.sign_window,
+        show: parsed.show.clone(),
     })
 }
 

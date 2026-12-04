@@ -38,6 +38,7 @@ use eframe::egui::{
 };
 use eh3d_attachpanel::{AttachPanel, Program};
 use eh3d_dock::about::Phoenix;
+use eh3d_dock::controls;
 use eh3d_dock::core::AboutInfo;
 use eh3d_dock::gui::Dock;
 use eh3d_dock::icons::Icon;
@@ -57,9 +58,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod modelview;
+mod ribbon;
 mod signing;
 mod texts;
 mod themefile;
+mod toolbox;
 mod variants;
 
 /// The extensions of the public key files that check signatures.
@@ -237,6 +240,10 @@ struct App {
     config_path: Option<PathBuf>,
     /// Where the look chosen is kept; none keeps nothing.
     theme_path: Option<PathBuf>,
+    /// The window of the tools and the settings, while it is open.
+    toolbox: Option<toolbox::Toolbox>,
+    /// What a picture of the window was asked to show unfolded.
+    show_asked: Option<String>,
     /// Whether the 3D view and the sketch were drawn in this frame.
     drew_view3d: bool,
     drew_sketch: bool,
@@ -261,6 +268,8 @@ impl App {
             workspace,
             dim_edits: HashMap::new(),
             shot: None,
+            toolbox: None,
+            show_asked: None,
             dialog: None,
             var_edits: HashMap::new(),
             new_name: String::new(),
@@ -861,56 +870,18 @@ impl App {
         let lang = self.win.lang;
         let editable = !self.win.read_only;
         let has_step = self.win.selection.step().is_some();
-        let mut add = None;
         let mut remove = false;
         let mut break_now = false;
-        // two rows: the steps of the box, then the parts and the solids with what removes a step
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-            for (kind, msg, icon) in [
-                (NewStep::Hole, Msg::AddHole, Icon::Hole),
-                (NewStep::Post, Msg::AddPost, Icon::Post),
-                (NewStep::Edging, Msg::AddEdging, Icon::Edging),
-                (NewStep::Extrude, Msg::AddExtrude, Icon::Extrude),
-                (NewStep::Pocket, Msg::AddPocket, Icon::Pocket),
-                (NewStep::HolePattern, Msg::AddHolePattern, Icon::HolePattern),
-                (NewStep::PostPattern, Msg::AddPostPattern, Icon::PostPattern),
-            ] {
-                if style::tool_button(ui, icon, msg.tr(lang), false, editable) {
-                    add = Some(kind);
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-            for (kind, msg, icon) in [
-                (NewStep::Fins, Msg::AddFins, Icon::Fins),
-                (NewStep::Part, Msg::AddPart, Icon::Part),
-                (NewStep::Mate, Msg::AddMate, Icon::Mate),
-                (NewStep::Turned, Msg::AddTurned, Icon::Turned),
-                (NewStep::Swept, Msg::AddSwept, Icon::Swept),
-            ] {
-                if style::tool_button(ui, icon, msg.tr(lang), false, editable) {
-                    add = Some(kind);
-                }
-            }
-            style::tool_separator(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
             let can_remove = editable && has_step;
-            remove = style::tool_button(
-                ui,
-                Icon::Delete,
-                Msg::RemoveStep.tr(lang),
-                false,
-                can_remove,
-            );
+            let words = Msg::RemoveStep.tr(lang);
+            remove = style::tool_button(ui, Icon::Delete, words, false, can_remove);
             if matches!(self.win.selection, Selection::Pattern(_)) {
                 let words = Msg::PatternBreak.tr(lang);
                 break_now = style::tool_button(ui, Icon::Break, words, false, editable);
             }
         });
-        if let Some(kind) = add {
-            self.win.add_step(kind);
-        }
         if break_now {
             self.win.break_pattern();
         }
@@ -1210,8 +1181,7 @@ impl App {
         let editable = !self.win.read_only;
         let changed = ui
             .add_enabled_ui(editable, |ui| {
-                ui.checkbox(&mut suppressed, Msg::SuppressStep.tr(lang))
-                    .changed()
+                controls::toggle(ui, &mut suppressed, Msg::SuppressStep.tr(lang)).changed()
             })
             .inner;
         if changed {
@@ -1263,7 +1233,7 @@ impl App {
                         .set_measure_tool(if on { MeasureTool::Off } else { tool });
                 }
             }
-            ui.checkbox(&mut self.win.snap_to_grid, Msg::GridSnap.tr(lang));
+            controls::toggle(ui, &mut self.win.snap_to_grid, Msg::GridSnap.tr(lang));
             if ui.button(Msg::MeasureClear.tr(lang)).clicked() {
                 self.win.clear_measurements();
             }
@@ -2741,39 +2711,20 @@ impl App {
 
     fn panel_sketch_tools(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-            for tool in Tool::ALL {
-                let on = self.sketch.tool == tool;
-                if style::tool_button(ui, tool_icon(tool), tool.msg().tr(lang), on, true) {
-                    self.sketch.set_tool(tool);
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(
-                &mut self.sketch.construction_mode,
-                Msg::ConstructionMode.tr(lang),
-            );
-            ui.checkbox(&mut self.sketch.grid_snap, Msg::GridSnap.tr(lang));
-            ui.checkbox(
-                &mut self.sketch.auto_constraints,
-                Msg::AutoConstraints.tr(lang),
-            );
-        });
+        controls::toggle(
+            ui,
+            &mut self.sketch.construction_mode,
+            Msg::ConstructionMode.tr(lang),
+        );
+        controls::toggle(ui, &mut self.sketch.grid_snap, Msg::GridSnap.tr(lang));
+        controls::toggle(
+            ui,
+            &mut self.sketch.auto_constraints,
+            Msg::AutoConstraints.tr(lang),
+        );
+        ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            let has_elements = !self.sketch.picked.elements.is_empty();
-            let words = Msg::ToggleConstruction.tr(lang);
-            if style::tool_button(ui, Icon::Construction, words, false, has_elements) {
-                self.sketch.toggle_construction();
-            }
-            let has_any = !self.sketch.picked.is_empty();
-            let words = Msg::DeleteSelection.tr(lang);
-            if style::tool_button(ui, Icon::Delete, words, false, has_any) {
-                self.sketch.delete_selection();
-            }
-            style::tool_separator(ui);
             ui.add(egui::TextEdit::singleline(&mut self.sketch.name_input).desired_width(110.0));
             let words = Msg::KeepSketch.tr(lang);
             let writable = !self.win.read_only;
@@ -2791,12 +2742,11 @@ impl App {
         let available = self.sketch.available();
         let mut add = None;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             for tool in ConstraintTool::ALL {
                 let enabled = available.contains(&tool);
-                if ui
-                    .add_enabled(enabled, egui::Button::new(tool.msg().tr(lang)))
-                    .clicked()
-                {
+                let words = tool.msg().tr(lang);
+                if style::tool_button(ui, constraint_icon(tool), words, false, enabled) {
                     add = Some(tool);
                 }
             }
@@ -2924,94 +2874,17 @@ impl App {
         let available = self.sketch.dimensions_available();
         let mut add = None;
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             for tool in DimTool::ALL {
                 let enabled = available.contains(&tool);
-                if ui
-                    .add_enabled(enabled, egui::Button::new(tool.msg().tr(lang)))
-                    .clicked()
-                {
+                let words = tool.msg().tr(lang);
+                if style::tool_button(ui, dimension_icon(tool), words, false, enabled) {
                     add = Some(tool);
                 }
             }
         });
         if let Some(tool) = add {
             self.sketch.add_dimension(tool);
-        }
-        let can_round = self.sketch.can_round_corner();
-        if ui
-            .add_enabled(can_round, egui::Button::new(Msg::RoundCorner.tr(lang)))
-            .on_hover_text(Msg::RoundCornerHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.round_corner();
-        }
-        let can_mirror = self.sketch.can_mirror();
-        if ui
-            .add_enabled(can_mirror, egui::Button::new(Msg::MirrorSelection.tr(lang)))
-            .on_hover_text(Msg::MirrorHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.mirror_selection();
-        }
-        let can_chamfer_corner = self.sketch.can_chamfer_corner();
-        if ui
-            .add_enabled(
-                can_chamfer_corner,
-                egui::Button::new(Msg::ChamferCorner.tr(lang)),
-            )
-            .on_hover_text(Msg::ChamferHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.chamfer_corner();
-        }
-        let can_trim_line = self.sketch.can_trim_line();
-        if ui
-            .add_enabled(can_trim_line, egui::Button::new(Msg::TrimLine.tr(lang)))
-            .on_hover_text(Msg::TrimHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.trim_selected_line();
-        }
-        let can_extend_line = self.sketch.can_extend_line();
-        if ui
-            .add_enabled(can_extend_line, egui::Button::new(Msg::ExtendLine.tr(lang)))
-            .on_hover_text(Msg::ExtendHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.extend_selected_line();
-        }
-        let can_linear_pattern = self.sketch.can_linear_pattern();
-        if ui
-            .add_enabled(
-                can_linear_pattern,
-                egui::Button::new(Msg::LinearPattern.tr(lang)),
-            )
-            .on_hover_text(Msg::LinearPatternHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.linear_pattern_selection();
-        }
-        let can_circular_pattern = self.sketch.can_circular_pattern();
-        if ui
-            .add_enabled(
-                can_circular_pattern,
-                egui::Button::new(Msg::CircularPattern.tr(lang)),
-            )
-            .on_hover_text(Msg::CircularPatternHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.circular_pattern_selection();
-        }
-        let can_offset_outline = self.sketch.can_offset_outline();
-        if ui
-            .add_enabled(
-                can_offset_outline,
-                egui::Button::new(Msg::OffsetOutline.tr(lang)),
-            )
-            .on_hover_text(Msg::OffsetHint.tr(lang))
-            .clicked()
-        {
-            self.sketch.offset_selection();
         }
         let extend = ui.input(|i| i.modifiers.command);
         let rows: Vec<_> = self
@@ -3367,6 +3240,7 @@ impl App {
     /// What is done at the end of every frame: the mode follows the panel on show, and the windows
     /// that float over the frame are drawn.
     fn finish_frame(&mut self, ctx: &egui::Context) {
+        self.toolbox_window(ctx);
         self.workspace =
             dockui::mode_after_frame(self.workspace, self.drew_view3d, self.drew_sketch);
         self.report_window(ctx);
@@ -3384,6 +3258,26 @@ impl App {
     }
 
     /// What the window knows when it decides which entries of the menus can be chosen.
+    /// Shows what a picture of the window was asked for: a panel, the window of the tools or a list held unfolded.
+    fn show(&mut self, what: Option<String>) {
+        let Some(what) = what else {
+            return;
+        };
+        let panel = match what.as_str() {
+            "constraints" => Some(dockui::id::CONSTRAINTS),
+            "dimensions" => Some(dockui::id::DIMENSIONS),
+            _ => None,
+        };
+        if let Some(panel) = panel {
+            self.pending_dock
+                .push(DockAction::ShowPanel(panel.to_string()));
+            self.pending_active.push(panel);
+        } else if what.starts_with("tools") || what.starts_with("settings") || what == "notyet" {
+            self.open_toolbox(&what);
+        }
+        self.show_asked = Some(what);
+    }
+
     fn menu_facts(&self) -> MenuFacts {
         let sketch = self.workspace == StartView::Sketch;
         MenuFacts {
@@ -3405,76 +3299,6 @@ impl App {
 
     /// The tool bar under the menus: the file, the changes, the two ways of working, the view and the look. The answer is the command
     /// of the button pressed, which is done as the same entry of the menus.
-    fn tool_strip(&mut self, ui: &mut egui::Ui) -> Option<Cmd> {
-        let lang = self.win.lang;
-        let words = dockui::view_lang(lang);
-        let facts = self.menu_facts();
-        let sketch = facts.sketch_mode;
-        let can_save = facts.can_save || sketch;
-        let mode = look();
-        let mut cmd = None;
-        let mut toggle = false;
-        style::tool_bar(ui, "tools", |ui| {
-            let std = |a: StdAction| Some(Cmd::Std(a));
-            if style::tool_button(ui, Icon::New, dock_word(words, DockText::New), false, true) {
-                cmd = std(StdAction::New);
-            }
-            if style::tool_button(
-                ui,
-                Icon::Open,
-                dock_word(words, DockText::Open),
-                false,
-                true,
-            ) {
-                cmd = std(StdAction::Open);
-            }
-            if style::tool_button(
-                ui,
-                Icon::Save,
-                dock_word(words, DockText::Save),
-                false,
-                can_save,
-            ) {
-                cmd = std(StdAction::Save);
-            }
-            style::tool_separator(ui);
-            let undo = dock_word(words, DockText::Undo);
-            if style::tool_button(ui, Icon::Undo, undo, false, facts.can_undo) {
-                cmd = std(StdAction::Undo);
-            }
-            let redo = dock_word(words, DockText::Redo);
-            if style::tool_button(ui, Icon::Redo, redo, false, facts.can_redo) {
-                cmd = std(StdAction::Redo);
-            }
-            style::tool_separator(ui);
-            let model = Msg::ModelTitle.tr(lang);
-            if style::tool_button_labelled(ui, Icon::Cube, model, !sketch, true) {
-                cmd = Some(Cmd::EditModel);
-            }
-            let drawing = Msg::WorkspaceSketch.tr(lang);
-            if style::tool_button_labelled(ui, Icon::Sketch, drawing, sketch, true) {
-                cmd = Some(Cmd::EditSketch);
-            }
-            style::tool_separator(ui);
-            if style::tool_button(ui, Icon::Fit, Msg::FitView.tr(lang), false, true) {
-                cmd = Some(Cmd::FitView);
-            }
-            if style::tool_button(ui, Icon::Layers, Msg::PlTitle.tr(lang), false, true) {
-                cmd = Some(Cmd::ShowDrawings);
-            }
-            if style::tool_button(ui, Icon::Measure, Msg::ReportShow.tr(lang), false, !sketch) {
-                cmd = Some(Cmd::FitReport);
-            }
-            style::tool_separator(ui);
-            let other = mode.toggled().label().get(words);
-            toggle = style::tool_button(ui, Icon::Theme, other, false, true);
-        });
-        if toggle {
-            self.choose_look(ui.ctx(), mode.toggled());
-        }
-        cmd
-    }
-
     /// The status bar at the foot: the file in use with what is said about it, what the last action answered and the units.
     fn status_strip(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
@@ -4328,6 +4152,44 @@ fn tool_icon(tool: Tool) -> Icon {
     }
 }
 
+/// The drawing of a constraint.
+fn constraint_icon(tool: ConstraintTool) -> Icon {
+    match tool {
+        ConstraintTool::Coincident => Icon::Coincident,
+        ConstraintTool::PointOnObject => Icon::OnObject,
+        ConstraintTool::Horizontal => Icon::Horizontal,
+        ConstraintTool::Vertical => Icon::Vertical,
+        ConstraintTool::Parallel => Icon::Parallel,
+        ConstraintTool::Perpendicular => Icon::Perpendicular,
+        ConstraintTool::Tangent => Icon::Tangent,
+        ConstraintTool::Equal => Icon::Equal,
+        ConstraintTool::Collinear => Icon::Collinear,
+        ConstraintTool::Concentric => Icon::Concentric,
+        ConstraintTool::Symmetric => Icon::Symmetric,
+        ConstraintTool::Midpoint => Icon::Midpoint,
+        ConstraintTool::Equidistant => Icon::Equidistant,
+        ConstraintTool::EqualAngle => Icon::EqualAngle,
+        ConstraintTool::Proportional => Icon::Ratio,
+        ConstraintTool::Bisector => Icon::Bisector,
+        ConstraintTool::Fixed => Icon::Fixed,
+    }
+}
+
+/// The drawing of a dimension.
+fn dimension_icon(tool: DimTool) -> Icon {
+    match tool {
+        DimTool::Distance => Icon::DimDistance,
+        DimTool::DistanceX => Icon::DimX,
+        DimTool::DistanceY => Icon::DimY,
+        DimTool::Length => Icon::DimLength,
+        DimTool::Radius => Icon::DimRadius,
+        DimTool::Diameter => Icon::DimDiameter,
+        DimTool::Angle => Icon::DimAngle,
+        DimTool::LineAngle => Icon::DimLineAngle,
+        DimTool::PointLine => Icon::DimPointLine,
+    }
+}
+
 /// The word for what a variable holds.
 fn var_kind_msg(kind: VarKind) -> Msg {
     match kind {
@@ -4389,6 +4251,8 @@ pub struct Start {
     pub viewer_tilt: [i8; 2],
     /// The window that signs the project of the suite opens with the window.
     pub sign_window: bool,
+    /// What a picture shows unfolded (`--show`).
+    pub show: Option<String>,
 }
 
 /// Opens what the command line asked to see besides the project.
@@ -4586,6 +4450,7 @@ pub fn run_shot(start: Start, request: ShotRequest) -> Result<(), String> {
     let (window, config) = (start.window, start.config.clone());
     let cut = start.viewer_cut.map(|axis| (axis, start.viewer_tilt));
     let (viewer, sign) = (start.viewer.clone(), start.sign_window);
+    let show = start.show.clone();
     let settings = config
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
@@ -4613,6 +4478,7 @@ pub fn run_shot(start: Start, request: ShotRequest) -> Result<(), String> {
             let mut app = App::new(win, sketch, view);
             open_asked(&mut app, viewer, cut, sign);
             app.settle_viewer();
+            app.show(show);
             app.shot = Some(ShotState {
                 request,
                 frame: 0,

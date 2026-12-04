@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The tag of each sibling repository this one is built against (name=tag, separated by spaces).
-  SIBLING_REFS: "EH3D-COMMON=v0.4.4"
+  # The tag or commit of each sibling repository this one is built against (name=ref, separated by spaces).
+  SIBLING_REFS: "EH3D-COMMON=71a770f1b5a3c61732e2849a18ba73da261ab3c9"
 
 jobs:
   rust:
@@ -43,7 +43,10 @@ jobs:
           for pair in $SIBLING_REFS; do
             name="${pair%%=*}"
             ref="${pair#*=}"
-            git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ref" "https://github.com/${GITHUB_REPOSITORY_OWNER}/${name}.git" "$name"
+            # a fetch takes a tag, a branch or a full commit id
+            git init --quiet "$name"
+            git -C "$name" fetch --quiet --depth 1 "https://github.com/${GITHUB_REPOSITORY_OWNER}/${name}.git" "$ref"
+            git -C "$name" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
             echo "$name at $ref"
           done
       - name: Rust toolchain
