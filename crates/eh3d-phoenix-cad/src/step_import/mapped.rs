@@ -13,6 +13,10 @@
 //! solid with more than [`MAX_PATHS`] places give no motion, and nothing is guessed in their place.
 //! These places are looked for only with `mesh.step_place_occurrences` on, and only for a solid
 //! that no occurrence of a product places.
+//!
+//! A `MAPPED_ITEM` that a `STYLED_ITEM` paints gives its colour to the places it makes; on a path
+//! of several mapped items the painted one that is highest wins. Faces with a colour of their own
+//! keep it.
 
 use std::collections::BTreeMap;
 
@@ -20,8 +24,18 @@ use super::names::{reference, text, MAX_DEPTH, MAX_PATHS};
 use super::place::Affine;
 use super::{Arg, Reader};
 
-/// A path of mapped items from the top down, and its motion.
-type Path = (Vec<String>, Option<Affine>);
+/// A path of mapped items from the top down, its motion and its colour.
+type Path = (Vec<String>, Option<Affine>, Option<[u8; 3]>);
+
+/// One place of a solid.
+pub(super) struct Place {
+    /// The path as it is told.
+    pub path: String,
+    /// The motion that carries the solid there.
+    pub motion: Option<Affine>,
+    /// The colour that the mapped items of the path give it.
+    pub colour: Option<[u8; 3]>,
+}
 
 /// What the file says about representations and maps.
 pub(super) struct Mapped<'a, 'm> {
@@ -32,6 +46,8 @@ pub(super) struct Mapped<'a, 'm> {
     maps: BTreeMap<usize, Vec<usize>>,
     /// For each map, the mapped items that use it.
     uses: BTreeMap<usize, Vec<usize>>,
+    /// The colour of each mapped item that has one.
+    colours: BTreeMap<usize, [u8; 3]>,
 }
 
 impl<'a, 'm> Mapped<'a, 'm> {
@@ -41,6 +57,7 @@ impl<'a, 'm> Mapped<'a, 'm> {
             holders: BTreeMap::new(),
             maps: BTreeMap::new(),
             uses: BTreeMap::new(),
+            colours: super::style::item_colours(reader.map, &["MAPPED_ITEM"]),
         };
         for (id, e) in reader.map {
             let name = e.name.as_str();
@@ -108,9 +125,11 @@ impl<'a, 'm> Mapped<'a, 'm> {
                         },
                     );
                     let motion = below.1.and_then(|a| self.motion(*item).map(|b| a.then(&b)));
-                    let path = (names, motion);
+                    // the walk goes up, so a higher item's colour replaces the one below
+                    let colour = self.colours.get(item).copied().or(below.2);
+                    let path = (names, motion, colour);
                     if seen.contains(parent) || seen.len() >= MAX_DEPTH {
-                        out.push((path.0, None));
+                        out.push((path.0, None, path.2));
                         continue;
                     }
                     let before = out.len();
@@ -125,11 +144,11 @@ impl<'a, 'm> Mapped<'a, 'm> {
         }
     }
 
-    /// The places that mapped items give a solid: for each the path as it is told and its motion.
-    pub(super) fn places(&self, solid: usize) -> Vec<(String, Option<Affine>)> {
+    /// The places that mapped items give a solid.
+    pub(super) fn places(&self, solid: usize) -> Vec<Place> {
         let mut out = Vec::new();
         for representation in self.holders.get(&solid).into_iter().flatten() {
-            let below = (Vec::new(), Some(Affine::IDENTITY));
+            let below = (Vec::new(), Some(Affine::IDENTITY), None);
             self.walk(
                 *representation,
                 &below,
@@ -140,7 +159,11 @@ impl<'a, 'm> Mapped<'a, 'm> {
         let too_many = out.len() > MAX_PATHS;
         out.truncate(MAX_PATHS);
         out.into_iter()
-            .map(|(names, motion)| (names.join(" / "), motion.filter(|_| !too_many)))
+            .map(|(names, motion, colour)| Place {
+                path: names.join(" / "),
+                motion: motion.filter(|_| !too_many),
+                colour,
+            })
             .collect()
     }
 }
@@ -251,6 +274,58 @@ mod tests {
             let why = read_step(&text, &placed()).unwrap_err();
             assert!(why.contains("does not say"), "{why}");
         }
+    }
+
+    /// A style that paints the item `item` with the colour `rgb`, numbered from `base`.
+    fn paint(base: usize, rgb: &str, item: usize) -> Vec<String> {
+        vec![
+            format!("#{base}=COLOUR_RGB('',{rgb});"),
+            format!("#{}=FILL_AREA_STYLE_COLOUR('',#{base});", base + 1),
+            format!("#{}=FILL_AREA_STYLE('',(#{}));", base + 2, base + 1),
+            format!("#{}=SURFACE_STYLE_FILL_AREA(#{});", base + 3, base + 2),
+            format!("#{}=SURFACE_SIDE_STYLE('',(#{}));", base + 4, base + 3),
+            format!("#{}=SURFACE_STYLE_USAGE(.BOTH.,#{});", base + 5, base + 4),
+            format!(
+                "#{}=PRESENTATION_STYLE_ASSIGNMENT((#{}));",
+                base + 6,
+                base + 5
+            ),
+            format!("#{}=STYLED_ITEM('',(#{}),#{item});", base + 7, base + 6),
+        ]
+    }
+
+    #[test]
+    fn a_painted_mapped_item_colours_its_place_and_the_higher_one_wins() {
+        let mut parts = part();
+        parts.push(item(3000, "left", 100.0));
+        parts.push(item(3010, "right", 200.0));
+        parts.push(vec![
+            "#3100=SHAPE_REPRESENTATION('top',(#3000,#3010),$);".to_owned()
+        ]);
+        parts.push(paint(4000, "1.0,0.0,0.0", 3000));
+        let text = file(&parts);
+        let colours = |text: &str, limits: &StepLimits| -> Vec<Option<[u8; 3]>> {
+            read_step_names(text, limits)
+                .unwrap()
+                .iter()
+                .map(|n| n.colour)
+                .collect()
+        };
+        assert_eq!(colours(&text, &limits()), [None]);
+        assert_eq!(colours(&text, &placed()), [Some([255, 0, 0]), None]);
+        // a shelf painted blue that holds the red bolt: the shelf is higher
+        let mut nested = part();
+        nested.push(item(3000, "bolt", 10.0));
+        nested.push(vec![
+            "#3100=SHAPE_REPRESENTATION('shelf',(#3000),$);".to_owned(),
+            "#3101=REPRESENTATION_MAP(#2001,#3100);".to_owned(),
+            "#3102=MAPPED_ITEM('shelf',#3101,#2001);".to_owned(),
+            "#3105=SHAPE_REPRESENTATION('rack',(#3102),$);".to_owned(),
+        ]);
+        nested.push(paint(4000, "1.0,0.0,0.0", 3000));
+        assert_eq!(colours(&file(&nested), &placed()), [Some([255, 0, 0])]);
+        nested.push(paint(4100, "0.0,0.0,1.0", 3102));
+        assert_eq!(colours(&file(&nested), &placed()), [Some([0, 0, 255])]);
     }
 
     #[test]

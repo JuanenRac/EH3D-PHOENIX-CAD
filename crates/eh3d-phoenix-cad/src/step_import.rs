@@ -1496,7 +1496,11 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
             .as_ref()
             .filter(|_| step_names.occurrences.is_empty())
         {
-            (step_names.occurrences, step_names.placements) = mapped.places(id).into_iter().unzip();
+            for place in mapped.places(id) {
+                step_names.occurrences.push(place.path);
+                step_names.placements.push(place.motion);
+                step_names.placement_colours.push(place.colour);
+            }
         }
         let faces_before = faces_seen;
         let name = step_names.label.clone();
@@ -1549,6 +1553,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
                 name,
                 mesh,
                 names: Some(step_names),
+                paint: None,
             },
             exact,
         ));

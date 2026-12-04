@@ -16,7 +16,8 @@
 //! * a face that has a colour of its own is counted, never mixed into the colour of the solid;
 //! * the layers of a solid are those that list the solid itself or one of its styled items, in the
 //!   order of the file, each once, and no more than [`MAX_LAYERS`] of them;
-//! * the colour of a part that an assembly places (a styled `MAPPED_ITEM`) is not followed.
+//! * the colour of a styled `MAPPED_ITEM` is that of the places it makes, read only when the
+//!   placements are (`mesh.step_place_occurrences`); see the module `mapped`.
 //!
 //! Reading the styles never fails the reading of the solids.
 
@@ -176,6 +177,14 @@ fn faces_of(map: &BTreeMap<usize, Entity>, solid: &Entity) -> Vec<usize> {
 /// The colour of every face that has one of its own: the first (in the order of the entities)
 /// styled item of the face whose colour can be read.
 pub(super) fn face_colours(map: &BTreeMap<usize, Entity>) -> BTreeMap<usize, [u8; 3]> {
+    item_colours(map, &["ADVANCED_FACE", "FACE_SURFACE", "FACE"])
+}
+
+/// The colour of every item of one of the `kinds` that has one of its own.
+pub(super) fn item_colours(
+    map: &BTreeMap<usize, Entity>,
+    kinds: &[&str],
+) -> BTreeMap<usize, [u8; 3]> {
     let mut out = BTreeMap::new();
     for e in map.values() {
         if !matches!(e.name.as_str(), "STYLED_ITEM" | "OVER_RIDING_STYLED_ITEM") {
@@ -184,10 +193,10 @@ pub(super) fn face_colours(map: &BTreeMap<usize, Entity>) -> BTreeMap<usize, [u8
         let Some(item) = reference(e.args.get(2)) else {
             continue;
         };
-        let face = map
+        let wanted = map
             .get(&item)
-            .is_some_and(|f| matches!(f.name.as_str(), "ADVANCED_FACE" | "FACE_SURFACE" | "FACE"));
-        if !face || out.contains_key(&item) {
+            .is_some_and(|f| kinds.contains(&f.name.as_str()));
+        if !wanted || out.contains_key(&item) {
             continue;
         }
         if let Some(c) = styled_colour(map, e) {
@@ -467,6 +476,8 @@ mod tests {
         assert_eq!(model.matches("p1=").count(), 1);
         let back = read_three_mf(&package).unwrap();
         assert_eq!(back[0].mesh.triangles.len(), 4);
+        use crate::interchange::triangle_colours;
+        assert_eq!(triangle_colours(&back[0]), triangle_colours(&bodies[0]));
         let text = obj_file_colours(&bodies);
         assert_eq!(text.matches(" 0.000 0.000 1.000\n").count(), 4);
         assert_eq!(read_obj(&text).unwrap()[0].mesh.triangles.len(), 4);
@@ -503,6 +514,31 @@ mod tests {
         let why = run(&[&input, &path("no.stl"), "--colors"]).unwrap_err();
         assert!(why.contains(".3mf or .obj"), "{why}");
         assert!(!dir.join("no.stl").exists());
+        // the colours of a coloured OBJ or 3MF file are read and kept again
+        let again = path("again.3mf");
+        run(&[&with, &again, "--colors"]).unwrap();
+        let bytes = std::fs::read(&again).unwrap();
+        let back = crate::interchange::read_three_mf(&bytes).unwrap();
+        assert_eq!(back[0].paint.as_ref().unwrap().colour, Some([0, 0, 255]));
+        // a transform and a pattern keep them too, only when asked
+        for (command, option, value, count) in [
+            ("mesh-transform", "--move", "1:0:0", 4),
+            ("mesh-pattern", "--linear", "3", 12),
+        ] {
+            let out = path(&format!("{command}.3mf"));
+            let mut words = vec![input.as_str(), out.as_str(), option, value, "--colors"];
+            if command == "mesh-pattern" {
+                words.extend(["--step", "20:0:0"]);
+            }
+            let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+            crate::mesh_cli::run(command, &words).unwrap();
+            let bytes = std::fs::read(&out).unwrap();
+            let back = crate::interchange::read_three_mf(&bytes).unwrap();
+            let colours = crate::interchange::triangle_colours(&back[0]).unwrap();
+            assert_eq!(colours.len(), count, "{command}");
+            let red = colours.iter().filter(|c| **c == Some([255, 0, 0])).count();
+            assert_eq!(red, count / 4, "{command}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

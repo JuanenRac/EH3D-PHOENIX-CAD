@@ -8418,11 +8418,18 @@ mod tests {
         )
         .unwrap();
         assert!(!plain.contains("basematerials"));
-        // the two read back to the same solids
-        assert_eq!(
-            crate::interchange::read_three_mf(&bytes).unwrap(),
-            crate::interchange::read_three_mf(&plain_3mf).unwrap()
-        );
+        // the two read back to the same solids, and only the coloured package gives colours
+        let coloured = crate::interchange::read_three_mf(&bytes).unwrap();
+        let bare = crate::interchange::read_three_mf(&plain_3mf).unwrap();
+        let shapes = |bodies: &[crate::interchange::Body]| {
+            bodies
+                .iter()
+                .map(|b| (b.name.clone(), b.mesh.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shapes(&coloured), shapes(&bare));
+        assert!(coloured.iter().any(|b| b.paint.is_some()));
+        assert!(bare.iter().all(|b| b.paint.is_none()));
     }
 
     #[test]

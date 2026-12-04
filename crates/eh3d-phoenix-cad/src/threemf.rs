@@ -9,10 +9,15 @@
 //! say what is wrong: an element that is not closed, a unit that is not known, a vertex that does
 //! not exist, an object that is not there, components that nest too deep and components that live
 //! in other files of the package (not read).
+//!
+//! The colours are those of the `basematerials` of the core and of the `colorgroup` of the
+//! materials extension, given to an object or to a triangle (a triangle with one colour at each
+//! corner takes that of the first). A colour that cannot be read, a list that does not exist (a
+//! texture, a composite) and an index past the end give no colour; they never fail the reading.
 
 use std::collections::BTreeMap;
 
-use crate::interchange::Body;
+use crate::interchange::{Body, Paint};
 use crate::mesh::Mesh;
 use crate::zipread::{read_zip, ZipLimits};
 
@@ -236,6 +241,10 @@ struct Object {
     triangles: Vec<[u32; 3]>,
     components: Vec<(u64, Transform)>,
     remote: bool,
+    /// The list of colours and the place in it that the object names.
+    paint: Option<(u64, usize)>,
+    /// For each triangle, the list and the place that it names of its own.
+    painted: Vec<Option<(u64, usize)>>,
 }
 
 struct Model {
@@ -243,6 +252,28 @@ struct Model {
     objects: BTreeMap<u64, Object>,
     order: Vec<u64>,
     build: Vec<(u64, Transform)>,
+    /// The lists of colours by their id.
+    colours: BTreeMap<u64, Vec<Option<[u8; 3]>>>,
+}
+
+impl Model {
+    fn colour(&self, at: (u64, usize)) -> Option<[u8; 3]> {
+        self.colours.get(&at.0)?.get(at.1).copied().flatten()
+    }
+}
+
+/// A colour written `#RRGGBB` or `#RRGGBBAA`; the transparency is left out.
+fn display_colour(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().strip_prefix('#')?;
+    if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+fn whole<T: std::str::FromStr>(attributes: &[(String, String)], key: &str) -> Option<T> {
+    attr(attributes, key).and_then(|t| t.trim().parse::<T>().ok())
 }
 
 fn id_of(attributes: &[(String, String)], key: &str, what: &str) -> Result<u64, String> {
@@ -269,7 +300,10 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
         objects: BTreeMap::new(),
         order: Vec::new(),
         build: Vec::new(),
+        colours: BTreeMap::new(),
     };
+    // the list of colours that is open
+    let mut group: Option<u64> = None;
     let mut stack: Vec<String> = Vec::new();
     let mut current: Option<u64> = None;
     let mut triangles = 0usize;
@@ -288,12 +322,31 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                         model.scale = unit_nanometres(unit)
                             .ok_or_else(|| format!("the unit {unit} is not known"))?;
                     }
+                    "basematerials" | "colorgroup" => {
+                        let id = whole::<u64>(&attributes, "id");
+                        if let Some(id) = id {
+                            model.colours.entry(id).or_default();
+                        }
+                        group = id.filter(|_| !empty);
+                    }
+                    "base" | "color" => {
+                        let key = if name == "base" {
+                            "displaycolor"
+                        } else {
+                            "color"
+                        };
+                        if let Some(list) = group.and_then(|g| model.colours.get_mut(&g)) {
+                            list.push(attr(&attributes, key).and_then(display_colour));
+                        }
+                    }
                     "object" => {
                         let id = id_of(&attributes, "id", "an object")?;
                         let kind = attr(&attributes, "type").unwrap_or("model");
                         let object = Object {
                             name: attr(&attributes, "name").unwrap_or("").to_owned(),
                             skip: matches!(kind, "support" | "solidsupport" | "surface"),
+                            paint: whole(&attributes, "pid")
+                                .map(|pid| (pid, whole(&attributes, "pindex").unwrap_or(0))),
                             ..Object::default()
                         };
                         if model.objects.insert(id, object).is_some() {
@@ -339,6 +392,9 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                                     })?;
                             }
                             object.triangles.push(t);
+                            let list =
+                                whole(&attributes, "pid").or_else(|| object.paint.map(|p| p.0));
+                            object.painted.push(list.zip(whole(&attributes, "p1")));
                         }
                     }
                     "component" => {
@@ -377,6 +433,9 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                 if name == "object" {
                     current = None;
                 }
+                if name == "basematerials" || name == "colorgroup" {
+                    group = None;
+                }
             }
         }
     }
@@ -399,6 +458,7 @@ fn flatten(
     transform: &Transform,
     depth: usize,
     mesh: &mut Mesh,
+    colours: &mut Vec<Option<[u8; 3]>>,
     budget: &mut usize,
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
@@ -435,6 +495,13 @@ fn flatten(
     *budget = budget
         .checked_sub(object.triangles.len())
         .ok_or("the solids put together hold more triangles than the model")?;
+    let of_object = object.paint.and_then(|at| model.colour(at));
+    colours.extend(
+        object
+            .painted
+            .iter()
+            .map(|own| own.and_then(|at| model.colour(at)).or(of_object)),
+    );
     for t in &object.triangles {
         let (a, b, c) = (first + t[0], first + t[1], first + t[2]);
         mesh.triangles
@@ -447,6 +514,7 @@ fn flatten(
             &compose(local, transform),
             depth + 1,
             mesh,
+            colours,
             budget,
         )?;
     }
@@ -516,13 +584,22 @@ pub fn read_package(
     let mut bodies = Vec::new();
     for (id, transform) in items {
         let mut mesh = Mesh::default();
-        flatten(&model, id, &transform, 0, &mut mesh, &mut budget)?;
-        let name = model
-            .objects
-            .get(&id)
-            .map(|o| o.name.clone())
-            .unwrap_or_default();
-        bodies.push(Body::new(name, mesh));
+        let mut colours = Vec::new();
+        flatten(
+            &model,
+            id,
+            &transform,
+            0,
+            &mut mesh,
+            &mut colours,
+            &mut budget,
+        )?;
+        let object = model.objects.get(&id);
+        let name = object.map(|o| o.name.clone()).unwrap_or_default();
+        let own = object.and_then(|o| o.paint).and_then(|at| model.colour(at));
+        let mut body = Body::new(name, mesh);
+        body.paint = Paint::new(own, colours);
+        bodies.push(body);
     }
     Ok(bodies)
 }
@@ -684,6 +761,61 @@ mod tests {
         assert!(read_package(&zip, &limits(), 1000)
             .unwrap_err()
             .contains("3D/part.model"));
+    }
+
+    #[test]
+    fn the_colours_of_objects_and_triangles_come_from_the_lists_of_both_kinds() {
+        let lists = "<basematerials id='7'><base name='a' displaycolor='#FF0000'/>\
+                     <base name='b' displaycolor='#00ff0080'/></basematerials>\
+                     <m:colorgroup id='8'><m:color color='#0000FF'/></m:colorgroup>";
+        // the object is red; one triangle is green, one blue and one points past its list
+        let object = tetra(1)
+            .replace("type='model'", "type='model' pid='7' pindex='0'")
+            .replace("v1='0' v2='2' v3='1'", "v1='0' v2='2' v3='1' p1='1'")
+            .replace(
+                "v1='0' v2='1' v3='3'",
+                "v1='0' v2='1' v3='3' pid='8' p1='0'",
+            )
+            .replace("v1='0' v2='3' v3='2'", "v1='0' v2='3' v3='2' p1='9'");
+        let model = wrap(
+            "millimeter",
+            &format!("{lists}{object}{}", tetra(2)),
+            "<item objectid='1'/><item objectid='2'/>",
+        );
+        let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
+        let (red, green, blue) = ([255, 0, 0], [0, 255, 0], [0, 0, 255]);
+        let paint = bodies[0].paint.as_ref().unwrap();
+        assert_eq!(paint.colour, Some(red));
+        assert_eq!(
+            paint.triangles,
+            [Some(green), Some(blue), Some(red), Some(red)]
+        );
+        assert_eq!(bodies[1].paint, None);
+    }
+
+    #[test]
+    fn components_keep_their_own_colours_and_a_bad_colour_is_no_colour() {
+        let lists = "<basematerials id='7'><base displaycolor='#12G456'/>\
+                     <base displaycolor='#123456'/></basematerials>";
+        let first = tetra(1).replace("type='model'", "type='model' pid='7' pindex='0'");
+        let second = tetra(2).replace("type='model'", "type='model' pid='7' pindex='1'");
+        let assembly = "<object id='9'><components><component objectid='1'/>\
+                        <component objectid='2'/></components></object>";
+        let model = wrap(
+            "millimeter",
+            &format!("{lists}{first}{second}{assembly}"),
+            "<item objectid='9'/><item objectid='2'/><item objectid='1'/>",
+        );
+        let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
+        let paint = bodies[0].paint.as_ref().unwrap();
+        assert_eq!(paint.colour, None);
+        assert_eq!(paint.triangles[..4], [None; 4]);
+        assert_eq!(paint.triangles[4..], [Some([0x12, 0x34, 0x56]); 4]);
+        assert_eq!(
+            bodies[1].paint.as_ref().unwrap().colour,
+            Some([0x12, 0x34, 0x56])
+        );
+        assert_eq!(bodies[2].paint, None);
     }
 
     #[test]

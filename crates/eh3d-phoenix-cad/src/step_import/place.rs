@@ -134,7 +134,7 @@ pub(super) fn place_solids(
             continue;
         }
         any = true;
-        for (path, motion) in own.occurrences.iter().zip(&own.placements) {
+        for (number, (path, motion)) in own.occurrences.iter().zip(&own.placements).enumerate() {
             let Some(motion) = motion else {
                 return Err(format!(
                     "{}: the solid is placed as {path}, but the file does not say where in a way \
@@ -154,6 +154,9 @@ pub(super) fn place_solids(
             let mut instance = own.clone();
             instance.occurrences = vec![path.clone()];
             instance.placements = vec![Some(*motion)];
+            let of_place = own.placement_colours.get(number).copied().flatten();
+            instance.colour = of_place.or(own.colour);
+            instance.placement_colours = Vec::new();
             instance.label = shown(&instance);
             let mesh = Mesh {
                 vertices: body
@@ -169,6 +172,7 @@ pub(super) fn place_solids(
                     name: String::new(),
                     mesh,
                     names: None,
+                    paint: None,
                 },
                 None,
             ));
