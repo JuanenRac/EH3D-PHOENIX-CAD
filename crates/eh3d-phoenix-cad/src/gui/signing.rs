@@ -386,7 +386,8 @@ impl App {
                     }
                     Some(KeyProtection::Unprotected { .. }) => {
                         let name = form.key.trim().to_owned();
-                        ui.colored_label(warn_ink(),
+                        ui.colored_label(
+                            warn_ink(),
                             suite_fill(S::KeyWithoutPassword.tr(code), &[&name]),
                         );
                     }

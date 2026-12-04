@@ -90,7 +90,8 @@ impl App {
                             if row.missing.is_empty() {
                                 ui.label("");
                             } else {
-                                ui.colored_label(danger_ink(),
+                                ui.colored_label(
+                                    danger_ink(),
                                     fill(Msg::VariantMissing.tr(lang), &[&row.missing.join(", ")]),
                                 );
                             }

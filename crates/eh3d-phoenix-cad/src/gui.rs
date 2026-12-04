@@ -685,7 +685,10 @@ impl App {
                         }
                         if !found.summary.findings.is_empty() {
                             let count = found.summary.findings.len().to_string();
-                            ui.colored_label(danger_ink(), fill(Msg::SuiteFindings.tr(lang), &[&count]));
+                            ui.colored_label(
+                                danger_ink(),
+                                fill(Msg::SuiteFindings.tr(lang), &[&count]),
+                            );
                             for f in &found.summary.findings {
                                 ui.label(format!("{} {}", f.code.code(), f.detail));
                             }
@@ -879,7 +882,13 @@ impl App {
             }
             style::tool_separator(ui);
             let can_remove = editable && has_step;
-            remove = style::tool_button(ui, Icon::Delete, Msg::RemoveStep.tr(lang), false, can_remove);
+            remove = style::tool_button(
+                ui,
+                Icon::Delete,
+                Msg::RemoveStep.tr(lang),
+                false,
+                can_remove,
+            );
             if matches!(self.win.selection, Selection::Pattern(_)) {
                 let words = Msg::PatternBreak.tr(lang);
                 break_now = style::tool_button(ui, Icon::Break, words, false, editable);
@@ -920,7 +929,6 @@ impl App {
     }
 
     fn panel_properties(&mut self, ui: &mut egui::Ui) {
-        let lang = self.win.lang;
         egui::ScrollArea::vertical().show(ui, |ui| {
             self.properties_body(ui);
         });
@@ -955,7 +963,8 @@ impl App {
                 }
             });
             ui.label(
-                egui::RichText::new(format!("{}: {used}", Msg::VariableUsedBy.tr(lang))).color(dim_ink()),
+                egui::RichText::new(format!("{}: {used}", Msg::VariableUsedBy.tr(lang)))
+                    .color(dim_ink()),
             );
             let link = links.iter().find(|l| l.variable == row.name);
             if let Some(link) = link {
@@ -1107,49 +1116,58 @@ impl App {
             .spacing(egui::vec2(10.0, 6.0))
             .max_col_width((ui.available_width() * 0.55).max(110.0))
             .show(ui, |ui| {
-            for i in 0..self.win.fields.len() {
-                let field = self.win.fields[i].clone();
-                ui.add(egui::Label::new(egui::RichText::new(field.label.tr(lang)).color(dim_ink())).wrap());
-                ui.vertical(|ui| match &field.input {
-                    Input::Text => {
-                        let mut text = field.text.clone();
-                        let edit = egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY);
-                        let response = ui.add_enabled(field.editable, edit);
-                        if response.changed() {
-                            self.win.type_in(i, text);
+                for i in 0..self.win.fields.len() {
+                    let field = self.win.fields[i].clone();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(field.label.tr(lang)).color(dim_ink()),
+                        )
+                        .wrap(),
+                    );
+                    ui.vertical(|ui| match &field.input {
+                        Input::Text => {
+                            let mut text = field.text.clone();
+                            let edit =
+                                egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY);
+                            let response = ui.add_enabled(field.editable, edit);
+                            if response.changed() {
+                                self.win.type_in(i, text);
+                            }
+                            if response.lost_focus() {
+                                self.win.commit(i);
+                            }
+                            if !field.note.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(format!("= {}", field.note))
+                                        .color(dim_ink()),
+                                );
+                            }
                         }
-                        if response.lost_focus() {
-                            self.win.commit(i);
-                        }
-                        if !field.note.is_empty() {
-                            ui.label(egui::RichText::new(format!("= {}", field.note)).color(dim_ink()));
-                        }
-                    }
-                    Input::Choice(choices) => {
-                        let current = choices
-                            .iter()
-                            .find(|(value, _)| *value == field.text)
-                            .map_or("", |(_, msg)| msg.tr(lang));
-                        let mut picked: Option<&'static str> = None;
-                        ui.add_enabled_ui(field.editable, |ui| {
-                            egui::ComboBox::from_id_salt(("choice", i))
-                                .selected_text(current)
-                                .show_ui(ui, |ui| {
-                                    for (value, msg) in choices {
-                                        let chosen = *value == field.text;
-                                        if ui.selectable_label(chosen, msg.tr(lang)).clicked() {
-                                            picked = Some(*value);
+                        Input::Choice(choices) => {
+                            let current = choices
+                                .iter()
+                                .find(|(value, _)| *value == field.text)
+                                .map_or("", |(_, msg)| msg.tr(lang));
+                            let mut picked: Option<&'static str> = None;
+                            ui.add_enabled_ui(field.editable, |ui| {
+                                egui::ComboBox::from_id_salt(("choice", i))
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for (value, msg) in choices {
+                                            let chosen = *value == field.text;
+                                            if ui.selectable_label(chosen, msg.tr(lang)).clicked() {
+                                                picked = Some(*value);
+                                            }
                                         }
-                                    }
-                                });
-                        });
-                        if let Some(value) = picked {
-                            self.win.choose(i, value);
+                                    });
+                            });
+                            if let Some(value) = picked {
+                                self.win.choose(i, value);
+                            }
                         }
-                    }
-                });
-                ui.end_row();
-            }
+                    });
+                    ui.end_row();
+                }
             });
         self.step_state(ui);
     }
@@ -1888,7 +1906,9 @@ impl App {
                             );
                         });
                         if self.panels.import_file.trim().is_empty() {
-                            ui.label(egui::RichText::new(Msg::PanelImportNone.tr(lang)).color(dim_ink()));
+                            ui.label(
+                                egui::RichText::new(Msg::PanelImportNone.tr(lang)).color(dim_ink()),
+                            );
                         } else {
                             ui.horizontal(|ui| {
                                 if ui.button(Msg::PanelImportPreview.tr(lang)).clicked() {
@@ -1901,7 +1921,8 @@ impl App {
                         }
                         if !self.panels.import_look.is_empty() {
                             ui.label(
-                                egui::RichText::new(self.panels.import_look.as_str()).color(dim_ink()),
+                                egui::RichText::new(self.panels.import_look.as_str())
+                                    .color(dim_ink()),
                             );
                         }
                         if !self.panels.import_lines.is_empty() {
@@ -1946,7 +1967,8 @@ impl App {
                         let side = self.win.ui.panels.section_preview_size as f32;
                         if !pictures.is_empty() {
                             ui.label(
-                                egui::RichText::new(Msg::PanelSectionPictures.tr(lang)).color(dim_ink()),
+                                egui::RichText::new(Msg::PanelSectionPictures.tr(lang))
+                                    .color(dim_ink()),
                             );
                         }
                         ui.horizontal_wrapped(|ui| {
@@ -3401,10 +3423,22 @@ impl App {
             if style::tool_button(ui, Icon::New, dock_word(words, DockText::New), false, true) {
                 cmd = std(StdAction::New);
             }
-            if style::tool_button(ui, Icon::Open, dock_word(words, DockText::Open), false, true) {
+            if style::tool_button(
+                ui,
+                Icon::Open,
+                dock_word(words, DockText::Open),
+                false,
+                true,
+            ) {
                 cmd = std(StdAction::Open);
             }
-            if style::tool_button(ui, Icon::Save, dock_word(words, DockText::Save), false, can_save) {
+            if style::tool_button(
+                ui,
+                Icon::Save,
+                dock_word(words, DockText::Save),
+                false,
+                can_save,
+            ) {
                 cmd = std(StdAction::Save);
             }
             style::tool_separator(ui);
