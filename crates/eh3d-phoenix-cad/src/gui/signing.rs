@@ -386,8 +386,7 @@ impl App {
                     }
                     Some(KeyProtection::Unprotected { .. }) => {
                         let name = form.key.trim().to_owned();
-                        ui.colored_label(
-                            ACCENT,
+                        ui.colored_label(warn_ink(),
                             suite_fill(S::KeyWithoutPassword.tr(code), &[&name]),
                         );
                     }
@@ -412,12 +411,12 @@ impl App {
                 } else {
                     ui.collapsing(Msg::SignNewKey.tr(lang), new_key);
                 }
-                ui.label(egui::RichText::new(Msg::SignKeyStays.tr(lang)).color(DIM));
+                ui.label(egui::RichText::new(Msg::SignKeyStays.tr(lang)).color(dim_ink()));
                 ui.separator();
                 ui.checkbox(&mut form.branch, Msg::SignThisBranch.tr(lang));
                 ui.checkbox(&mut form.project, Msg::SignWholeProject.tr(lang));
                 if dirty {
-                    ui.colored_label(ACCENT, Msg::SignSaveFirst.tr(lang));
+                    ui.colored_label(warn_ink(), Msg::SignSaveFirst.tr(lang));
                 }
                 let ready = !dirty && !form.key.trim().is_empty() && (form.branch || form.project);
                 let button = egui::Button::new(Msg::SignDo.tr(lang));
@@ -426,7 +425,7 @@ impl App {
                 if let Some(asked) = &form.replacing {
                     ui.separator();
                     for held in &asked.held {
-                        ui.colored_label(DANGER, held.question(lang));
+                        ui.colored_label(danger_ink(), held.question(lang));
                     }
                     ui.horizontal_wrapped(|ui| {
                         replace = ui.button(Msg::SignReplace.tr(lang)).clicked();
@@ -434,7 +433,7 @@ impl App {
                     });
                 }
                 for (words, good) in &form.lines {
-                    ui.colored_label(if *good { OK } else { DANGER }, words.as_str());
+                    ui.colored_label(if *good { ok_ink() } else { danger_ink() }, words.as_str());
                 }
             });
         if keep {

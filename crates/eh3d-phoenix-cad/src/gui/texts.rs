@@ -71,7 +71,7 @@ impl App {
                 ui.add(
                     egui::TextEdit::multiline(&mut form.description).desired_width(f32::INFINITY),
                 );
-                ui.label(egui::RichText::new(Msg::SuiteTextsEnglish.tr(lang)).color(DIM));
+                ui.label(egui::RichText::new(Msg::SuiteTextsEnglish.tr(lang)).color(dim_ink()));
                 let button = egui::Button::new(Msg::SuiteTextsWrite.tr(lang));
                 if ui.add_enabled(editable, button).clicked() {
                     write = true;
@@ -80,7 +80,7 @@ impl App {
                     if *ok {
                         ui.label(text);
                     } else {
-                        ui.colored_label(DANGER, text);
+                        ui.colored_label(danger_ink(), text);
                     }
                 }
             });
