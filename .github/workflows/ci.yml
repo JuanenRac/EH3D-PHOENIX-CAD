@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 env:
-  # The tag of each sibling repository this one is built against (name=tag, separated by spaces).
-  SIBLING_REFS: "EH3D-COMMON=feat/ui-controls"
+  # The tag or commit of each sibling repository this one is built against (name=ref, separated by spaces).
+  SIBLING_REFS: "EH3D-COMMON=71a770f1b5a3c61732e2849a18ba73da261ab3c9"
 
 jobs:
   validate:

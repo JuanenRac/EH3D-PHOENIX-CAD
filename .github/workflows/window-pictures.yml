@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The tag of the sibling repository the window is built against.
-  COMMON_REF: "feat/ui-controls"
+  # The tag or commit of the sibling repository the window is built against.
+  COMMON_REF: "71a770f1b5a3c61732e2849a18ba73da261ab3c9"
 
 jobs:
   pictures:
@@ -31,7 +31,10 @@ jobs:
           path: EH3D-PHOENIX-CAD
       - name: The sibling repository the window is built against
         shell: bash
-        run: git -c advice.detachedHead=false clone --quiet --depth 1 --branch "${COMMON_REF}" "https://github.com/${GITHUB_REPOSITORY_OWNER}/EH3D-COMMON.git" EH3D-COMMON
+        run: |
+          git init --quiet EH3D-COMMON
+          git -C EH3D-COMMON fetch --quiet --depth 1 "https://github.com/${GITHUB_REPOSITORY_OWNER}/EH3D-COMMON.git" "${COMMON_REF}"
+          git -C EH3D-COMMON -c advice.detachedHead=false checkout --quiet FETCH_HEAD
       - name: Libraries of the window and a virtual screen
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri xvfb fonts-noto-cjk
       - name: Rust toolchain
