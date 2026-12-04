@@ -56,6 +56,7 @@ use crate::step_curved::{self, Corner, Frame, ON_NM};
 use crate::step_round::{self, ExactSolid, Round, RoundShape};
 use crate::step_spline::SplineLimits;
 
+mod mapped;
 mod names;
 mod place;
 mod spline;
@@ -1486,9 +1487,17 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
     let (mut faces_seen, mut triangles_left) = (0usize, limits.max_triangles);
     let step_names = names::solid_names(&reader, &solids);
     let painted = style::face_colours(&map);
+    let mapped = limits.place.then(|| mapped::Mapped::new(&reader));
     for (id, mut step_names) in solids.iter().copied().zip(step_names) {
         let e = &map[&id];
         *reader.round.borrow_mut() = None;
+        // the places of mapped items, for a solid that no occurrence places
+        if let Some(mapped) = mapped
+            .as_ref()
+            .filter(|_| step_names.occurrences.is_empty())
+        {
+            (step_names.occurrences, step_names.placements) = mapped.places(id).into_iter().unzip();
+        }
         let faces_before = faces_seen;
         let name = step_names.label.clone();
         let outer = Reader::reference(&e.args, 1, id, &e.name)?;
