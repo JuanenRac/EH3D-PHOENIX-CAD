@@ -4,7 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-- **The window has the shared look of the family:** a tool bar with drawn tools (file, undo and redo, model and sketch, fit, drawing sheets, fit report, dark or light), a status bar with the file, what the last action answered and the units, drawn buttons for the steps of the model and the tools of the sketch, headed groups in the model tree, aligned properties and a dark and a light theme. The sibling `EH3D-COMMON` must bring the `style` module of `eh3d-dock`.
+- **The look chosen is kept and is in the View menu:** the dark or light theme is written to a file of the settings folder of the user and comes back the next time. The buttons of the steps of the model are in two rows, the result of the last action is said once in the status bar (a refusal also in the console), and the construction, delete and keep buttons of the sketch have drawings
+- **The window has the shared look of the family:** a tool bar with drawn tools (file, undo and redo, model and sketch, fit, drawing sheets, fit report, dark or light), a status bar with the file, what the last action answered and the units, drawn buttons for the steps of the model and the tools of the sketch, headed groups in the model tree, aligned properties and a dark and a light theme. The sibling `EH3D-COMMON` is the release 0.4.4, which brings the `style` module of `eh3d-dock`.
 
 ## [0.1.9] - Colours of STEP, 3MF and OBJ files, repeated STEP parts and elliptical edges
 

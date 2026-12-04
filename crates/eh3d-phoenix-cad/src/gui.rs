@@ -59,6 +59,7 @@ use std::sync::{Arc, Mutex};
 mod modelview;
 mod signing;
 mod texts;
+mod themefile;
 mod variants;
 
 /// The extensions of the public key files that check signatures.
@@ -234,6 +235,8 @@ struct App {
     key_store: Option<KeyStore>,
     /// The settings file given with `--config`, where the arrangement of the panels is kept.
     config_path: Option<PathBuf>,
+    /// Where the look chosen is kept; none keeps nothing.
+    theme_path: Option<PathBuf>,
     /// Whether the 3D view and the sketch were drawn in this frame.
     drew_view3d: bool,
     drew_sketch: bool,
@@ -287,6 +290,7 @@ impl App {
             asked_mark: None,
             key_store: None,
             config_path: None,
+            theme_path: None,
             drew_view3d: false,
             drew_sketch: false,
             plans: PlanState::with_defaults(),
@@ -860,6 +864,7 @@ impl App {
         let mut add = None;
         let mut remove = false;
         let mut break_now = false;
+        // two rows: the steps of the box, then the parts and the solids with what removes a step
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
             for (kind, msg, icon) in [
@@ -870,6 +875,15 @@ impl App {
                 (NewStep::Pocket, Msg::AddPocket, Icon::Pocket),
                 (NewStep::HolePattern, Msg::AddHolePattern, Icon::HolePattern),
                 (NewStep::PostPattern, Msg::AddPostPattern, Icon::PostPattern),
+            ] {
+                if style::tool_button(ui, icon, msg.tr(lang), false, editable) {
+                    add = Some(kind);
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+            for (kind, msg, icon) in [
                 (NewStep::Fins, Msg::AddFins, Icon::Fins),
                 (NewStep::Part, Msg::AddPart, Icon::Part),
                 (NewStep::Mate, Msg::AddMate, Icon::Mate),
@@ -1207,14 +1221,9 @@ impl App {
 
     fn panel_console_model(&mut self, ui: &mut egui::Ui) {
         let lang = self.win.lang;
-        ui.horizontal(|ui| {
-            let colour = if self.win.status.is_problem() {
-                danger_ink()
-            } else {
-                ok_ink()
-            };
-            ui.label(egui::RichText::new(self.win.status.text(lang)).color(colour));
-        });
+        if self.win.status.is_problem() {
+            ui.label(egui::RichText::new(self.win.status.text(lang)).color(danger_ink()));
+        }
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(self.win.measures_text()).color(text_ink()));
             ui.separator();
@@ -2751,33 +2760,24 @@ impl App {
                 &mut self.sketch.auto_constraints,
                 Msg::AutoConstraints.tr(lang),
             );
-            ui.separator();
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             let has_elements = !self.sketch.picked.elements.is_empty();
-            if ui
-                .add_enabled(
-                    has_elements,
-                    egui::Button::new(Msg::ToggleConstruction.tr(lang)),
-                )
-                .clicked()
-            {
+            let words = Msg::ToggleConstruction.tr(lang);
+            if style::tool_button(ui, Icon::Construction, words, false, has_elements) {
                 self.sketch.toggle_construction();
             }
             let has_any = !self.sketch.picked.is_empty();
-            if ui
-                .add_enabled(has_any, egui::Button::new(Msg::DeleteSelection.tr(lang)))
-                .clicked()
-            {
+            let words = Msg::DeleteSelection.tr(lang);
+            if style::tool_button(ui, Icon::Delete, words, false, has_any) {
                 self.sketch.delete_selection();
             }
-            ui.separator();
+            style::tool_separator(ui);
             ui.add(egui::TextEdit::singleline(&mut self.sketch.name_input).desired_width(110.0));
-            if ui
-                .add_enabled(
-                    !self.win.read_only,
-                    egui::Button::new(Msg::KeepSketch.tr(lang)),
-                )
-                .clicked()
-            {
+            let words = Msg::KeepSketch.tr(lang);
+            let writable = !self.win.read_only;
+            if style::tool_button_labelled(ui, Icon::Save, words, false, writable) {
                 self.keep_sketch();
             }
         });
@@ -3120,14 +3120,10 @@ impl App {
                 Tone::Red => danger_ink(),
             };
             ui.label(egui::RichText::new(self.sketch.state_text()).color(words));
-            ui.separator();
-            let status = if self.sketch.status.is_problem() {
-                danger_ink()
-            } else {
-                ok_ink()
-            };
-            ui.label(egui::RichText::new(self.sketch.status.text(lang)).color(status));
         });
+        if self.sketch.status.is_problem() {
+            ui.label(egui::RichText::new(self.sketch.status.text(lang)).color(danger_ink()));
+        }
         let lines = self.sketch.problem_lines();
         if !lines.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -3474,7 +3470,7 @@ impl App {
             toggle = style::tool_button(ui, Icon::Theme, other, false, true);
         });
         if toggle {
-            apply_look(ui.ctx(), mode.toggled());
+            self.choose_look(ui.ctx(), mode.toggled());
         }
         cmd
     }
@@ -3499,15 +3495,18 @@ impl App {
             if self.win.read_only {
                 ui.colored_label(danger_ink(), Msg::ReadOnlyBadge.tr(lang));
             }
-            if !sketch {
-                ui.separator();
-                let colour = if self.win.status.is_problem() {
-                    danger_ink()
-                } else {
-                    ok_ink()
-                };
-                ui.colored_label(colour, self.win.status.text(lang));
-            }
+            ui.separator();
+            let status = if sketch {
+                &self.sketch.status
+            } else {
+                &self.win.status
+            };
+            let colour = if status.is_problem() {
+                danger_ink()
+            } else {
+                ok_ink()
+            };
+            ui.colored_label(colour, status.text(lang));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new("mm").color(dim_ink()));
             });
@@ -4032,6 +4031,7 @@ impl App {
             }
             Cmd::Report(panel) => self.panels.open = Some(panel),
             Cmd::Language(lang) => self.win.lang = lang,
+            Cmd::Theme(mode) => self.choose_look(ctx, mode),
         }
     }
 
@@ -4060,6 +4060,17 @@ impl App {
         if let Some(kept) = self.sketch.sketch_for_project() {
             self.win.keep_sketch(kept);
             self.sketch.mark_kept();
+        }
+    }
+
+    /// Changes the look of the window and keeps the choice for the next time.
+    fn choose_look(&mut self, ctx: &egui::Context, mode: ThemeMode) {
+        apply_look(ctx, mode);
+        let Some(path) = self.theme_path.as_ref() else {
+            return;
+        };
+        if let Err(e) = themefile::save(path, mode) {
+            self.win.status = Status::Error(CadError::Io(format!("{}: {e}", path.display())));
         }
     }
 
@@ -4207,8 +4218,10 @@ impl eframe::App for Shell {
         self.dock.set_language(dockui::view_lang(lang));
         self.dock.set_about(Shell::about());
         self.dock.set_brand(dockui::about_brand());
+        let mut ticked = dockui::checks(lang);
+        ticked.extend(dockui::theme_checks(look()));
         self.dock
-            .set_menu_state(dockui::disabled_entries(&facts), dockui::checks(lang));
+            .set_menu_state(dockui::disabled_entries(&facts), ticked);
         // the menu bar, then the name of the file, then the panels
         let mut chosen = None;
         egui::Panel::top("menu").show(ui, |ui| {
@@ -4449,6 +4462,11 @@ pub fn run(start: Start) -> Result<(), String> {
             install_fonts(&cc.egui_ctx);
             apply_theme(&cc.egui_ctx, ShotTheme::Forge);
             let mut app = App::new(win, sketch, view);
+            // the look chosen the last time
+            app.theme_path = themefile::for_user();
+            if let Some(mode) = app.theme_path.as_deref().and_then(themefile::load) {
+                apply_look(&cc.egui_ctx, mode);
+            }
             // the path of the signing key used last lives in the folder of the user too
             app.key_store = KeyStore::for_user(Phoenix::Cad);
             open_asked(&mut app, viewer, cut, sign);
