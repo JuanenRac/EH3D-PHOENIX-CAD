@@ -19,6 +19,10 @@ The section `[server]` of the settings file (`eh3d-phoenix-cad config` prints it
 | `server_max_answer_mib` | 1 to 256 | 8 | the most MiB read from one answer |
 | `server_token_fixed` | `on` or `off` | `off` | the token is one written in the settings that does not run out (the token of a node), so a `401` does not make the client forget it; off ends the login on a `401` |
 | `server_error_body_bytes` | 0 to 4096 | 0 | how many bytes of the body of a refusal are kept in the error, with the secrets masked; 0 keeps none |
+| `server_station_key` | the key of a station (`eh3dst_...`), or empty | empty | write-only: the key of this station on the server; the login sends it, so the server counts the login as made at the workshop and not on a phone. The panel of the server in the window has a box for it |
+| `server_plain_any_host` | `on` or `off` | `off` | plain HTTP also to an address outside the local network, where anybody on the way can read the token |
+| `server_tls_pin` | SHA-256 fingerprints (64 hexadecimal digits, colons allowed), up to 4, comma-separated, or empty | empty | with an `https://` address only a certificate with one of these fingerprints is taken; with none, nothing is sent |
+| `server_tls_pinning` | `on` or `off` | `on` | off takes any certificate of an `https://` address (still encrypted, but whoever answers is believed): a bench only |
 
 A value out of its range is refused with its key (`server.server_retries`). The token travels in the clear over plain HTTP: a warning is printed when the address is not this computer or a private network; use a network you trust or a tunnel.
 

@@ -35,7 +35,7 @@ pub const REPORTS_FOLDER: &str = "reports/";
 /// The longest name of a project or of a report.
 pub const NAME_MAX: usize = 120;
 /// The keys of the link, in the order of the settings file (all of them in the section `[server]`).
-pub const KEYS: [&str; 9] = [
+pub const KEYS: [&str; 13] = [
     "server_address",
     "server_token",
     "server_machine",
@@ -45,6 +45,10 @@ pub const KEYS: [&str; 9] = [
     "server_max_answer_mib",
     "server_token_fixed",
     "server_error_body_bytes",
+    "server_station_key",
+    "server_plain_any_host",
+    "server_tls_pin",
+    "server_tls_pinning",
 ];
 
 /// The settings of the link from the keys `server.server_address`, `server.server_token`... of a settings file; every key must be there, and each one
@@ -622,10 +626,21 @@ server_mdns = on
 server_max_answer_mib = 16
 server_token_fixed = on
 server_error_body_bytes = 512
+server_station_key = eh3dst_bench-station
+server_plain_any_host = on
+server_tls_pin = AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB:AB
+server_tls_pinning = off
 ",
         )
         .unwrap()
         .server;
+        assert_eq!(s.server_station_key.expose(), "eh3dst_bench-station");
+        assert!(s.server_plain_any_host && !s.server_tls_pinning);
+        assert_eq!(s.server_tls_pin, vec!["ab".repeat(32)]);
+        assert!(!format!("{s:?}").contains("eh3dst_bench-station"));
+        // by default no key of a station, plain HTTP only to the local network and the certificate of an https:// address pinned
+        assert!(d.server_station_key.is_empty() && !d.server_plain_any_host);
+        assert!(d.server_tls_pin.is_empty() && d.server_tls_pinning);
         assert_eq!(s.server_address, "192.168.0.180:18200");
         assert_eq!(s.server_token.expose(), "abc123");
         assert_eq!(s.server_machine, "bench");
@@ -657,6 +672,10 @@ server_error_body_bytes = 512
             ("server_error_body_bytes", "-1"),
             ("server_address", "a b"),
             ("server_token", "a b"),
+            ("server_station_key", "not-a-station"),
+            ("server_plain_any_host", "maybe"),
+            ("server_tls_pin", "1234"),
+            ("server_tls_pinning", "maybe"),
         ] {
             let text = format!("[server]\n{key} = {value}\n");
             let e = Settings::with_user_config(&text).unwrap_err().to_string();
