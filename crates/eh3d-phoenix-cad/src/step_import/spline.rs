@@ -2146,10 +2146,15 @@ mod tests {
     /// whole, how many are read but not closed, and how many are refused, by code. It names no file:
     /// a refused file is told by its code and a short hash of its bytes.
     #[test]
-    #[ignore = "necesita EH3D_CORPUS"]
+    #[ignore = "needs EH3D_CORPUS"]
     fn the_step_files_of_a_private_corpus_are_counted_by_how_they_are_read() {
         let Some(folder) = std::env::var_os("EH3D_CORPUS") else {
-            println!("SALTADO: EH3D_CORPUS no esta definida");
+            // the workflow of the private samples sets EH3D_CORPUS_REQUIRED: there a missing folder is a failure
+            assert!(
+                std::env::var_os("EH3D_CORPUS_REQUIRED").is_none(),
+                "EH3D_CORPUS is not set and EH3D_CORPUS_REQUIRED is"
+            );
+            println!("SKIPPED: EH3D_CORPUS is not set");
             return;
         };
         let mut files = Vec::new();
@@ -2169,22 +2174,22 @@ mod tests {
                 Ok((bodies, has_swept)) => {
                     if has_swept {
                         swept += 1;
-                        println!("REVOLUCION {}", short_hash(&bytes));
+                        println!("SWEPT {}", short_hash(&bytes));
                     }
                     if bodies.iter().all(|b| b.mesh.check_closed().is_ok()) {
                         whole += 1;
                     } else {
                         open += 1;
-                        println!("CON AVISO {}: a solid is not closed", short_hash(&bytes));
+                        println!("WARNING {}: a solid is not closed", short_hash(&bytes));
                     }
                 }
                 Err(why) => {
                     let code = why
                         .find("[PHOENIX-CAD-")
                         .and_then(|at| why.get(at + 1..at + 1 + "PHOENIX-CAD-000".len()))
-                        .unwrap_or("SIN-CODIGO")
+                        .unwrap_or("NO-CODE")
                         .to_owned();
-                    println!("RECHAZADO {code} {}", short_hash(&bytes));
+                    println!("REFUSED {code} {}", short_hash(&bytes));
                     *refused_by_code.entry(code).or_insert(0) += 1;
                 }
             }
@@ -2193,6 +2198,19 @@ mod tests {
             "CORPUS files={} whole={whole} open={open} unreadable={unreadable} swept_warning={swept} refused={:?}",
             files.len(),
             refused_by_code
+        );
+        println!(
+            "CORPUS-COUNT the_step_files_of_a_private_corpus_are_counted_by_how_they_are_read read={} unreadable={unreadable}",
+            files.len() - unreadable
+        );
+        // a folder with no STEP file in it, or one that cannot be read, proves nothing: the test fails
+        assert_eq!(
+            unreadable, 0,
+            "{unreadable} files of the private folder could not be read"
+        );
+        assert!(
+            !files.is_empty(),
+            "no STEP file was read, the private folder holds none"
         );
     }
 }
