@@ -435,10 +435,10 @@ mod tests {
         let mut settings = Settings::defaults();
         settings
             .server
-            .set("server_address", "192.168.0.180:18200")
+            .set("server_address", "10.20.30.40:18200")
             .unwrap();
         let w = Window::new(Lang::De, settings, UiSettings::defaults()).unwrap();
-        assert_eq!(w.server_panel_text(), "Server: 192.168.0.180:18200");
+        assert_eq!(w.server_panel_text(), "Server: 10.20.30.40:18200");
         assert!(w.server_store().is_ok());
         assert!(fresh(Lang::En).server_store().is_err());
     }

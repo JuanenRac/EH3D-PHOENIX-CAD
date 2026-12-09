@@ -617,7 +617,7 @@ mod tests {
         assert!(!d.is_configured());
         let s = Settings::with_user_config(
             "[server]
-server_address = 192.168.0.180:18200
+server_address = 10.20.30.40:18200
 server_token = abc123
 server_machine = bench
 server_timeout_s = 30
@@ -641,7 +641,7 @@ server_tls_pinning = off
         // by default no key of a station, plain HTTP only to the local network and the certificate of an https:// address pinned
         assert!(d.server_station_key.is_empty() && !d.server_plain_any_host);
         assert!(d.server_tls_pin.is_empty() && d.server_tls_pinning);
-        assert_eq!(s.server_address, "192.168.0.180:18200");
+        assert_eq!(s.server_address, "10.20.30.40:18200");
         assert_eq!(s.server_token.expose(), "abc123");
         assert_eq!(s.server_machine, "bench");
         assert_eq!(
@@ -956,7 +956,7 @@ server_tls_pinning = off
             )
         };
         assert!(at("127.0.0.1:18200").plain_token_warning().is_none());
-        assert!(at("192.168.0.180:18200").plain_token_warning().is_none());
+        assert!(at("10.20.30.40:18200").plain_token_warning().is_none());
         let w = at("203.0.113.9:18200").plain_token_warning().unwrap();
         assert!(w.contains("203.0.113.9:18200"));
     }

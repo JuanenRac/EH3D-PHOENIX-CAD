@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Dependabot watches the actions of the workflows:** `.github/dependabot.yml` asks once a month for the new versions of the GitHub Actions, in one group.
+- **Addresses of the documentation range in the examples, texts and tests:** the address of a real machine is replaced by `192.0.2.10` in the settings, examples and docs, and by the private `10.20.30.40` where a test needs an address of the local network.
 - **The program logs in as a station of the workshop and reaches the server over HTTPS with its certificate pinned (security):** the settings file and the Server section of the settings window have the key of this station (`server_station_key`, write-only, never shown); the login sends it, so the server counts the login as made at the workshop and not on a phone. An `https://` address is reached only when the certificate of the server has one of the fingerprints of `server_tls_pin` (`server_tls_pinning = off` takes any certificate, for a bench only), and `server_plain_any_host` is read as the other programs read it. 1 new test.
 - **The tests with the private collection of sample files say how many samples they read and fail on an empty or unreadable one:** with `EH3D_CORPUS` unset they say `SKIPPED` and why; with `EH3D_CORPUS_REQUIRED=1` (the private run) a missing variable, a folder without samples or a sample that cannot be read fails the run instead of passing with nothing checked. Each test prints one `CORPUS-COUNT` line, and the messages of the tests no longer quote the content of a sample.
 - **A name of its own for the fields of the forms:** the fields that read only "Option", "Value" or "Position" now say what each one does, in the eight languages.
