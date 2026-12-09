@@ -23,6 +23,7 @@ The section `[server]` of the settings file (`eh3d-phoenix-cad config` prints it
 | `server_plain_any_host` | `on` or `off` | `off` | plain HTTP also to an address outside the local network, where anybody on the way can read the token |
 | `server_tls_pin` | SHA-256 fingerprints (64 hexadecimal digits, colons allowed), up to 4, comma-separated, or empty | empty | with an `https://` address only a certificate with one of these fingerprints is taken; with none, nothing is sent |
 | `server_tls_pinning` | `on` or `off` | `on` | off takes any certificate of an `https://` address (still encrypted, but whoever answers is believed): a bench only |
+| `server_token_keychain` | `on` or `off` | `on` | the token is kept in the keychain of the system (Windows Credential Manager, the macOS keychain or the Secret Service), not in the settings file: a token written in the file is moved there when the window or the command `server` reads it, and the editor of the settings keeps a new one there; off, or with no keychain, it stays in the file, which only its owner can read. The one switch of the client of the suite |
 
 A value out of its range is refused with its key (`server.server_retries`). The token travels in the clear over plain HTTP: a warning is printed when the address is not this computer or a private network; use a network you trust or a tunnel.
 

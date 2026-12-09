@@ -1803,7 +1803,16 @@ fn start_of(parsed: &shot::WindowArgs) -> Result<eh3d_phoenix_cad::gui::Start, S
         let user = eh3d_dock::recent_store::user_dir(&|name| std::env::var(name).ok())?;
         Some(user.join("settings-phoenix-cad.cfg")).filter(|p| parsed.shot.is_none() && p.is_file())
     });
-    let (settings, ui) = load_settings(config.as_deref())?;
+    let (mut settings, ui) = load_settings(config.as_deref())?;
+    // the token of the server comes from the keychain of the system (one still in the file is moved there), by server_token_keychain
+    if let Some(path) = &config {
+        let vault = eh3d_serverclient::program_vault();
+        if let Some(w) =
+            eh3d_phoenix_cad::server::resolve_token(&mut settings.server, path, vault.as_deref())
+        {
+            eprintln!("warning: {w}");
+        }
+    }
     let (solver, sketch_ui) = load_sketch_settings(config.as_deref())?;
     let (project, sketch) = match parsed.files.first().cloned() {
         Some(f) if shot::is_sketch_file(&f) => (None, Some(f)),
@@ -1883,6 +1892,8 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     }
+    // the token of the server may live in the keychain of the system: only the program opens it, never a test that calls its code
+    eh3d_serverclient::enable_system_keychain();
     #[cfg(feature = "gui")]
     if let Some(parsed) = window_request(&args) {
         return match parsed {

@@ -723,7 +723,10 @@ impl App {
 
 /// Writes a settings file after the program has read it without complaint.
 fn save_settings(path: &Path, text: &str) -> Result<(), String> {
-    Settings::with_user_config(text).map_err(|e| e.to_string())?;
+    let read = Settings::with_user_config(text).map_err(|e| e.to_string())?;
+    // the token of the server goes to the keychain of the system and stays out of the file (unless there is none or the switch is off)
+    let vault = eh3d_serverclient::program_vault();
+    let text = &crate::server::text_for_file(&read.server, text, vault.as_deref());
     UiSettings::with_user_config(text).map_err(|e| e.to_string())?;
     SketchSettings::with_user_config(text).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {

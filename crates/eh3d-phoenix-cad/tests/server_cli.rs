@@ -19,6 +19,8 @@ fn run(args: &[&str]) -> (i32, String, String) {
     let out = Command::new(BIN)
         .args(args)
         .env_remove("PHOENIX_CAD_SERVER_PASSWORD")
+        // the program never reaches the keychain of the computer that runs the tests
+        .env("EH3D_KEYCHAIN", "off")
         .output()
         .expect("the program runs");
     (

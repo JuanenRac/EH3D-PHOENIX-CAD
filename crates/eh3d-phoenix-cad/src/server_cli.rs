@@ -89,7 +89,14 @@ fn settings_of(config: Option<&Path>) -> Result<Settings, String> {
         return Ok(Settings::defaults());
     };
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Settings::with_user_config(&text).map_err(|e| format!("{}: {e}", path.display()))
+    let mut s =
+        Settings::with_user_config(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    // the token of the server comes from the keychain of the system (one still in the file is moved there), by server_token_keychain
+    let vault = eh3d_serverclient::program_vault();
+    if let Some(w) = crate::server::resolve_token(&mut s.server, path, vault.as_deref()) {
+        eprintln!("warning: {w}");
+    }
+    Ok(s)
 }
 
 fn connect(o: &Options, s: &Settings, lang: Lang) -> Result<Store, String> {

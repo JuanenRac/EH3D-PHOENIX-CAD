@@ -40,7 +40,7 @@ pub const REPORTS_FOLDER: &str = "reports/";
 /// The longest name of a project or of a report.
 pub const NAME_MAX: usize = 120;
 /// The keys of the link, in the order of the settings file (all of them in the section `[server]`).
-pub const KEYS: [&str; 13] = [
+pub const KEYS: [&str; 14] = [
     "server_address",
     "server_token",
     "server_machine",
@@ -54,6 +54,7 @@ pub const KEYS: [&str; 13] = [
     "server_plain_any_host",
     "server_tls_pin",
     "server_tls_pinning",
+    "server_token_keychain",
 ];
 
 /// The settings of the link from the keys `server.server_address`, `server.server_token`... of a settings file; every key must be there, and each one
@@ -69,6 +70,35 @@ pub fn from_config(c: &Config) -> Result<sc::Settings, CadError> {
             .map_err(|e| CadError::Config(format!("server.{e}")))?;
     }
     Ok(link)
+}
+
+/// The token of the server by the switch `server_token_keychain` of the client of the suite, for the settings read from the file at `path`: a token
+/// still written in the file is moved into the keychain `vault` and the line `server_token` of the file is left empty; with no token in the file it
+/// is read from the keychain; with no keychain, or the switch off, it stays in the file, which only its owner can read. Gives the warning to show,
+/// if any. The program passes `eh3d_serverclient::program_vault()`; a test passes a keychain in memory.
+pub fn resolve_token(
+    link: &mut sc::Settings,
+    path: &std::path::Path,
+    vault: Option<&dyn sc::Vault>,
+) -> Option<String> {
+    sc::resolve_settings(vault, APP, path, link).warning
+}
+
+/// The text of a settings file as the editor of the settings writes it: with the switch `server_token_keychain` on and a keychain, the token is
+/// kept there and the line `server_token` of the text is left empty; otherwise the text is written as it is.
+pub fn text_for_file(link: &sc::Settings, text: &str, vault: Option<&dyn sc::Vault>) -> String {
+    if link.server_token.is_empty() {
+        return text.to_string();
+    }
+    match sc::store_token(
+        vault,
+        APP,
+        link.server_token.expose(),
+        link.server_token_keychain,
+    ) {
+        Ok(sc::Place::Keychain) => sc::blank_token_line(text),
+        _ => text.to_string(),
+    }
 }
 
 /// A failure of a call: what to tell the person, in their language, and whether the cure is a new login (the token is gone or was refused).
@@ -701,6 +731,41 @@ server_tls_pinning = off
             let text = format!("[server]\n{key} = {value}\n");
             assert!(Settings::with_user_config(&text).is_ok(), "{key} = {value}");
         }
+    }
+
+    #[test]
+    fn the_token_moves_from_the_settings_file_to_the_keychain_by_the_one_switch_of_the_client() {
+        use crate::config::Settings;
+        let dir = std::env::temp_dir().join(format!("phoenix-cad-keychain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.cfg");
+        let text = "[server]\nserver_address = 10.20.30.40:18200\nserver_token = tok-in-file\n";
+        std::fs::write(&file, text).unwrap();
+        let vault = sc::MemoryVault::default();
+        let mut s = Settings::with_user_config(text).unwrap();
+        assert!(s.server.server_token_keychain, "on by default");
+        assert!(resolve_token(&mut s.server, &file, Some(&vault)).is_none());
+        assert_eq!(s.server.server_token.expose(), "tok-in-file");
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(!written.contains("tok-in-file"), "{written}");
+        // read again: the file has no token, the keychain has it
+        let mut again = Settings::with_user_config(&written).unwrap();
+        resolve_token(&mut again.server, &file, Some(&vault));
+        assert_eq!(again.server.server_token.expose(), "tok-in-file");
+        // the editor of the settings keeps a new token in the keychain, not in the text it writes
+        let typed = "[server]\nserver_token = tok-new\n";
+        let new = Settings::with_user_config(typed).unwrap();
+        let out = text_for_file(&new.server, typed, Some(&vault));
+        assert!(!out.contains("tok-new"), "{out}");
+        let mut next = Settings::with_user_config(&out).unwrap();
+        resolve_token(&mut next.server, &file, Some(&vault));
+        assert_eq!(next.server.server_token.expose(), "tok-new");
+        // the switch off, or no keychain: the token stays in the file
+        let off_text = "[server]\nserver_token = tok-off\nserver_token_keychain = off\n";
+        let off = Settings::with_user_config(off_text).unwrap();
+        assert_eq!(text_for_file(&off.server, off_text, Some(&vault)), off_text);
+        assert_eq!(text_for_file(&new.server, typed, None), typed);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

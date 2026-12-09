@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The token of the server in the keychain of the system (security):** with `server.server_token_keychain` on (the default, the one switch of the client of the suite), a token written in the settings file is moved to the Windows Credential Manager, the macOS keychain or the Secret Service when the window or the command `server` reads the file, and the editor of the settings keeps a new token there and leaves its line empty. Off, or with no keychain, it stays in the file, which only its owner can read. Only the program opens the keychain, never a test. 1 new test.
+
 - **Every code file carries the header of authorship with the mail of the author:** the name of the repository and the path of the file, the author with his mail and the licence; `tools/headers.py` writes it (`--write`) and `tools/ci_validate.py` fails on a code file without it.
 - **The validation of the repository refuses the address of a real machine of the workshop:** `tools/ci_validate.py` (the shared copy) fails when a tracked file holds it and asks for an address of the documentation range (192.0.2.0/24).
 - **Dependabot watches the actions of the workflows:** `.github/dependabot.yml` asks once a month for the new versions of the GitHub Actions, in one group.
