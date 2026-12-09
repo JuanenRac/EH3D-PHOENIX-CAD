@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/tests/tools_cli.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The small tools of the command line, run as the program is run: `convert`, `bolt-circle`,
 //! `measure`, `templates`, `new`, `bom-costs`, `config-diff`, `sketch-info` and `mesh-check`, with
 //! their texts, their exit codes and the eight languages.

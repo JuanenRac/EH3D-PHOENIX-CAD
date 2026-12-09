@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/dxf_mesh.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Solids as `3DFACE` entities of a DXF file, the way drawing programs and many CAD programs
 //! exchange a surface made of triangles.

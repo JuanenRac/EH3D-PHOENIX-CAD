@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/scad.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The enclosure as an OpenSCAD-style script.
 //!
 //! The text is a pure function of the model: the same enclosure always gives the same text. It

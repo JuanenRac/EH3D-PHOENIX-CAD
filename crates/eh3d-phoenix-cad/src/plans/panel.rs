@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/plans/panel.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The state and the lines of the panel «Planos» of the window, with no window in it: the project
 //! file is read, the sheet is evaluated against its history and its sketches, and the panel shows

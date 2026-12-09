@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/solidquery.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Questions about a solid of prisms that are answered exactly, in whole nanometres: how thick the
 //! material is along an axis (the check of thin walls), the area of its surface, and its centre of

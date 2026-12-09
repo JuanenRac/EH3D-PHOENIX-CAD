@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/dxf_import.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A flat DXF drawing read into a sketch: the lines, circles, arcs and polylines of the section
 //! `ENTITIES` of a text DXF file become the points, lines, circles and arcs of a sketch, without

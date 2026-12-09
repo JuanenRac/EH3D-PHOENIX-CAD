@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/boardart.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The board as the other branch of the suite file tells it: the artifact `outline2d` (the
 //! outline, the mounting holes, the sizes, and optionally the footprints of the tall parts and the
 //! openings that connectors need), and the artifact `mounts2d` that this program hands back (where

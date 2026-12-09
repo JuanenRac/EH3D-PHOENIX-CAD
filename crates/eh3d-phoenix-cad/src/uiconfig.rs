@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/uiconfig.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The settings of the window: the size it opens at, how the views turn and zoom, how a hole or a
 //! post is dragged, how things are measured, how the files written from the window are made, the
 //! box a new project starts with and the envelope checked when a project has no board.

@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/scene.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The drawing of the box as lines: the segments of the box, its inner space, its holes, its
 //! posts, the extrusions and pockets of its sketches and the board, and the projection of those lines onto a pane for the 3D view and the
 //! plan.

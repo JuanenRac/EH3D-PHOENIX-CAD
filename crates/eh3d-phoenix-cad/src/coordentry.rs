@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/coordentry.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Points typed as text, the way a person types them into a sketch: `10,5` (absolute), `@3,-2`
 //! (relative to the last point), `20<45` (distance and angle from the origin) and `@20<45`

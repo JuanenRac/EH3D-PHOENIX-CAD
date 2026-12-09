@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/flatpanels.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The six faces of the box as flat templates, each seen from outside with the openings of its
 //! holes, packed in rows on a sheet and written as DXF or SVG for marking, drilling or engraving
 //! by the laser and the milling programs. They are templates of the faces at their outer size:

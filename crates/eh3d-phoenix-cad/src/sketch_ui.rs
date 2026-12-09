@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/sketch_ui.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The state of the sketch window and everything it decides without a screen: the tools, how a
 //! click is snapped to the grid and to what is already drawn, the selection of elements and
 //! constraints, the constraints and dimensions that can be added to a selection, dragging with the

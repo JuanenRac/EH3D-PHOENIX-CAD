@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/step_round.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Whole balls and whole tori of a STEP file (ISO 10303-42, `SPHERICAL_SURFACE` and
 //! `TOROIDAL_SURFACE`), with the exact volume, centre of mass and tensor of inertia of the round

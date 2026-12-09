@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/window.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The state of the window and everything it decides without a screen: the project that is open,
 //! the tree of the model, the fields of the properties, what an edit does, the history of the
 //! changes, the views and the texts of the status bar. The sketches of the project (kept in its file

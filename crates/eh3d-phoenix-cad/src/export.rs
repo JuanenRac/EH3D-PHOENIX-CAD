@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/export.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Writing what the library can make of the model to a file chosen from the window or by the
 //! `export` command: the script, the STEP file, the STL file (triangles, binary or text), the DXF
 //! and SVG drawings of the plan, the front and the side, the text of the fit report and the bill

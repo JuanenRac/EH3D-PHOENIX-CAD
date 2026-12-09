@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/gui/toolbox.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The window of the tools: a form for every command of the program (`crate::toolbox`), the editor of every setting
 //! (`crate::settingsedit`) and the list of what does not exist yet, shown off. A command runs the program itself, apart from the window, and

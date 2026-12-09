@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/sketch/settings.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The settings of the sketch: the solver (tolerance, iterations, step, damping), the limits of a
 //! sketch, of its file and of the sketches of a project, and the limits of the profiles that are
 //! raised or cut (the join of two ends, the least area, the sag of a curve).

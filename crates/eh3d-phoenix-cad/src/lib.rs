@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/lib.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The mechanical model of EH3D-PHOENIX-CAD.
 //!
 //! * [`Length`]: a length in integer nanometres inside the mechanical range (2^40 nm, about 1100 m,

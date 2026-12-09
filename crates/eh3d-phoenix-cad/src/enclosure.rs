@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/enclosure.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! A parametric enclosure and the operations that change it.
 //!
 //! The box has an inner space of `inner_length` (X) by `inner_width` (Y) by `inner_height` (Z),

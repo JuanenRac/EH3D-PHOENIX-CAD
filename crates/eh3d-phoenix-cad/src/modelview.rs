@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/modelview.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A file of another program seen inside this one, with nothing written: a file of triangles
 //! (STL, OBJ, 3MF, STEP, PLY, OFF or the faces of a DXF) as a shaded solid with its sharp edges,

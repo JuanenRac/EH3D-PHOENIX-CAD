@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/plans/out.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The files of a sheet: SVG, PDF (the writer of the drawings of the box, with no dependency) and
 //! a simple DXF of lines, circles, arcs and texts on layers. Each is text or bytes that are the same

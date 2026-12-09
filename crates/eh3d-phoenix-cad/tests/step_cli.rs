@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/tests/step_cli.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! STEP files on the command line: `sketch-export --format step` raises a sketch into a prism and
 //! `mesh-info` reads a STEP file back, with the limits of the settings, and tells the mass.
 

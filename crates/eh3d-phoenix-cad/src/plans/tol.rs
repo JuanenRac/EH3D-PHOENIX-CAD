@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/plans/tol.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The tolerance written next to the value of a dimension: a class of the system of limits and
 //! fits of ISO 286 (`H7`, `g6`, or a fit `H7/g6`), read from the table of `iso286`, or deviations

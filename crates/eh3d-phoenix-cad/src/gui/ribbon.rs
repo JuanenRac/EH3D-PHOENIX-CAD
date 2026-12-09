@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/gui/ribbon.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The ribbon of the window: the tools of the mode in use (model or sketch) in captioned groups, the lists of exports, reports and
 //! suite entries, and the functions that do not exist yet, shown off. A button does what the entry of the menus or of the panel does.

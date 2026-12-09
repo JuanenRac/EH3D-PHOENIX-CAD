@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/step_import.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Reading a STEP file (ISO 10303-21) of solids made of flat faces.
 //!
 //! The reader takes the solids a file names (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS` and

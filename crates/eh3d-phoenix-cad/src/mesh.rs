@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/mesh.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Triangles: the surface of a solid as a list of vertices and of triangles of three vertices, built
 //! piece by piece, checked to be closed, measured and written as an STL file.
 //!

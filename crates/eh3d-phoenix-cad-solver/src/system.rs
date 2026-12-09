@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad-solver/src/system.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! A ready problem made of variables and constraints given as functions, for a caller that has
 //! no model of its own: add the variables, add the constraints, solve, read the variables.
 

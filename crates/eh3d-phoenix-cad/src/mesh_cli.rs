@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/mesh_cli.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The command line of the tools for files of triangles and for tolerances: `mesh-convert`,
 //! `mesh-transform`, `mesh-pattern`, `mesh-slice`, `mesh-clip` and `iso-fit`. Each answers with a

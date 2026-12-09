@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/drag.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The geometry of picking and dragging with the mouse: which drawn thing is under the pointer,
 //! where on a plane of the model the pointer is, and where a dragged centre lands once it is moved
 //! with the pointer and snapped to the grid.

@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/tests/report_cli.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The reports of the commands `cutplan`, `holes`, `clearance`, `placements`, `balance` and
 //! `sketch-export`: comma separated values for a program, and with `--text` or `--lang` lines for
 //! a person in any of the eight languages.

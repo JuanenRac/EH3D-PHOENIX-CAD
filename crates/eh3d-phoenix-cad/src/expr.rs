@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/expr.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The language of expressions of the parameters.
 //!
 //! An expression is a formula such as `2 * wall + 1 mm` or `if(width > 80 mm, 3 mm, 2 mm)`. It is

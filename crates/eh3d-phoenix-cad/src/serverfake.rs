@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/serverfake.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! A project store in memory that answers like the store of the EH3D server (`/api/v1/apps/phoenix-cad/projects`), for the tests of this program and of the people
 //! who write a program that talks to it. It is not a server: it has no accounts, one token is the only login, and the checksum that tags a version is
 //! not a SHA-256. What it does keep from the real one is the rules that the client has to follow: a write over a file that exists says which version it

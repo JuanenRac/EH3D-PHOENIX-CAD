@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/svg_import.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Reads an SVG drawing as a flat drawing of lines and circles, in millimetres, as a text DXF file
 //! that the DXF reader of the program turns into a sketch (`sketch-import` takes the file as it

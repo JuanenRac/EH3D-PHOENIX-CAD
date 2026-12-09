@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/sketch/ops.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Edits of the geometry of a sketch that change what is drawn: chamfering the corner of two
 //! lines, trimming a line at another one, extending a line to another one, repeating elements
 //! along a line or round a point, and offsetting a closed outline.

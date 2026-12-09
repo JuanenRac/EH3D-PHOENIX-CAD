@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/eh3dfile.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The branch `cad/` of a `.eh3d` project file of the suite, over the shared crate
 //! `eh3d-project` (the format is described in the shared repository, `docs/FORMAT_EH3D.md`).
 //!

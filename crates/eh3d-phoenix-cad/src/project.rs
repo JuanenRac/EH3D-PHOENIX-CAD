@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/project.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The envelope of a project file: a format version and a set of named domains.
 //!
 //! The text is one header line `PHOENIX-CAD-PROJECT <version>` followed by, for each domain in

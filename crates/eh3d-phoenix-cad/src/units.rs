@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/units.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Angles, counts and ratios with their own range, exact integer arithmetic and units of length.
 //!
 //! Nothing here uses floating point: an angle is a whole number of nano-degrees, a ratio a whole

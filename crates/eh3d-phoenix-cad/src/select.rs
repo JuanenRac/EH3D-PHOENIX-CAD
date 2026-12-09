@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/select.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Selectors: a short text that picks faces, edges and holes of the box and answers with their
 //! stable names (`crate::names`), so that a script or another program never refers to a position
 //! in a list.

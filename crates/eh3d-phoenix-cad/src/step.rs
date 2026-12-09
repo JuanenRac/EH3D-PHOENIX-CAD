@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/step.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The enclosure as a STEP file (ISO 10303-21, a boundary representation).
 //!
 //! The solid is the outer box with the inner space as a void (`BREP_WITH_VOIDS`) and the holes of

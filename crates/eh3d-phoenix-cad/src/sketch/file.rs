@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/sketch/file.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The sketch file (`.phoenixsketch`): one sketch in plain text, the way in and the way out of the
 //! sketches of a project, which are kept in the project file itself (`super::domain`).
 //!

@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/prism.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Solids made of prisms aligned with the axes, and the three booleans between them.
 //!
 //! A [`Prism`] is a box `[min, max)` in whole nanometres. A [`Solid`] is a set of such boxes that

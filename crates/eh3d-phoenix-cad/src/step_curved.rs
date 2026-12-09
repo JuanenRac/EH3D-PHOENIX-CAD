@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/step_curved.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The curved parts of a STEP file that are read: arcs of circles as edges, and faces on a
 //! cylinder or a cone (ISO 10303-42, `CIRCLE`, `CYLINDRICAL_SURFACE` and `CONICAL_SURFACE`).

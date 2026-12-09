@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/boardfit.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The box against the board of the other branch: a box designed round its outline with posts
 //! under its mounting holes, the update of the posts when the board moves, the check that every
 //! part of the board has room, and the openings that its connectors need in the walls. Everything

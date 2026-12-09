@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/pattern.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Patterns of holes (a row, a grid, a circle) and batches of operations that apply all or nothing.
 //!
 //! A pattern only computes positions; [`holes_of_pattern`] turns them into `AddHole` operations

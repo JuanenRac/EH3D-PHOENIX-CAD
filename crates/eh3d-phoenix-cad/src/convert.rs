@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/convert.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The conversions that the units of [`crate::units`] do not write yet: a length as inches in the
 //! fractions of a workshop (`1 1/2 in`, `3/16 in`), an angle as degrees, minutes and seconds

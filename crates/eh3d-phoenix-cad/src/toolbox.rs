@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/toolbox.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Every command of the program as data, so that the window can offer each one as a form: what it is called in the eight languages, what it
 //! asks for and how the line of arguments is made from what was filled in. The window runs the program itself with that line, so a command of

@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/server_cli.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The commands that talk to the EH3D server: `server-status`, `server-list`, `server-save`, `server-load`, `server-report` and `server-check`. They read the `[server]`
 //! section of the settings file given with `--config` (with no address, or with no file, nothing is sent anywhere), print their answer in the language of
 //! `--lang` (English without it) and never touch a local file unless they were asked to: `server-load` writes the project it read only to the file given

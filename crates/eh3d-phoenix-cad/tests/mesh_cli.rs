@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/tests/mesh_cli.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The tools for files of triangles and for tolerances, run as the program is run: `mesh-convert`,
 //! `mesh-transform`, `mesh-pattern`, `mesh-slice`, `mesh-clip` and `iso-fit`, and the import of an
 //! SVG drawing, with their texts and their exit codes.

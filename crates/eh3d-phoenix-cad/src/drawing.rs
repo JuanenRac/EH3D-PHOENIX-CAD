@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/drawing.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Flat drawings of the model: the plan, the front and the side as DXF and SVG files.
 //!
 //! A [`Drawing`] is a list of lines, circles and arcs in millimetres, each on one of three layers:

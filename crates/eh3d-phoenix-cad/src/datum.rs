@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/datum.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Datums: a reference frame with an origin and an orientation, for placing things in the model.
 //!
 //! The orientation is one of the 24 rotations that keep the axes of the box on the axes (a signed

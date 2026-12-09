@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/projection.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The projection of the lines of the drawing onto a pane: the point of view of a camera, how the
 //! size of the drawing is chosen, the lines on the pane, and the way back from a point of the pane
 //! to a point of a plane of the model (to pick and to drag what is drawn).

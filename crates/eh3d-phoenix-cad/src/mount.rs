@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/mount.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! Posts that rise from the floor of the box, and a lid that is screwed onto them.
 //!
 //! A [`Post`] is a round pillar on the floor with a bore in its top for a threaded insert or for a

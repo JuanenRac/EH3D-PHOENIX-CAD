@@ -1,3 +1,8 @@
+// =============================================================================
+// EH3D-PHOENIX-CAD - crates/eh3d-phoenix-cad/src/server.rs
+// Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+// GPL-3.0-or-later - see LICENSE
+// =============================================================================
 //! The way to the EH3D server: a project is kept on the server and read back, and the reports of a project are sent to it. The address of the server, the
 //! token of this program and the name of the machine are in the settings file (`[server]`), not in the code, and with no address nothing is sent anywhere:
 //! the local files are all there is.
