@@ -249,6 +249,8 @@ struct App {
     toolbox: Option<toolbox::Toolbox>,
     /// What a picture of the window was asked to show unfolded.
     show_asked: Option<String>,
+    /// The view of the ribbon in use (one for each task of the model or of the sketch).
+    ribbon_view: ribbon::RibbonView,
     /// Whether the 3D view and the sketch were drawn in this frame.
     drew_view3d: bool,
     drew_sketch: bool,
@@ -275,6 +277,7 @@ impl App {
             shot: None,
             toolbox: None,
             show_asked: None,
+            ribbon_view: ribbon::RibbonView::default(),
             dialog: None,
             var_edits: HashMap::new(),
             new_name: String::new(),
