@@ -19,15 +19,33 @@
 //! the order of the names, a line `variant NAME` followed by one line `set VARIABLE NANOMETRES` for
 //! each value, in the order of the variables. When a variant switches a step, the header is
 //! `PHOENIX-CAD-VARIANTS 2` and its lines `off KEY` and `on KEY` follow its values, in the order of
-//! the keys; without any, version 1 is written, which older programs read. A variant can also give
-//! a value to a variable that holds a number or an angle: its line is `number VARIABLE BILLIONTHS`
-//! or `angle VARIABLE NANODEGREES` and the header is `PHOENIX-CAD-VARIANTS 3`, written only when
-//! some variant holds one of them (so a project that has none is written as before, and is read by
-//! the programs that read versions 1 and 2). A value must be of the kind the variable holds, or
-//! applying the variant is refused with `PHOENIX-CAD-024`. A domain that is not well
-//! formed, repeats a name, has a variant with nothing in it or is over the limits of the settings
-//! (`[variants]`) is refused with `PHOENIX-CAD-018`. A program that does not know the domain keeps
-//! it as it is.
+//! the keys; without any, version 1 is written, which older programs read.
+//!
+//! A variant can also give a value to a variable that holds a number or an angle. Those values are
+//! **not** in the domain above: version 3 of its text, which the first versions that held numbers
+//! wrote, is refused by every program that does not know it, and the project is then read-only
+//! there. They are in a second optional domain, [`SCALARS_DOMAIN`], whose text is the header
+//! `PHOENIX-CAD-VARIANT-SCALARS 1` and then, for each variant that holds one, in the order of the
+//! names, the line `variant NAME ANCHOR` and its lines `number VARIABLE BILLIONTHS` and
+//! `angle VARIABLE NANODEGREES` in the order of the variables. The domain [`VARIANTS_DOMAIN`] keeps
+//! its lengths and its steps in versions 1 and 2, as an older program writes them, so an older
+//! program edits them and keeps the other domain as it found it. The anchor is `-` for a variant
+//! that holds nothing but numbers and angles (such a variant has no text in the first domain,
+//! which does not allow a variant with nothing in it), or else sixteen lower-case hexadecimal
+//! digits: a fingerprint of the text of the variant in the first domain (the lines of its lengths
+//! and its steps) as this program writes it. It is how a change made by an older program is told:
+//! the entry of a variant whose fingerprint is not the one of its text now is still applied, but
+//! the variant is reported as edited by an older program; the entry of a variant that has no text
+//! any more (an older program took it away) is dropped and reported, and it is gone the next time
+//! the variants are written. A value must be of the kind the variable holds, or applying the
+//! variant is refused with `PHOENIX-CAD-024`. A domain that is not well formed, repeats a name,
+//! has a variant with nothing in it or is over the limits of the settings (`[variants]`) is
+//! refused with `PHOENIX-CAD-018`. A program that does not know a domain keeps it as it is.
+//!
+//! Version 3 of the first domain is still read, because the files of the versions that wrote it
+//! exist. When the second domain is there too (an older program saved version 3 over a project
+//! that had it), both are read and the value of the first wins for a variable that is in both;
+//! the next write puts everything in the two domains above.
 
 use std::collections::BTreeMap;
 
@@ -38,10 +56,56 @@ use crate::{CadError, Length};
 /// The name of the domain that holds the variants of a project.
 pub const VARIANTS_DOMAIN: &str = "variants";
 
+/// The name of the optional domain that holds the numbers and angles that variants give to
+/// variables, apart from [`VARIANTS_DOMAIN`] so that older programs keep reading and editing that
+/// one.
+pub const SCALARS_DOMAIN: &str = "variants-scalars";
+
 const HEADER: &str = "PHOENIX-CAD-VARIANTS 1";
 const HEADER_STEPS: &str = "PHOENIX-CAD-VARIANTS 2";
+/// Version 3 is only read (the files of the versions that wrote it), never written.
 const HEADER_SCALARS: &str = "PHOENIX-CAD-VARIANTS 3";
+const SCALARS_HEADER: &str = "PHOENIX-CAD-VARIANT-SCALARS 1";
 const MAX_KEY_LEN: usize = 128;
+/// The longest line of the domain of the scalars (a name is at most 64 bytes and a number 20).
+const MAX_SCALARS_LINE: usize = 512;
+
+/// The fingerprint of the text of a variant: FNV-1a of 64 bits in sixteen lower-case digits. It
+/// tells a change, it does not keep anything secret.
+fn anchor_of(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn is_anchor(word: &str) -> bool {
+    word.len() == 16
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// What reading the variants found that the person should look at: the changes that a program
+/// that does not know the second domain can make to a project that has it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VariantNotes {
+    /// The variants whose lengths or steps were changed by an older program since the numbers and
+    /// angles were written. They are applied as they are read; look at them.
+    pub edited: Vec<String>,
+    /// The variants whose numbers and angles were left without a variant because an older program
+    /// took it away. They are not read, and the next write takes them out of the file.
+    pub dropped: Vec<String>,
+}
+
+impl VariantNotes {
+    /// Whether there is nothing to look at.
+    pub fn is_empty(&self) -> bool {
+        self.edited.is_empty() && self.dropped.is_empty()
+    }
+}
 
 fn check_key(key: &str) -> Result<(), CadError> {
     let ok = !key.is_empty()
@@ -234,35 +298,181 @@ impl VariantSet {
             .any(|v| !matches!(v, VarValue::Length(_)))
     }
 
-    /// The text of the domain.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let header = if self.has_scalars() {
-            HEADER_SCALARS
-        } else if self.steps.is_empty() {
+    /// The text of one variant in the domain of the lengths and the steps: its line, its lengths
+    /// and its steps. Nothing when it holds neither a length nor a step (a variant of numbers and
+    /// angles only), which that domain does not allow.
+    fn block(&self, name: &str) -> Option<String> {
+        let values = self.list.get(name)?;
+        let mut lines = String::new();
+        for (variable, value) in values {
+            if let VarValue::Length(length) = value {
+                lines.push_str(&format!("set {variable} {}\n", length.get()));
+            }
+        }
+        for (key, off) in self.steps_of(name) {
+            let word = if *off { "off" } else { "on" };
+            lines.push_str(&format!("{word} {key}\n"));
+        }
+        if lines.is_empty() {
+            None
+        } else {
+            Some(format!("variant {name}\n{lines}"))
+        }
+    }
+
+    /// The text of the domain [`VARIANTS_DOMAIN`]: the lengths and the steps, in version 1 or 2
+    /// (never 3), which older programs read and write. Nothing when no variant holds either.
+    pub fn lengths_bytes(&self) -> Option<Vec<u8>> {
+        let blocks: Vec<String> = self.list.keys().filter_map(|n| self.block(n)).collect();
+        if blocks.is_empty() {
+            return None;
+        }
+        let header = if self.steps.is_empty() {
             HEADER
         } else {
             HEADER_STEPS
         };
         let mut out = format!("{header}\n");
+        for block in &blocks {
+            out.push_str(block);
+        }
+        Some(out.into_bytes())
+    }
+
+    /// The text of the domain [`SCALARS_DOMAIN`]: the numbers and the angles, each variant with
+    /// the fingerprint of its text in the other domain. Nothing when no variant holds one.
+    pub fn scalars_bytes(&self) -> Option<Vec<u8>> {
+        let mut out = format!("{SCALARS_HEADER}\n");
+        let mut any = false;
         for (name, values) in &self.list {
-            out.push_str(&format!("variant {name}\n"));
-            for (variable, value) in values {
-                match value {
-                    VarValue::Length(length) => {
-                        out.push_str(&format!("set {variable} {}\n", length.get()));
-                    }
-                    VarValue::Number(n) => out.push_str(&format!("number {variable} {n}\n")),
-                    VarValue::Angle(angle) => {
-                        out.push_str(&format!("angle {variable} {}\n", angle.get()));
-                    }
-                }
+            let lines: String = values
+                .iter()
+                .filter_map(|(variable, value)| match value {
+                    VarValue::Length(_) => None,
+                    VarValue::Number(n) => Some(format!("number {variable} {n}\n")),
+                    VarValue::Angle(angle) => Some(format!("angle {variable} {}\n", angle.get())),
+                })
+                .collect();
+            if lines.is_empty() {
+                continue;
             }
-            for (key, off) in self.steps_of(name) {
-                let word = if *off { "off" } else { "on" };
-                out.push_str(&format!("{word} {key}\n"));
+            let anchor = self
+                .block(name)
+                .map_or_else(|| "-".to_string(), |text| anchor_of(&text));
+            out.push_str(&format!("variant {name} {anchor}\n{lines}"));
+            any = true;
+        }
+        any.then(|| out.into_bytes())
+    }
+
+    /// Adds to the variants read from [`VARIANTS_DOMAIN`] the numbers and angles of the text of
+    /// [`SCALARS_DOMAIN`], under the limits, and says what an older program changed meanwhile.
+    pub fn with_scalars(
+        mut self,
+        bytes: &[u8],
+        limits: &VariantLimits,
+    ) -> Result<(VariantSet, VariantNotes), CadError> {
+        let bad = |why: &str| CadError::Format(format!("variant scalars: {why}"));
+        let text = std::str::from_utf8(bytes).map_err(|_| bad("not text"))?;
+        let mut lines = text.lines();
+        if lines.next() != Some(SCALARS_HEADER) {
+            return Err(bad("no header of this version"));
+        }
+        type Found = (String, String, BTreeMap<String, VarValue>);
+        let mut entries: Vec<Found> = Vec::new();
+        for line in lines {
+            if line.len() > MAX_SCALARS_LINE {
+                return Err(bad("a line is too long"));
+            }
+            let words: Vec<&str> = line.split(' ').collect();
+            match words.as_slice() {
+                ["variant", name, anchor] => {
+                    check_name(name).map_err(|_| bad("the name of a variant is not valid"))?;
+                    if *anchor != "-" && !is_anchor(anchor) {
+                        return Err(bad("the anchor of a variant is not valid"));
+                    }
+                    if entries
+                        .last()
+                        .is_some_and(|(last, _, _)| last.as_str() >= *name)
+                    {
+                        return Err(bad("the variants are not in the order of their names"));
+                    }
+                    if entries.len() >= limits.max_count {
+                        return Err(bad("too many variants"));
+                    }
+                    entries.push(((*name).to_string(), (*anchor).to_string(), BTreeMap::new()));
+                }
+                [word @ ("number" | "angle"), variable, value] => {
+                    let Some((_, _, values)) = entries.last_mut() else {
+                        return Err(bad("a value has no variant"));
+                    };
+                    check_name(variable).map_err(|_| bad("the name of a variable is not valid"))?;
+                    // one spelling only: no plus sign, no leading zero, no minus zero
+                    let raw = value
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|n| n.to_string() == **value);
+                    let value = if *word == "number" {
+                        raw.and_then(|n| VarValue::number(n).ok())
+                            .ok_or_else(|| bad("a number is not in billionths in its range"))?
+                    } else {
+                        raw.and_then(|n| VarValue::angle(n).ok())
+                            .ok_or_else(|| bad("an angle is not in nano-degrees in its range"))?
+                    };
+                    if values.len() >= limits.max_values {
+                        return Err(bad("a variant has too many values"));
+                    }
+                    if values
+                        .last_key_value()
+                        .is_some_and(|(last, _)| last.as_str() >= *variable)
+                    {
+                        return Err(bad("the values are repeated or not in order"));
+                    }
+                    values.insert((*variable).to_string(), value);
+                }
+                _ => return Err(bad("a line is not understood")),
             }
         }
-        out.into_bytes()
+        let mut notes = VariantNotes::default();
+        for (name, anchor, scalars) in entries {
+            if scalars.is_empty() {
+                return Err(bad("a variant has nothing in it"));
+            }
+            match self.block(&name) {
+                Some(text) => {
+                    if anchor != anchor_of(&text) {
+                        notes.edited.push(name.clone());
+                    }
+                }
+                None if self.list.contains_key(&name) => notes.edited.push(name.clone()),
+                None if anchor != "-" => {
+                    notes.dropped.push(name);
+                    continue;
+                }
+                None => {}
+            }
+            if !self.list.contains_key(&name) && self.list.len() >= limits.max_count {
+                return Err(bad("too many variants"));
+            }
+            let held = self.list.entry(name.clone()).or_default();
+            let mut clash = false;
+            for (variable, value) in scalars {
+                // a value that the first domain holds already (an older program saved version 3
+                // over the project) is the later one
+                if let std::collections::btree_map::Entry::Vacant(slot) = held.entry(variable) {
+                    slot.insert(value);
+                } else {
+                    clash = true;
+                }
+            }
+            if held.len() > limits.max_values {
+                return Err(bad("a variant has too many values"));
+            }
+            if clash && !notes.edited.contains(&name) {
+                notes.edited.push(name);
+            }
+        }
+        Ok((self, notes))
     }
 
     /// Reads the text of the domain under the limits.
@@ -346,18 +556,33 @@ impl VariantSet {
 }
 
 impl Document {
-    /// The variants of the project (none when the file has no such domain).
+    /// The variants of the project (none when the file has no such domain): the lengths and the
+    /// steps of [`VARIANTS_DOMAIN`] and the numbers and angles of [`SCALARS_DOMAIN`].
     pub fn variants(&self, limits: &VariantLimits) -> Result<VariantSet, CadError> {
-        match self.get(VARIANTS_DOMAIN) {
-            Some(domain) => VariantSet::from_bytes(&domain.data, limits),
-            None => Ok(VariantSet::default()),
+        self.variants_noted(limits).map(|(set, _)| set)
+    }
+
+    /// The variants of the project and what an older program changed in them meanwhile (see
+    /// [`VariantNotes`]).
+    pub fn variants_noted(
+        &self,
+        limits: &VariantLimits,
+    ) -> Result<(VariantSet, VariantNotes), CadError> {
+        let set = match self.get(VARIANTS_DOMAIN) {
+            Some(domain) => VariantSet::from_bytes(&domain.data, limits)?,
+            None => VariantSet::default(),
+        };
+        match self.get(SCALARS_DOMAIN) {
+            Some(domain) => set.with_scalars(&domain.data, limits),
+            None => Ok((set, VariantNotes::default())),
         }
     }
 
-    /// Writes the variants in the optional domain [`VARIANTS_DOMAIN`], or takes the domain away
-    /// when there is none. A domain that cannot be read (damaged, of a newer version or over the
-    /// limits) is not written over: it is kept as it is, and the call is refused when there are
-    /// variants to write.
+    /// Writes the variants in the optional domains [`VARIANTS_DOMAIN`] (lengths and steps, version
+    /// 1 or 2) and [`SCALARS_DOMAIN`] (numbers and angles), or takes a domain away when it has
+    /// nothing to hold. A domain that cannot be read (damaged, of a newer version or over the
+    /// limits) is not written over: both are kept as they are, and the call is refused when there
+    /// are variants to write. Either both domains are written or none.
     pub fn set_variants(
         &mut self,
         variants: &VariantSet,
@@ -366,14 +591,23 @@ impl Document {
         if let Err(e) = self.variants(limits) {
             return if variants.is_empty() { Ok(()) } else { Err(e) };
         }
-        if variants.is_empty() {
-            if self.get(VARIANTS_DOMAIN).is_some() {
-                self.remove(VARIANTS_DOMAIN)?;
+        let mut next = self.clone();
+        let texts = [
+            (VARIANTS_DOMAIN, variants.lengths_bytes()),
+            (SCALARS_DOMAIN, variants.scalars_bytes()),
+        ];
+        for (name, bytes) in texts {
+            match bytes {
+                Some(data) => next.set(name, false, data)?,
+                None => {
+                    if next.get(name).is_some() {
+                        next.remove(name)?;
+                    }
+                }
             }
-            Ok(())
-        } else {
-            self.set(VARIANTS_DOMAIN, false, variants.to_bytes())
         }
+        *self = next;
+        Ok(())
     }
 }
 
@@ -426,7 +660,8 @@ mod tests {
     #[test]
     fn the_text_is_canonical_and_read_back_equal() {
         let set = sample();
-        let text = String::from_utf8(set.to_bytes()).unwrap();
+        let text = String::from_utf8(set.lengths_bytes().unwrap()).unwrap();
+        assert!(set.scalars_bytes().is_none());
         assert_eq!(
             text,
             "PHOENIX-CAD-VARIANTS 1\nvariant large\nset length 150000000\nset width 90000000\n\
@@ -516,7 +751,7 @@ mod tests {
             .unwrap();
         set.set_step("bare", "set-lid", Some(false), &limits())
             .unwrap();
-        let text = String::from_utf8(set.to_bytes()).unwrap();
+        let text = String::from_utf8(set.lengths_bytes().unwrap()).unwrap();
         assert_eq!(
             text,
             "PHOENIX-CAD-VARIANTS 2\nvariant bare\non set-lid\nvariant large\n\
@@ -546,36 +781,401 @@ mod tests {
         set.set_step("small", "add-fins:a1", None, &limits())
             .unwrap();
         set.remove("bare").unwrap();
-        assert!(set.to_bytes().starts_with(b"PHOENIX-CAD-VARIANTS 1\n"));
+        assert!(set
+            .lengths_bytes()
+            .unwrap()
+            .starts_with(b"PHOENIX-CAD-VARIANTS 1\n"));
+    }
+
+    fn wide() -> VariantLimits {
+        VariantLimits::new(5, 3).unwrap()
+    }
+
+    /// A variant that holds nothing but an angle (it has no text in the domain of the lengths).
+    fn pure(set: &mut VariantSet) {
+        let mut held = BTreeMap::new();
+        held.insert(
+            "slope".to_string(),
+            VarValue::angle(10_000_000_000).unwrap(),
+        );
+        set.put("pure", held, &wide()).unwrap();
+    }
+
+    /// What a program that knows only versions 1 and 2 of the domain of the lengths accepts.
+    fn older_accepts(bytes: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return false;
+        };
+        let mut lines = text.lines();
+        let steps = match lines.next() {
+            Some(HEADER) => false,
+            Some(HEADER_STEPS) => true,
+            _ => return false,
+        };
+        let mut open = false;
+        for line in lines {
+            let words: Vec<&str> = line.split(' ').collect();
+            match words.as_slice() {
+                ["variant", _] => open = true,
+                ["set", _, _] if open => {}
+                ["off" | "on", _] if open && steps => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    const V1_TILTED: &str = "PHOENIX-CAD-VARIANTS 1\nvariant large\nset length 150000000\n\
+        set width 90000000\nvariant small\nset width 40000000\nvariant tilted\n\
+        set width 70000000\n";
+    const SCALARS_TEXT: &str = "PHOENIX-CAD-VARIANT-SCALARS 1\nvariant pure -\n\
+        angle slope 10000000000\nvariant tilted b80713ad9b9acc95\nangle slope 30000000000\n\
+        number turns 2500000000\n";
+
+    fn tilted_set() -> VariantSet {
+        let mut set = sample();
+        scalars(&mut set, "tilted");
+        pure(&mut set);
+        set
+    }
+
+    fn tilted_document() -> Document {
+        let mut doc = Document::new();
+        doc.set_variants(&tilted_set(), &wide()).unwrap();
+        doc
     }
 
     #[test]
-    fn numbers_and_angles_are_values_of_version_three_with_a_golden_text() {
-        let wide = VariantLimits::new(5, 3).unwrap();
+    fn numbers_and_angles_go_to_a_domain_of_their_own_with_golden_texts() {
         let mut set = sample();
         assert!(!set.has_scalars());
         scalars(&mut set, "tilted");
+        pure(&mut set);
         assert!(set.has_scalars());
-        let text = String::from_utf8(set.to_bytes()).unwrap();
-        assert_eq!(
-            text,
-            "PHOENIX-CAD-VARIANTS 3\nvariant large\nset length 150000000\nset width 90000000\n\
-             variant small\nset width 40000000\nvariant tilted\nangle slope 30000000000\n\
-             number turns 2500000000\nset width 70000000\n"
-        );
-        assert_eq!(VariantSet::from_bytes(text.as_bytes(), &wide).unwrap(), set);
-        // steps go with them in the same version
-        set.set_step("small", "add-fins:a1", Some(true), &wide)
+        let lengths = set.lengths_bytes().unwrap();
+        assert_eq!(String::from_utf8(lengths.clone()).unwrap(), V1_TILTED);
+        assert!(older_accepts(&lengths));
+        let text = set.scalars_bytes().unwrap();
+        assert_eq!(String::from_utf8(text.clone()).unwrap(), SCALARS_TEXT);
+        let (read, notes) = VariantSet::from_bytes(&lengths, &wide())
+            .unwrap()
+            .with_scalars(&text, &wide())
             .unwrap();
-        let text = String::from_utf8(set.to_bytes()).unwrap();
-        assert!(text.starts_with("PHOENIX-CAD-VARIANTS 3\n"));
-        assert!(text.contains("variant small\nset width 40000000\noff add-fins:a1\n"));
-        assert_eq!(VariantSet::from_bytes(text.as_bytes(), &wide).unwrap(), set);
-        // a variant that holds lengths only is still written as before
-        set.remove("tilted").unwrap();
-        assert!(set.to_bytes().starts_with(b"PHOENIX-CAD-VARIANTS 2\n"));
-        set.set_step("small", "add-fins:a1", None, &wide).unwrap();
-        assert!(set.to_bytes().starts_with(b"PHOENIX-CAD-VARIANTS 1\n"));
+        assert_eq!(read, set);
+        assert!(notes.is_empty());
+        // steps stay in the first domain, in version 2, and the numbers are not touched by them
+        set.set_step("small", "add-fins:a1", Some(true), &wide())
+            .unwrap();
+        let lengths = set.lengths_bytes().unwrap();
+        assert!(lengths.starts_with(b"PHOENIX-CAD-VARIANTS 2\n"));
+        assert!(older_accepts(&lengths));
+        assert_eq!(set.scalars_bytes().unwrap(), text);
+        // a step of the variant that holds numbers changes its fingerprint
+        set.set_step("tilted", "set-lid", Some(false), &wide())
+            .unwrap();
+        let moved = String::from_utf8(set.scalars_bytes().unwrap()).unwrap();
+        let anchor = anchor_of("variant tilted\nset width 70000000\non set-lid\n");
+        assert!(
+            moved.contains(&format!("variant tilted {anchor}\n")),
+            "{moved}"
+        );
+        let (read, notes) = VariantSet::from_bytes(&set.lengths_bytes().unwrap(), &wide())
+            .unwrap()
+            .with_scalars(moved.as_bytes(), &wide())
+            .unwrap();
+        assert_eq!(read, set);
+        assert!(notes.is_empty());
+        // a variant that holds lengths only writes no second domain, and one that holds nothing
+        // else writes no first one
+        let mut lengths_only = sample();
+        assert!(lengths_only.scalars_bytes().is_none());
+        lengths_only.remove("large").unwrap();
+        lengths_only.remove("small").unwrap();
+        assert!(lengths_only.lengths_bytes().is_none());
+        let mut alone = VariantSet::default();
+        pure(&mut alone);
+        assert!(alone.lengths_bytes().is_none());
+        assert!(alone.scalars_bytes().is_some());
+    }
+
+    #[test]
+    fn the_two_domains_are_written_together_in_exact_bytes_and_read_back() {
+        let mut set = VariantSet::default();
+        set.put("small", values(&[("width", 40)]), &limits())
+            .unwrap();
+        pure(&mut set);
+        let mut doc = Document::new();
+        doc.set_variants(&set, &wide()).unwrap();
+        let golden = "PHOENIX-CAD-PROJECT 1\ndomain variants optional 56\nPHOENIX-CAD-VARIANTS 1\n\
+            variant small\nset width 40000000\n\ndomain variants-scalars optional 69\n\
+            PHOENIX-CAD-VARIANT-SCALARS 1\nvariant pure -\nangle slope 10000000000\n\n";
+        assert_eq!(doc.to_bytes(), golden.as_bytes());
+        assert!(!doc.get(VARIANTS_DOMAIN).unwrap().critical);
+        assert!(!doc.get(SCALARS_DOMAIN).unwrap().critical);
+        let again = Document::from_bytes(golden.as_bytes(), 1 << 20).unwrap();
+        let (read, notes) = again.variants_noted(&wide()).unwrap();
+        assert_eq!(read, set);
+        assert!(notes.is_empty());
+        assert_eq!(again.to_bytes(), golden.as_bytes());
+        // taking one kind of value away takes its domain away, and the other stays
+        let mut only_small = VariantSet::default();
+        only_small
+            .put("small", values(&[("width", 40)]), &limits())
+            .unwrap();
+        doc.set_variants(&only_small, &wide()).unwrap();
+        assert!(doc.get(SCALARS_DOMAIN).is_none() && doc.get(VARIANTS_DOMAIN).is_some());
+        let mut only_pure = VariantSet::default();
+        pure(&mut only_pure);
+        doc.set_variants(&only_pure, &wide()).unwrap();
+        assert!(doc.get(VARIANTS_DOMAIN).is_none() && doc.get(SCALARS_DOMAIN).is_some());
+        assert_eq!(doc.variants(&wide()).unwrap(), only_pure);
+        doc.set_variants(&VariantSet::default(), &wide()).unwrap();
+        assert!(doc.names().is_empty());
+    }
+
+    #[test]
+    fn an_older_program_edits_the_lengths_and_the_numbers_and_angles_stay_as_they_were() {
+        let mut doc = tilted_document();
+        let kept = doc.get(SCALARS_DOMAIN).unwrap().data.clone();
+        assert_eq!(kept, SCALARS_TEXT.as_bytes());
+        // the older program changes the width of `tilted` and writes its own text over the first
+        // domain; the second one is not its business and stays byte for byte
+        let edited = V1_TILTED.replace("set width 70000000", "set width 71000000");
+        assert!(older_accepts(edited.as_bytes()));
+        doc.set(VARIANTS_DOMAIN, false, edited.into_bytes())
+            .unwrap();
+        assert_eq!(doc.get(SCALARS_DOMAIN).unwrap().data, kept);
+        let (read, notes) = doc.variants_noted(&wide()).unwrap();
+        assert_eq!(notes.edited, vec!["tilted".to_string()]);
+        assert!(notes.dropped.is_empty());
+        let tilted = read.values("tilted").unwrap();
+        assert_eq!(tilted["width"], VarValue::Length(mm(71)));
+        assert_eq!(tilted["turns"], VarValue::number(2_500_000_000).unwrap());
+        assert_eq!(tilted["slope"], VarValue::angle(30_000_000_000).unwrap());
+        // saving again gives the fingerprint of what is there now, and nothing is left to look at
+        doc.set_variants(&read, &wide()).unwrap();
+        let (again, notes) = doc.variants_noted(&wide()).unwrap();
+        assert_eq!(again, read);
+        assert!(notes.is_empty());
+        assert_ne!(doc.get(SCALARS_DOMAIN).unwrap().data, kept);
+    }
+
+    #[test]
+    fn a_variant_that_an_older_program_took_away_is_dropped_and_one_it_added_is_told() {
+        let mut doc = tilted_document();
+        // `tilted` is taken away
+        let without = "PHOENIX-CAD-VARIANTS 1\nvariant large\nset length 150000000\n\
+            set width 90000000\nvariant small\nset width 40000000\n";
+        doc.set(VARIANTS_DOMAIN, false, without.as_bytes().to_vec())
+            .unwrap();
+        let (read, notes) = doc.variants_noted(&wide()).unwrap();
+        assert_eq!(notes.dropped, vec!["tilted".to_string()]);
+        assert!(notes.edited.is_empty());
+        assert!(read.values("tilted").is_err());
+        // the one that holds an angle only is not the older program's to see, and stays
+        assert!(read.values("pure").is_ok());
+        doc.set_variants(&read, &wide()).unwrap();
+        let text = String::from_utf8(doc.get(SCALARS_DOMAIN).unwrap().data.clone()).unwrap();
+        assert!(!text.contains("tilted") && text.contains("variant pure -\n"));
+        // a variant added under the name of one that holds an angle only is told
+        let mut doc = tilted_document();
+        let added = "PHOENIX-CAD-VARIANTS 1\nvariant large\nset length 150000000\n\
+            set width 90000000\nvariant pure\nset width 1000000\nvariant small\n\
+            set width 40000000\nvariant tilted\nset width 70000000\n";
+        doc.set(VARIANTS_DOMAIN, false, added.as_bytes().to_vec())
+            .unwrap();
+        let (read, notes) = doc.variants_noted(&wide()).unwrap();
+        assert_eq!(notes.edited, vec!["pure".to_string()]);
+        let pure = read.values("pure").unwrap();
+        assert_eq!(pure.len(), 2);
+        assert_eq!(pure["width"], VarValue::Length(mm(1)));
+    }
+
+    #[test]
+    fn files_written_with_version_three_are_read_and_moved_to_the_two_domains() {
+        let v3 = "PHOENIX-CAD-VARIANTS 3\nvariant large\nset length 150000000\n\
+            set width 90000000\nvariant small\nset width 40000000\nvariant tilted\n\
+            angle slope 30000000000\nnumber turns 2500000000\nset width 70000000\n";
+        let mut doc = Document::new();
+        doc.set(VARIANTS_DOMAIN, false, v3.as_bytes().to_vec())
+            .unwrap();
+        let (read, notes) = doc.variants_noted(&wide()).unwrap();
+        assert!(notes.is_empty() && read.has_scalars());
+        // writing moves the numbers out of the text that older programs refuse
+        doc.set_variants(&read, &wide()).unwrap();
+        assert_eq!(
+            doc.get(VARIANTS_DOMAIN).unwrap().data,
+            V1_TILTED.as_bytes().to_vec()
+        );
+        assert!(older_accepts(&doc.get(VARIANTS_DOMAIN).unwrap().data));
+        assert_eq!(doc.variants(&wide()).unwrap(), read);
+        // an older program saved version 3 over a project that has the second domain: both are
+        // read, the first wins for a variable that is in both, and the clash is told
+        let mut both = tilted_document();
+        let newer = "PHOENIX-CAD-VARIANTS 3\nvariant large\nset length 150000000\n\
+            set width 90000000\nvariant small\nset width 40000000\nvariant tilted\n\
+            angle slope 60000000000\nset width 70000000\n";
+        both.set(VARIANTS_DOMAIN, false, newer.as_bytes().to_vec())
+            .unwrap();
+        let (read, notes) = both.variants_noted(&wide()).unwrap();
+        assert_eq!(notes.edited, vec!["tilted".to_string()]);
+        let tilted = read.values("tilted").unwrap();
+        assert_eq!(tilted["slope"], VarValue::angle(60_000_000_000).unwrap());
+        assert_eq!(tilted["turns"], VarValue::number(2_500_000_000).unwrap());
+        assert!(read.values("pure").is_ok());
+        // too many values after the two are put together is refused, and nothing is lost
+        let narrow = VariantLimits::new(5, 2).unwrap();
+        assert_eq!(
+            both.variants(&narrow).unwrap_err().code(),
+            "PHOENIX-CAD-018"
+        );
+    }
+
+    #[test]
+    fn a_domain_of_scalars_that_is_not_well_formed_is_refused_with_its_code() {
+        let head = "PHOENIX-CAD-VARIANT-SCALARS 1\n";
+        let mut texts: Vec<String> = [
+            "",
+            "PHOENIX-CAD-VARIANT-SCALARS 2\n",
+            "PHOENIX-CAD-VARIANT-SCALARS 10\n",
+            "PHOENIX-CAD-VARIANTS 1\nvariant a -\nangle t 1\n",
+            "angle t 1\n",
+        ]
+        .iter()
+        .map(|t| (*t).to_string())
+        .collect();
+        for tail in [
+            "angle t 1\n",
+            "variant a -\n",
+            "variant a\nangle t 1\n",
+            "variant a - -\nangle t 1\n",
+            "variant a -\nangle t 1\nvariant a -\nangle t 1\n",
+            "variant b -\nangle t 1\nvariant a -\nangle t 1\n",
+            "variant a -\nangle u 1\nangle t 1\n",
+            "variant a -\nangle t 1\nangle t 2\n",
+            "variant a -\nangle t 1\nnumber t 2\n",
+            "variant a ABCDEF0123456789\nangle t 1\n",
+            "variant a 0123456789abcde\nangle t 1\n",
+            "variant a 0123456789abcdeg\nangle t 1\n",
+            "variant a 0123456789abcdef0\nangle t 1\n",
+            "variant a -\nset t 1\n",
+            "variant a -\nangle t 1.5\n",
+            "variant a -\nangle t +1\n",
+            "variant a -\nangle t 01\n",
+            "variant a -\nangle t -0\n",
+            "variant a -\nangle t x\n",
+            "variant a -\nnumber t 1000000000000000\n",
+            "variant a -\nangle t 9223372036854775807\n",
+            "variant a -\nangle t 99999999999999999999\n",
+            "variant 1a -\nangle t 1\n",
+            "variant mm -\nangle t 1\n",
+            "variant a -\nangle bad-name 1\n",
+            "variant a -\nangle t 1 extra\n",
+            "variant a -\nangle t 1\n\n",
+            "variant a -\n\nangle t 1\n",
+            "variant a -\ntext t 1\n",
+        ] {
+            texts.push(format!("{head}{tail}"));
+        }
+        // a line far too long
+        texts.push(format!("{head}variant a -\nangle {} 1\n", "x".repeat(600)));
+        for text in &texts {
+            let e = VariantSet::default()
+                .with_scalars(text.as_bytes(), &wide())
+                .unwrap_err();
+            assert_eq!(e.code(), "PHOENIX-CAD-018", "{text:?}");
+        }
+        // bytes that are not text
+        let not_text: [&[u8]; 2] = [
+            &[0xff, 0xfe],
+            b"PHOENIX-CAD-VARIANT-SCALARS 1\nvariant \xff -\n",
+        ];
+        for bytes in not_text {
+            let e = VariantSet::default()
+                .with_scalars(bytes, &wide())
+                .unwrap_err();
+            assert_eq!(e.code(), "PHOENIX-CAD-018");
+        }
+        // the header alone is a domain with nothing in it, and is read as such
+        let (set, notes) = VariantSet::default()
+            .with_scalars(head.as_bytes(), &wide())
+            .unwrap();
+        assert!(set.is_empty() && notes.is_empty());
+    }
+
+    #[test]
+    fn the_limits_hold_for_the_scalars_and_a_hostile_domain_is_stopped_early() {
+        let head = "PHOENIX-CAD-VARIANT-SCALARS 1\n";
+        // more variants than the limit: refused at the one that goes over, whatever follows
+        let mut many = head.to_string();
+        for i in 0..5000 {
+            many.push_str(&format!("variant v{i:04} -\nangle t 1\n"));
+        }
+        let e = VariantSet::default()
+            .with_scalars(many.as_bytes(), &limits())
+            .unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-018");
+        // more values than the limit in one variant
+        let values = format!("{head}variant a -\nangle t 1\nangle u 1\nnumber v 1\n");
+        let e = VariantSet::default()
+            .with_scalars(values.as_bytes(), &limits())
+            .unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-018");
+        // a variant of the first domain with its two lengths and one more value is over the limit
+        let large = VariantSet::from_bytes(V1_TILTED.as_bytes(), &wide()).unwrap();
+        let text = format!("{head}variant large 719d0ed314bb74bc\nnumber t 1\n");
+        let e = large
+            .clone()
+            .with_scalars(text.as_bytes(), &limits())
+            .unwrap_err();
+        assert_eq!(e.code(), "PHOENIX-CAD-018");
+        // and with room for it, the fingerprint of `large` is the one this program writes
+        let (read, notes) = large.with_scalars(text.as_bytes(), &wide()).unwrap();
+        assert!(notes.is_empty());
+        assert_eq!(read.values("large").unwrap().len(), 3);
+        // a number at the end of its range is read
+        let edge = format!("{head}variant a -\nnumber t 999999999999999\nangle u -1\n");
+        let (read, _) = VariantSet::default()
+            .with_scalars(edge.as_bytes(), &wide())
+            .unwrap();
+        assert_eq!(read.values("a").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn domains_that_this_program_does_not_know_stay_byte_for_byte_and_a_newer_one_is_not_written_over(
+    ) {
+        let mut doc = tilted_document();
+        let other = b"anything at all\n\x00\xff\n".to_vec();
+        doc.set("future-notes", false, other.clone()).unwrap();
+        doc.set("future-rules", true, b"rules 9\n".to_vec())
+            .unwrap();
+        // writing the variants again leaves them as they are, through a whole file too
+        doc.set_variants(&tilted_set(), &wide()).unwrap();
+        let file = doc.to_bytes();
+        let back = Document::from_bytes(&file, 1 << 20).unwrap();
+        assert_eq!(back.get("future-notes").unwrap().data, other);
+        assert!(back.get("future-rules").unwrap().critical);
+        assert_eq!(back.to_bytes(), file);
+        // a second domain of a newer version cannot be read: the project says so, writing is
+        // refused with the code of a domain that is not valid, and neither domain changes
+        doc.set(
+            SCALARS_DOMAIN,
+            false,
+            b"PHOENIX-CAD-VARIANT-SCALARS 9\nvariant a -\nsomething new\n".to_vec(),
+        )
+        .unwrap();
+        let before = doc.clone();
+        assert_eq!(doc.variants(&wide()).unwrap_err().code(), "PHOENIX-CAD-018");
+        assert_eq!(
+            doc.variants_noted(&wide()).unwrap_err().code(),
+            "PHOENIX-CAD-018"
+        );
+        assert_eq!(
+            doc.set_variants(&tilted_set(), &wide()).unwrap_err().code(),
+            "PHOENIX-CAD-018"
+        );
+        doc.set_variants(&VariantSet::default(), &wide()).unwrap();
+        assert_eq!(doc, before);
     }
 
     #[test]

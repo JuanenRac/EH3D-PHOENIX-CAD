@@ -359,17 +359,42 @@ mod tests {
             assert!(!w.import_variant_grid(table), "{table:?}");
             assert_eq!(w.mech, before, "{table:?}");
         }
-        // the variants are saved in version 3 of their text and read back as they were
+        // the numbers and angles are saved in a domain of their own, and the text of the lengths
+        // is never version 3, so that older programs keep reading and editing it
         let path = dir.0.join("variants.phoenixproj");
         assert!(w.save_to(&path), "{:?}", w.status);
         let doc = Document::from_bytes(&std::fs::read(&path).unwrap(), 1 << 24).unwrap();
-        let domain = doc.get(crate::variants::VARIANTS_DOMAIN).unwrap();
-        assert!(domain.data.starts_with(b"PHOENIX-CAD-VARIANTS 3\n"));
+        if let Some(first) = doc.get(crate::variants::VARIANTS_DOMAIN) {
+            assert!(!first.data.starts_with(b"PHOENIX-CAD-VARIANTS 3"));
+            assert!(!first.critical);
+        }
+        let domain = doc.get(crate::variants::SCALARS_DOMAIN).unwrap();
+        assert!(domain.data.starts_with(b"PHOENIX-CAD-VARIANT-SCALARS 1\n"));
         assert!(!domain.critical);
         let mut other = fresh();
         assert!(other.open(&path), "{:?}", other.status);
         assert!(!other.read_only);
         assert_eq!(other.mech.variants, w.mech.variants);
+        // an older program that gave a variant of numbers and angles a length of its own is
+        // told on opening, and nothing is lost
+        let mut older = doc.clone();
+        older
+            .set(
+                crate::variants::VARIANTS_DOMAIN,
+                false,
+                b"PHOENIX-CAD-VARIANTS 1\nvariant bold\nset depth 1000000\n".to_vec(),
+            )
+            .unwrap();
+        let path = dir.0.join("older.phoenixproj");
+        std::fs::write(&path, older.to_bytes()).unwrap();
+        let mut told = fresh();
+        assert!(told.open(&path), "{:?}", told.status);
+        assert_eq!(
+            told.status,
+            Status::Problem(Msg::VariantsEditedByOlder, Vec::new())
+        );
+        assert!(!told.read_only);
+        assert_eq!(told.mech.variants.values("bold").unwrap().len(), 3);
     }
 
     #[test]
