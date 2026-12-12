@@ -499,6 +499,7 @@ messages! {
     ExportBill => ["Bill of materials (.csv)", "Lista de materiales (.csv)", "Stückliste (.csv)", "Nomenclature (.csv)", "Distinta base (.csv)", "部品表 (.csv)", "物料清单 (.csv)", "Lista de materiais (.csv)"],
     ExportObj => ["Wavefront solid (.obj)", "Sólido Wavefront (.obj)", "Wavefront-Körper (.obj)", "Solide Wavefront (.obj)", "Solido Wavefront (.obj)", "Wavefront ソリッド (.obj)", "Wavefront 实体 (.obj)", "Sólido Wavefront (.obj)"],
     ExportThreeMf => ["3MF package (.3mf)", "Paquete 3MF (.3mf)", "3MF-Paket (.3mf)", "Paquet 3MF (.3mf)", "Pacchetto 3MF (.3mf)", "3MF パッケージ (.3mf)", "3MF 包 (.3mf)", "Pacote 3MF (.3mf)"],
+    ExportGlb => ["glTF scene (.glb)", "Escena glTF (.glb)", "glTF-Szene (.glb)", "Scène glTF (.glb)", "Scena glTF (.glb)", "glTF シーン (.glb)", "glTF 场景 (.glb)", "Cena glTF (.glb)"],
     ExportOrder => ["Order sheet (.html)", "Hoja de pedido (.html)", "Bestellblatt (.html)", "Fiche de commande (.html)", "Scheda d'ordine (.html)", "発注書 (.html)", "订购单 (.html)", "Folha de encomenda (.html)"],
     OrderTitle => ["Order sheet: {0}", "Hoja de pedido: {0}", "Bestellblatt: {0}", "Fiche de commande : {0}", "Scheda d'ordine: {0}", "発注書: {0}", "订购单：{0}", "Folha de encomenda: {0}"],
     OrderCuts => ["Profile cuts", "Cortes de perfil", "Profilzuschnitte", "Coupes de profilés", "Tagli dei profili", "プロファイルの切断", "型材切割", "Cortes de perfil"],

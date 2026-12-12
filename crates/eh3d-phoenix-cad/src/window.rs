@@ -670,6 +670,7 @@ pub fn format_msg(format: Format) -> Msg {
         Format::Obj => Msg::ExportObj,
         Format::ThreeMf => Msg::ExportThreeMf,
         Format::Order => Msg::ExportOrder,
+        Format::Glb => Msg::ExportGlb,
     }
 }
 
