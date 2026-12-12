@@ -54,7 +54,7 @@ The cut of the view can lean from its axis, and the section is measured (width, 
 
 ## Capabilities
 
-The official state of each capability is in REQUIREMENTS.md: 41 requirements, all `prototype` (FCAD-001 to FCAD-041). This page never states a state that REQUIREMENTS.md does not.
+The official state of each capability is in REQUIREMENTS.md: 42 requirements, all `prototype` (FCAD-001 to FCAD-042). This page never states a state that REQUIREMENTS.md does not.
 
 ## Open questions
 
