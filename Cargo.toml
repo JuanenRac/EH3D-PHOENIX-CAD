@@ -16,3 +16,8 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# the release build with the checks of overflow on, for the tests of hostile files: `cargo test --profile release-checked -p eh3d-phoenix-cad --test hostile_readers` (an integer that overflows is a panic, not a wrap)
+[profile.release-checked]
+inherits = "release"
+overflow-checks = true

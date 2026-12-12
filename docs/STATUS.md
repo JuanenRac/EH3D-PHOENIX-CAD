@@ -36,7 +36,7 @@ The File menu of the window has the submenu of the project file of the suite (op
 
 ## Steps in variants, followed dimensions and the table of variants
 
-A variant also switches steps of the recipe off and on, a variable can follow a reference dimension of a sketch of the project (command `variables` and the sheet of variables), the values of the variants are written and read back as a table, their figures are listed side by side, and the list marks the variant the project is in (`docs/PROJECT_DOMAIN.md`). All of it has only been tried by the tests: the new parts of the windows have not been seen on a screen and no spreadsheet program has opened a table.
+A variant also switches steps of the recipe off and on, a variable can follow a reference dimension of a sketch of the project (command `variables` and the sheet of variables), the values of the variants are written and read back as a table, their figures are listed side by side, and the list marks the variant the project is in (`docs/PROJECT_DOMAIN.md`). The numbers and angles of the variants are kept in a domain of their own so that the lengths and the steps stay in the text that older versions read and edit (not yet built: written and checked by reading and by the formatter only, nobody has compiled it). All of it has only been tried by the tests: the new parts of the windows have not been seen on a screen and no spreadsheet program has opened a table.
 
 ## Variants, reference dimensions, texts and signatures
 
@@ -54,7 +54,7 @@ The cut of the view can lean from its axis, and the section is measured (width, 
 
 ## Capabilities
 
-The official state of each capability is in REQUIREMENTS.md: 41 requirements, all `prototype` (FCAD-001 to FCAD-041). This page never states a state that REQUIREMENTS.md does not.
+The official state of each capability is in REQUIREMENTS.md: 42 requirements, all `prototype` (FCAD-001 to FCAD-042). This page never states a state that REQUIREMENTS.md does not.
 
 ## Open questions
 

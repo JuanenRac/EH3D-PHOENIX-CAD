@@ -4245,9 +4245,13 @@ impl Window {
             Err(e) => Some(e),
         };
         // variants that cannot be read are kept as they are in the same way
-        let damaged = match opened.document.variants(&self.settings.variants) {
-            Ok(set) => {
+        // and when an older program changed the lengths or the steps of a variant that also holds
+        // numbers or angles, or took such a variant away, the person is told
+        let mut variants_edited = false;
+        let damaged = match opened.document.variants_noted(&self.settings.variants) {
+            Ok((set, notes)) => {
                 mech.variants = set;
+                variants_edited = !notes.is_empty();
                 damaged
             }
             Err(e) => damaged.or(Some(e)),
@@ -4289,6 +4293,8 @@ impl Window {
             Status::Problem(Msg::ReadOnlyOpened, Vec::new())
         } else if units_lost {
             Status::Problem(Msg::UnitsIgnored, Vec::new())
+        } else if variants_edited {
+            Status::Problem(Msg::VariantsEditedByOlder, Vec::new())
         } else {
             Status::Done(Msg::Opened, vec![name])
         };

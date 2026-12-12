@@ -216,6 +216,7 @@ In `phoenix-cad.default.cfg` (the `config` command writes them):
 | `mesh.read_max_kib` | 524288 | the largest STL, OBJ, 3MF, PLY, OFF or DXF file that is read, in KiB, and the most that one entry of a 3MF package may hold unpacked (from 1 to 4194304) |
 | `mesh.read_max_triangles` | 5000000 | the most triangles of an STL, OBJ, 3MF, PLY, OFF or DXF file that is read (from 12 to 200000000) |
 | `mesh.zip_max_entries` | 1000 | the most entries of a 3MF package that is read (from 1 to 100000) |
+| `mesh.read_max_ms` | 20000 | the longest the reading of one file may take, in milliseconds (from 100 to 600000); a STEP file that passes it is refused |
 | `drawing.max_entities` | 20000 | the most entities of one drawing |
 | `drawing.svg_width` | 200 mm | the width of the SVG page |
 | `drawing.dimensions` | 1 | dimensions and labels in the SVG drawing |
