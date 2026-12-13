@@ -331,6 +331,16 @@ pub struct MeshSettings {
     pub read_max_triangles: u32,
     /// The most entries of a 3MF package that is read.
     pub zip_max_entries: u32,
+    /// The longest, in milliseconds, that the reading of one file may take (a STEP file stops when it passes it).
+    pub read_max_ms: u32,
+    /// Whether a turned body of a full turn is written in the STEP file with its exact faces (a
+    /// plane, a cylinder, a cone, a sphere or a surface of revolution for each piece of its
+    /// profile) instead of a flat face for each triangle.
+    pub step_exact_turned: bool,
+    /// The angle, in degrees, above which two triangles of a body that meet in an edge are drawn
+    /// with a sharp edge in a glTF file; below it their normals are blended into a curved surface.
+    /// 0 draws every edge sharp.
+    pub glb_crease_deg: u32,
 }
 
 impl MeshSettings {
@@ -356,6 +366,10 @@ impl MeshSettings {
     pub const READ_TRIANGLES_CAP: u32 = 200_000_000;
     /// The most entries of a package that can be asked for.
     pub const ZIP_ENTRIES_CAP: u32 = 100_000;
+    /// The least milliseconds of the time limit of a reading that can be asked for.
+    pub const READ_MS_MIN: u32 = 100;
+    /// The most milliseconds of the time limit of a reading that can be asked for.
+    pub const READ_MS_CAP: u32 = 600_000;
     /// The least sides of a circle.
     pub const MIN_SEGMENTS: u32 = 8;
     /// The most sides of a circle.
@@ -499,6 +513,29 @@ impl MeshSettings {
                 Self::ZIP_ENTRIES_CAP
             )));
         }
+        let read_max_ms = c.number("mesh.read_max_ms")?;
+        if !(Self::READ_MS_MIN..=Self::READ_MS_CAP).contains(&read_max_ms) {
+            return Err(CadError::Config(format!(
+                "mesh.read_max_ms must be from {} to {}",
+                Self::READ_MS_MIN,
+                Self::READ_MS_CAP
+            )));
+        }
+        let step_exact_turned = match c.number("mesh.step_exact_turned")? {
+            0 => false,
+            1 => true,
+            _ => {
+                return Err(CadError::Config(
+                    "mesh.step_exact_turned must be 0 or 1".into(),
+                ))
+            }
+        };
+        let glb_crease_deg = c.number("mesh.glb_crease_deg")?;
+        if glb_crease_deg > 180 {
+            return Err(CadError::Config(
+                "mesh.glb_crease_deg must be from 0 to 180".into(),
+            ));
+        }
         Ok(MeshSettings {
             circle_segments,
             max_triangles,
@@ -519,6 +556,9 @@ impl MeshSettings {
             read_max_kib,
             read_max_triangles,
             zip_max_entries,
+            read_max_ms,
+            step_exact_turned,
+            glb_crease_deg,
         })
     }
 }
@@ -1980,6 +2020,9 @@ markup_percent = 1000
                 read_max_kib: 524_288,
                 read_max_triangles: 5_000_000,
                 zip_max_entries: 1000,
+                read_max_ms: 20_000,
+                step_exact_turned: true,
+                glb_crease_deg: 40,
             }
         );
         assert_eq!(

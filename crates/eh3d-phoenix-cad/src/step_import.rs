@@ -53,6 +53,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
+use std::time::Instant;
 
 use crate::config::MeshSettings;
 use crate::interchange::Body;
@@ -81,6 +82,8 @@ pub struct StepLimits {
     pub max_faces: usize,
     /// The most triangles of all its solids.
     pub max_triangles: usize,
+    /// The longest the reading may take, in milliseconds.
+    pub max_ms: u64,
     /// The straight pieces that stand for a whole turn of a circle.
     pub segments_per_turn: u32,
     /// The limits of the B-spline curves and surfaces.
@@ -98,6 +101,7 @@ impl StepLimits {
             max_entities: s.step_max_entities as usize,
             max_faces: s.step_max_faces as usize,
             max_triangles: s.max_triangles as usize,
+            max_ms: u64::from(s.read_max_ms),
             segments_per_turn: s.step_segments_per_turn,
             spline: SplineLimits::from_settings(s),
             place: s.step_place_occurrences,
@@ -343,10 +347,24 @@ fn without_comments(statement: &str) -> String {
     out
 }
 
+/// Refuses the file when its reading has taken longer than the time limit of the settings (`mesh.read_max_ms`).
+fn too_slow(started: Instant, limits: &StepLimits) -> Result<(), String> {
+    if started.elapsed().as_millis() > u128::from(limits.max_ms) {
+        Err(format!(
+            "reading the file took longer than the {} ms that the settings allow",
+            limits.max_ms
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// The entities of a file by their number.
 fn entities(text: &str, limits: &StepLimits) -> Result<BTreeMap<usize, Entity>, String> {
     let mut map: BTreeMap<usize, Entity> = BTreeMap::new();
+    let started = Instant::now();
     for statement in statements(text)? {
+        too_slow(started, limits)?;
         let Some(rest) = statement.strip_prefix('#') else {
             return Err(format!(
                 "a statement of the data section does not start with a number: {}",
@@ -504,6 +522,8 @@ struct Reader<'a> {
     /// The corners that the edges may still give: a file cannot ask for more than its triangles
     /// could use, however often it names an edge.
     corners_left: Cell<usize>,
+    /// When the reading began, for the time limit.
+    started: Instant,
     /// The whole ball or torus that the last face read was, for the exact values of a solid that
     /// is nothing else.
     round: RefCell<Option<Round>>,
@@ -1368,6 +1388,7 @@ fn shell_mesh(
     }
     let mut builder = Builder::new(*triangles_left);
     for face in faces {
+        too_slow(r.started, limits)?;
         let start = builder.triangle_count();
         add_face(r, &mut builder, face, faces_seen, limits, side)?;
         ranges.push((face, start, builder.triangle_count()));
@@ -1463,6 +1484,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
     if !text.trim_start().starts_with("ISO-10303-21") {
         return Err("the file is not a STEP file (it does not start with ISO-10303-21)".to_owned());
     }
+    let started = Instant::now();
     let map = entities(text, limits)?;
     let reader = Reader {
         map: &map,
@@ -1471,6 +1493,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
         segments: limits.segments_per_turn,
         spline: limits.spline,
         corners_left: Cell::new(limits.max_triangles.saturating_mul(6).saturating_add(64)),
+        started,
         round: RefCell::new(None),
         swept: Cell::new(false),
     };
