@@ -48,6 +48,8 @@ use crate::mesh::Mesh;
 use crate::profile::{Outline, Piece};
 use crate::CadError;
 
+mod turned;
+
 /// How far, in nanometres, the end of an arc of a sketch may be from the circle of its start.
 const ARC_END_NM: f64 = 10.0;
 
@@ -1619,7 +1621,21 @@ pub fn export_step_with(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<St
     let bodies = crate::solid::bodies(enclosure, mesh)?;
     let (mut b, mut breps) = box_solids(enclosure);
     for body in bodies.iter().skip(1) {
-        breps.extend(faceted_solids(&mut b, &body.name, &body.mesh)?);
+        // a turned body of a full turn has its exact faces; what cannot be written so (and every
+        // other body) is written as the faceted solid of its triangles
+        let exact = if mesh.step_exact_turned {
+            enclosure
+                .turned()
+                .values()
+                .find(|t| t.spec.name == body.name)
+                .and_then(|t| turned::turned_solids(&mut b, t).ok())
+        } else {
+            None
+        };
+        match exact {
+            Some(solids) => breps.extend(solids),
+            None => breps.extend(faceted_solids(&mut b, &body.name, &body.mesh)?),
+        }
     }
     Ok(finish_file(b, &breps, "enclosure"))
 }
@@ -2380,7 +2396,10 @@ mod tests {
     use crate::sketch::{Sketch, SketchPlane};
 
     fn read_back(text: &str) -> Vec<(String, crate::mesh::Mesh)> {
-        let limits = crate::step_import::StepLimits::from_settings(&Settings::defaults().mesh);
+        // the tests run unoptimised and beside other builds: the time limit is not what they check
+        let mut settings = Settings::defaults().mesh;
+        settings.read_max_ms = 600_000;
+        let limits = crate::step_import::StepLimits::from_settings(&settings);
         let bodies = crate::step_import::read_step(text, &limits).unwrap();
         bodies
             .into_iter()
@@ -2632,6 +2651,141 @@ mod tests {
         // the box alone has none of them
         assert_eq!(count(&to_step(&e), "MANIFOLD_SOLID_BREP"), 0);
         assert_eq!(text, export_step_with(&e, &mesh).unwrap());
+    }
+
+    /// A model with the sketch turned by a full turn, away from the box.
+    fn with_turned(sketch: Sketch, axis: crate::revolve::Axis) -> Enclosure {
+        let name = sketch.name().to_string();
+        let mut e = enclosure(&[]);
+        e.set_sketches(vec![sketch], None);
+        let mut spec = crate::turned::TurnedSpec::full_turn("spindle", &name, "PLA").unwrap();
+        spec.axis = axis;
+        spec.at = [mm(150), mm(0), mm(0)];
+        e.apply(Operation::AddTurned {
+            id: ObjectId::from_parts(1_700_000_000_000, 50, 51).unwrap(),
+            turned: spec,
+        })
+        .unwrap();
+        e
+    }
+
+    /// The text of a model with a turned body, checked: every edge once each way, every reference
+    /// made before it is used, and the body read back with the volume of its profile (within what
+    /// the straight pieces of the circles give).
+    fn exact_turned(e: &Enclosure, faces: usize) -> String {
+        let text = export_step(e).unwrap();
+        assert_references_in_order(&text);
+        assert_every_edge_once_each_way(&text);
+        assert_eq!(count(&text, "ADVANCED_FACE"), 12 + faces, "{text}");
+        let read = read_back(&text);
+        let body = read.iter().find(|b| b.0 == "spindle").expect("the body");
+        let exact = e.turned().values().next().unwrap().volume_nm3().unwrap() as f64;
+        let volume = body.1.volume_nm3();
+        assert!(
+            (volume - exact).abs() < 0.005 * exact,
+            "read {volume}, exact {exact}"
+        );
+        let triangles: usize = read.iter().map(|b| b.1.triangles.len()).sum();
+        let faceted = export_step_with(e, &{
+            let mut m = Settings::defaults().mesh;
+            m.step_exact_turned = false;
+            m
+        })
+        .unwrap();
+        assert!(faceted.len() > text.len(), "the exact file is the smaller");
+        assert!(triangles > 0);
+        text
+    }
+
+    /// A stepped spindle seen from the side: a cylinder, a cone and a disc at each end; the line
+    /// along the axis is not a face.
+    fn spindle_sketch() -> Sketch {
+        let mut k = on_lid("spindle-profile");
+        let p: Vec<_> = [(0, 0), (30, 0), (30, 10), (20, 10), (10, 6), (0, 6)]
+            .iter()
+            .map(|&(x, y)| k.add_point(mm(x), mm(y)).unwrap())
+            .collect();
+        for i in 0..p.len() {
+            k.add_line(p[i], p[(i + 1) % p.len()]).unwrap();
+        }
+        k
+    }
+
+    #[test]
+    fn a_turned_body_has_a_cylinder_a_cone_and_discs_with_its_exact_volume() {
+        for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+            let e = with_turned(spindle_sketch(), axis);
+            let text = exact_turned(&e, 5);
+            // about the first axis the two sides of the profile that are parallel to it are
+            // cylinders, about the second one only the outer wall is
+            let cylinders = if axis == crate::revolve::Axis::X {
+                2
+            } else {
+                1
+            };
+            assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), cylinders, "{axis:?}");
+            assert_eq!(count(&text, "CONICAL_SURFACE"), 1);
+            assert_eq!(text, export_step(&e).unwrap(), "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn a_cap_of_a_ball_and_a_rounded_edge_are_a_sphere_and_a_surface_of_revolution() {
+        let mut dome = on_lid("dome-profile");
+        let (a, b) = (
+            dome.add_point(mm(0), mm(0)).unwrap(),
+            dome.add_point(mm(20), mm(0)).unwrap(),
+        );
+        let (top, flat, pole) = (
+            dome.add_point(mm(10), mm(10)).unwrap(),
+            dome.add_point(mm(0), mm(10)).unwrap(),
+            dome.add_point(mm(10), mm(0)).unwrap(),
+        );
+        dome.add_line(a, b).unwrap();
+        dome.add_arc(pole, b, top).unwrap();
+        dome.add_line(top, flat).unwrap();
+        dome.add_line(flat, a).unwrap();
+        let e = with_turned(dome, crate::revolve::Axis::X);
+        let text = exact_turned(&e, 3);
+        assert_eq!(count(&text, "SPHERICAL_SURFACE"), 1);
+        assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 1);
+
+        let mut ring = on_lid("ring-profile");
+        let p: Vec<_> = [(0, 5), (20, 5), (20, 13), (18, 15), (0, 15), (18, 13)]
+            .iter()
+            .map(|&(x, y)| ring.add_point(mm(x), mm(y)).unwrap())
+            .collect();
+        ring.add_line(p[0], p[1]).unwrap();
+        ring.add_line(p[1], p[2]).unwrap();
+        ring.add_arc(p[5], p[2], p[3]).unwrap();
+        ring.add_line(p[3], p[4]).unwrap();
+        ring.add_line(p[4], p[0]).unwrap();
+        let e = with_turned(ring, crate::revolve::Axis::X);
+        let text = exact_turned(&e, 5);
+        assert_eq!(count(&text, "SURFACE_OF_REVOLUTION"), 1);
+        assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 2);
+    }
+
+    #[test]
+    fn a_body_that_is_not_written_exactly_is_the_faceted_solid_of_its_triangles() {
+        // a part of a turn, and the setting that turns the exact faces off
+        let mut e = with_turned(spindle_sketch(), crate::revolve::Axis::X);
+        let faceted = export_step_with(&e, &{
+            let mut m = Settings::defaults().mesh;
+            m.step_exact_turned = false;
+            m
+        })
+        .unwrap();
+        assert_eq!(count(&faceted, "CONICAL_SURFACE"), 0);
+        assert!(count(&faceted, "ADVANCED_FACE") > 12 + 5);
+        let id = *e.turned().keys().next().unwrap();
+        let mut spec = e.turned()[&id].spec.clone();
+        spec.angle = crate::units::Angle::from_deg(90).unwrap();
+        e.apply(Operation::RemoveTurned { id }).unwrap();
+        e.apply(Operation::AddTurned { id, turned: spec }).unwrap();
+        let text = export_step(&e).unwrap();
+        assert_eq!(count(&text, "CONICAL_SURFACE"), 0);
+        assert_every_edge_once_each_way(&text);
     }
 
     #[test]

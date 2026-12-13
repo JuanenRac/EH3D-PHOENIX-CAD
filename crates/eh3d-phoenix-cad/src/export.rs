@@ -73,11 +73,14 @@ pub enum Format {
     /// The order sheet: the bars to buy, the holes to drill and the parts with their cost, as one
     /// self-contained HTML page.
     Order,
+    /// The solids of the model as a binary glTF file: a node for each solid, a material with a
+    /// colour for each material and curved surfaces drawn smooth.
+    Glb,
 }
 
 impl Format {
     /// Every format, in the order of the menu.
-    pub const ALL: [Format; 17] = [
+    pub const ALL: [Format; 18] = [
         Format::Script,
         Format::Step,
         Format::Stl,
@@ -95,6 +98,7 @@ impl Format {
         Format::Obj,
         Format::ThreeMf,
         Format::Order,
+        Format::Glb,
     ];
 
     /// The extension of the files of the format, without the dot.
@@ -111,6 +115,7 @@ impl Format {
             Format::Obj => "obj",
             Format::ThreeMf => "3mf",
             Format::Order => "html",
+            Format::Glb => "glb",
         }
     }
 
@@ -134,6 +139,7 @@ impl Format {
             Format::Obj => "obj",
             Format::ThreeMf => "3mf",
             Format::Order => "order",
+            Format::Glb => "glb",
         }
     }
 
@@ -209,6 +215,22 @@ pub fn render_titled(
         Format::Script => text_of(to_scad(enclosure)),
         Format::Step => text_of(export_step_with(enclosure, &settings.mesh)?),
         Format::Report | Format::Bill | Format::Order => text_of(text.to_owned()),
+        Format::Glb => {
+            let bodies = solid::bodies(enclosure, &settings.mesh)?;
+            let scene: Vec<crate::glbscene::SceneBody> = bodies
+                .iter()
+                .map(|b| crate::glbscene::SceneBody {
+                    name: &b.name,
+                    material: &b.material,
+                    mesh: &b.mesh,
+                })
+                .collect();
+            crate::glbscene::scene_to_glb(
+                &scene,
+                settings.mesh.glb_crease_deg,
+                settings.mesh.max_triangles,
+            )
+        }
         Format::Stl | Format::Obj | Format::ThreeMf => {
             let bodies = solid::bodies(enclosure, &settings.mesh)?;
             let list: Vec<(&str, &mesh::Mesh)> =
@@ -532,7 +554,8 @@ mod tests {
                 ("csv", "bill"),
                 ("obj", "obj"),
                 ("3mf", "3mf"),
-                ("html", "order")
+                ("html", "order"),
+                ("glb", "glb")
             ]
         );
         for f in Format::ALL {

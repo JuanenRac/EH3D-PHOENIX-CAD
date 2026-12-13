@@ -128,6 +128,7 @@ pub mod fit;
 pub mod flatpanels;
 pub mod follow;
 pub mod glb;
+pub mod glbscene;
 pub mod graph;
 #[cfg(feature = "gui")]
 pub mod gui;
