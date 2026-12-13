@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.1] - Exact STEP faces for turned bodies, a glTF scene, variants that older versions still edit around and a time limit for reading STEP files
+
 - **No workflow runs on a timer any more:** the scheduled triggers (and the notice sent to the central dashboard, where there was one) are removed, so GitHub Actions only works on the software of this repository when it changes or when a person starts it.
 - **The test counter in the README files is 1990:** counted with `cargo test -p eh3d-phoenix-cad --all-targets` (1981) and `cargo test --doc` (9) without the window, after the exact turned bodies of the STEP file and the glTF scene brought 10 new tests.
 
