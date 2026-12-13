@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **No workflow runs on a timer any more:** the scheduled triggers (and the notice sent to the central dashboard, where there was one) are removed, so GitHub Actions only works on the software of this repository when it changes or when a person starts it.
+
 ## [0.2.0] - A ribbon with a view for each task, the token in the keychain of the system and HTTPS with a pinned certificate
 
 - **The ribbon has a view for each task, and a button is there only when it can do something (not yet built: the Rust of the window has been written and checked by reading and by the formatter only, nobody has compiled or seen it):** the model has the views Make (the steps that can be added), Assemble (parts, mates, library, DXF and files of other programs) and Review (the fit report, the measures, the reports and the variants), and the sketch has Draw (the tools and the changes) and Constrain (constraints, dimensions, keep the sketch); the files, the two modes, the tools and the view stay in every view. Save is not shown when there is nothing to save, Export not in a sketch, Undo and Redo only when there is something to undo or redo, a change of the sketch only when what is picked allows it, and the construction and delete tools only when something is picked. What does not exist yet is no longer a group of turned-off drawings in the ribbon: the button "Not yet" opens its list, every entry turned off, in the window of the tools. The names of the views are in the eight languages; 2 new tests of the window (only built with `--features gui`).
