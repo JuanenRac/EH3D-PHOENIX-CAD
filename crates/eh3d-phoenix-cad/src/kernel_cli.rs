@@ -15,6 +15,8 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::assembly::Dim;
+use crate::brokensection;
 use crate::curves;
 use crate::export::write_bytes;
 use crate::interchange::Body;
@@ -25,20 +27,25 @@ use crate::mesh::P3;
 use crate::mesh_cli::{point_nm, read_input, schema_of, write_out};
 use crate::meshbool::{self, Op};
 use crate::roundedge;
+use crate::section;
 use crate::sketch::settings::SketchSettings;
+use crate::solid::Body as SolidBody;
+use crate::symbols;
 use crate::thread;
 use crate::tolstack;
 use crate::tools_cli::{load_settings, Args};
 use crate::window::error_text;
 
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 6] = [
+pub const COMMANDS: [&str; 8] = [
     "mesh-bool",
     "mesh-round",
     "mesh-thread",
     "sketch-ellipse",
     "sketch-spline",
     "tolerance-stack",
+    "section-broken",
+    "drawing-symbol",
 ];
 
 /// Runs one of the commands of [`COMMANDS`] and returns what it prints and whether all was in order.
@@ -50,6 +57,8 @@ pub fn run(command: &str, args: &[String]) -> Result<(String, bool), String> {
         "sketch-ellipse" => ellipse(args),
         "sketch-spline" => spline(args),
         "tolerance-stack" => stack(args),
+        "section-broken" => section_broken(args),
+        "drawing-symbol" => drawing_symbol(args),
         other => Err(format!("{other}: unknown command (see help)")),
     }
 }
@@ -472,6 +481,175 @@ fn stack(args: &[String]) -> Result<(String, bool), String> {
     Ok((out, true))
 }
 
+fn dim_of(text: &str) -> Result<Dim, String> {
+    match text.to_ascii_lowercase().as_str() {
+        "x" => Ok(Dim::X),
+        "y" => Ok(Dim::Y),
+        "z" => Ok(Dim::Z),
+        other => Err(format!("{other}: the axis is x, y or z")),
+    }
+}
+
+/// Reads `P[@FROM],P[@FROM],...`: the plane of each stage and, for every stage after the first,
+/// where along the drawing it begins.
+fn stages_of(text: &str, a: &Args) -> Result<Vec<brokensection::Stage>, String> {
+    let length = |t: &str| measurecmd::length_or_mm(t).map_err(|e| error_text(&e, a.lang));
+    let mut out = Vec::new();
+    for (i, part) in text.split(',').enumerate() {
+        let (position, from) = match part.split_once('@') {
+            Some((p, f)) => (length(p.trim())?, Some(length(f.trim())?)),
+            None => (length(part.trim())?, None),
+        };
+        let from = match (i, from) {
+            (0, f) => f.unwrap_or(crate::Length::ZERO),
+            (_, Some(f)) => f,
+            (_, None) => {
+                return Err(format!(
+                    "{part}: every plane after the first is written POSITION@FROM"
+                ))
+            }
+        };
+        out.push(brokensection::Stage { position, from });
+    }
+    Ok(out)
+}
+
+/// `section-broken FILE --axis x|y|z --planes P[@FROM],... [--svg OUT.svg] [--dxf OUT.dxf]`.
+fn section_broken(args: &[String]) -> Result<(String, bool), String> {
+    let a = Args::parse(
+        args,
+        &["--config", "--axis", "--planes", "--svg", "--dxf"],
+        &["--overwrite"],
+    )?;
+    let input = PathBuf::from(a.only_word("file to read")?);
+    let axis = dim_of(
+        a.value("--axis")
+            .ok_or("section-broken needs --axis x, y or z")?,
+    )?;
+    let stages = stages_of(
+        a.value("--planes")
+            .ok_or("section-broken needs --planes POSITION[@FROM],POSITION@FROM,...")?,
+        &a,
+    )?;
+    let (bodies, mut text, settings, ui) = read_input(&input, a.value("--config"), a.lang)?;
+    let solids: Vec<SolidBody> = bodies
+        .iter()
+        .map(|b| SolidBody {
+            name: b.name.clone(),
+            material: String::new(),
+            expected_nm3: b.mesh.volume_nm3(),
+            mesh: b.mesh.clone(),
+        })
+        .collect();
+    let section = brokensection::cut(&solids, axis, &stages)?;
+    text.push_str(&section::text_in(&section, a.lang));
+    text.push('\n');
+    if section.contours.is_empty() {
+        return Ok((text, false));
+    }
+    for (flag, dxf) in [("--svg", false), ("--dxf", true)] {
+        if let Some(path) = a.value(flag) {
+            let drawing = section::hatched_drawing(&section, &settings.drawing)
+                .map_err(|e| error_text(&e, a.lang))?;
+            let body = if dxf {
+                drawing.to_dxf()
+            } else {
+                drawing.to_svg(&settings.drawing)
+            };
+            write_bytes(
+                &PathBuf::from(path),
+                body.as_bytes(),
+                a.has("--overwrite"),
+                None,
+                ui.export.max_kib,
+            )
+            .map_err(|e| error_text(&e, a.lang))?;
+        }
+    }
+    Ok((text, true))
+}
+
+/// `drawing-symbol OUT.dxf --roughness X:Y [...] | --weld X:Y --from X:Y [...]`.
+fn drawing_symbol(args: &[String]) -> Result<(String, bool), String> {
+    let a = Args::parse(
+        args,
+        &[
+            "--config",
+            "--roughness",
+            "--machining",
+            "--text",
+            "--weld",
+            "--from",
+            "--kind",
+            "--size",
+            "--height",
+        ],
+        &["--other-side", "--all-around", "--field", "--overwrite"],
+    )?;
+    let output = PathBuf::from(a.only_word("file to write")?);
+    let h = match a.value("--height") {
+        Some(t) => mm_of(t, &a)?,
+        None => 2.5,
+    };
+    let mut sheet = symbols::blank();
+    match (a.value("--roughness"), a.value("--weld")) {
+        (Some(at), None) => {
+            let machining = match a.value("--machining") {
+                None => symbols::Machining::Any,
+                Some(w) => symbols::Machining::parse(w)
+                    .ok_or_else(|| format!("{w}: --machining is any, required or prohibited"))?,
+            };
+            sheet.add_roughness_symbol(
+                point2(at, &a)?,
+                machining,
+                a.value("--text").unwrap_or("Ra 1.6"),
+                h,
+            )?;
+        }
+        (None, Some(tip)) => {
+            let kind = match a.value("--kind") {
+                None => symbols::Weld::Fillet,
+                Some(w) => symbols::Weld::parse(w)
+                    .ok_or_else(|| format!("{w}: --kind is fillet, square, v or u"))?,
+            };
+            let start = point2(a.value("--from").ok_or("--weld needs --from X:Y")?, &a)?;
+            sheet.add_weld_symbol(
+                point2(tip, &a)?,
+                start,
+                kind,
+                a.has("--other-side"),
+                a.value("--size").unwrap_or(""),
+                a.has("--all-around"),
+                a.has("--field"),
+                h,
+            )?;
+        }
+        _ => return Err("drawing-symbol needs one of --roughness X:Y and --weld X:Y".to_owned()),
+    }
+    let (_, ui) = load_settings(a.value("--config"))?;
+    write_bytes(
+        &output,
+        sheet.to_dxf().as_bytes(),
+        a.has("--overwrite"),
+        None,
+        ui.export.max_kib,
+    )
+    .map_err(|e| error_text(&e, a.lang))?;
+    Ok((
+        format!(
+            "{}\n",
+            fill(
+                Msg::SymbolWrote.tr(a.lang),
+                &[
+                    &sheet.entities.len().to_string(),
+                    &output.display().to_string()
+                ]
+            )
+        ),
+        true,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -717,6 +895,158 @@ mod tests {
         assert!(run(
             "sketch-ellipse",
             &args(&[&s(&e), "--semi-a", "5", "--semi-b", "3"])
+        )
+        .is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_broken_section_adds_up_the_stretches_of_its_planes() {
+        let dir = folder();
+        // a low block on the left and a high one on the right: one file with both
+        let mut m = crate::mesh::Mesh::default();
+        let mut add = |lo: [f64; 3], hi: [f64; 3]| {
+            let base = m.vertices.len() as u32;
+            for k in 0..8 {
+                m.vertices.push([
+                    (if k & 1 == 0 { lo[0] } else { hi[0] }) * 1.0e6,
+                    (if k & 2 == 0 { lo[1] } else { hi[1] }) * 1.0e6,
+                    (if k & 4 == 0 { lo[2] } else { hi[2] }) * 1.0e6,
+                ]);
+            }
+            for q in [
+                [0u32, 4, 6, 2],
+                [1, 3, 7, 5],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+            ] {
+                m.triangles.push([base + q[0], base + q[1], base + q[2]]);
+                m.triangles.push([base + q[0], base + q[2], base + q[3]]);
+            }
+        };
+        add([0.0, 0.0, 0.0], [10.0, 6.0, 5.0]);
+        add([10.0, 0.0, 5.0], [20.0, 6.0, 10.0]);
+        let file = dir.join("two.stl");
+        fs::write(&file, crate::mesh::stl_binary(&[("blocks", &m)])).unwrap();
+        let svg = dir.join("s.svg");
+        let (text, ok) = run(
+            "section-broken",
+            &args(&[
+                &s(&file),
+                "--axis",
+                "z",
+                "--planes",
+                "2,7@10",
+                "--svg",
+                &s(&svg),
+            ]),
+        )
+        .unwrap();
+        assert!(ok, "{text}");
+        assert!(text.contains("120"), "{text}");
+        assert!(fs::read_to_string(&svg).unwrap().contains("<svg"));
+        // one plane gives the low block only
+        let (one, _) = run(
+            "section-broken",
+            &args(&[&s(&file), "--axis", "z", "--planes", "2"]),
+        )
+        .unwrap();
+        assert!(one.contains("60") && !one.contains("120"), "{one}");
+        // what is wrong
+        assert!(run(
+            "section-broken",
+            &args(&[&s(&file), "--axis", "z", "--planes", "2,7"])
+        )
+        .is_err());
+        assert!(run("section-broken", &args(&[&s(&file), "--planes", "2"])).is_err());
+        assert!(run(
+            "section-broken",
+            &args(&[&s(&file), "--axis", "w", "--planes", "2"])
+        )
+        .is_err());
+        // a plane that meets nothing: exit 1 and no drawing
+        let (none, ok) = run(
+            "section-broken",
+            &args(&[&s(&file), "--axis", "z", "--planes", "50"]),
+        )
+        .unwrap();
+        assert!(!ok, "{none}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_symbol_is_written_as_a_drawing() {
+        let dir = folder();
+        let r = dir.join("r.dxf");
+        let (text, ok) = run(
+            "drawing-symbol",
+            &args(&[
+                &s(&r),
+                "--roughness",
+                "10:5",
+                "--text",
+                "Ra 0.8",
+                "--machining",
+                "required",
+            ]),
+        )
+        .unwrap();
+        assert!(ok && text.contains("written to"), "{text}");
+        let dxf = fs::read_to_string(&r).unwrap();
+        assert!(dxf.contains("LINE") && dxf.contains("Ra 0.8"), "{dxf}");
+        let w = dir.join("w.dxf");
+        run(
+            "drawing-symbol",
+            &args(&[
+                &s(&w),
+                "--weld",
+                "0:0",
+                "--from",
+                "10:8",
+                "--kind",
+                "v",
+                "--size",
+                "5",
+                "--all-around",
+            ]),
+        )
+        .unwrap();
+        assert!(fs::read_to_string(&w).unwrap().contains("CIRCLE"));
+        let es = run(
+            "drawing-symbol",
+            &args(&[&s(&dir.join("e.dxf")), "--roughness", "0:0", "--lang", "es"]),
+        )
+        .unwrap();
+        assert!(es.0.contains("escritos en"), "{}", es.0);
+        // what is wrong: neither or both symbols, a weld without its start, a bad kind
+        assert!(run("drawing-symbol", &args(&[&s(&dir.join("x.dxf"))])).is_err());
+        assert!(run(
+            "drawing-symbol",
+            &args(&[&s(&dir.join("x.dxf")), "--weld", "0:0"])
+        )
+        .is_err());
+        assert!(run(
+            "drawing-symbol",
+            &args(&[
+                &s(&dir.join("x.dxf")),
+                "--roughness",
+                "0:0",
+                "--machining",
+                "x"
+            ])
+        )
+        .is_err());
+        assert!(run(
+            "drawing-symbol",
+            &args(&[
+                &s(&dir.join("x.dxf")),
+                "--roughness",
+                "0:0",
+                "--height",
+                "0"
+            ])
         )
         .is_err());
         fs::remove_dir_all(&dir).unwrap();

@@ -300,6 +300,17 @@ words! {
     POINTSXY = ["Points X:Y,X:Y,...", "Puntos X:Y,X:Y,...", "Punti X:Y,X:Y,...", "Punkte X:Y,X:Y,...", "Points X:Y,X:Y,...", "Pontos X:Y,X:Y,...", "点 X:Y,X:Y,...", "点 X:Y,X:Y,..."];
     CLOSEDW = ["Closed curve", "Curva cerrada", "Curva chiusa", "Geschlossene Kurve", "Courbe fermée", "Curva fechada", "闭合曲线", "閉じた曲線"];
     LINKSW = ["Links, as +50:0.1 or -20:H7", "Eslabones, como +50:0.1 o -20:H7", "Anelli, come +50:0.1 o -20:H7", "Glieder, z. B. +50:0.1 oder -20:H7", "Maillons, comme +50:0.1 ou -20:H7", "Elos, como +50:0.1 ou -20:H7", "环节，如 +50:0.1 或 -20:H7", "要素（例 +50:0.1、-20:H7）"];
+    PLANESW = ["Planes POSITION@FROM,...", "Planos POSICIÓN@DESDE,...", "Piani POSIZIONE@DA,...", "Ebenen POSITION@AB,...", "Plans POSITION@DE,...", "Planos POSIÇÃO@DESDE,...", "平面 位置@起点,...", "平面 位置@開始,..."];
+    ROUGHAT = ["Roughness symbol at X:Y", "Símbolo de rugosidad en X:Y", "Simbolo di rugosità in X:Y", "Rauheitszeichen bei X:Y", "Symbole de rugosité en X:Y", "Símbolo de rugosidade em X:Y", "X:Y 处的粗糙度符号", "X:Y の粗さ記号"];
+    MACHININGW = ["Material removal", "Arranque de material", "Asportazione di materiale", "Materialabtrag", "Enlèvement de matière", "Remoção de material", "材料去除", "除去加工"];
+    TEXTW = ["Text", "Texto", "Testo", "Text", "Texte", "Texto", "文字", "文字"];
+    WELDTIP = ["Weld arrow tip X:Y", "Punta de la flecha de soldadura X:Y", "Punta della freccia di saldatura X:Y", "Pfeilspitze der Schweißnaht X:Y", "Pointe de la flèche de soudure X:Y", "Ponta da seta da soldadura X:Y", "焊接箭头端点 X:Y", "溶接の矢の先 X:Y"];
+    WELDFROM = ["Reference line from X:Y", "Línea de referencia desde X:Y", "Linea di riferimento da X:Y", "Bezugslinie ab X:Y", "Ligne de référence depuis X:Y", "Linha de referência desde X:Y", "基准线起点 X:Y", "基準線の始点 X:Y"];
+    SIZEW = ["Size", "Tamaño", "Dimensione", "Größe", "Taille", "Tamanho", "尺寸", "サイズ"];
+    OTHERSIDE = ["Sign on the other side", "Signo en el otro lado", "Segno sull'altro lato", "Zeichen auf der anderen Seite", "Signe de l'autre côté", "Sinal do outro lado", "符号在另一侧", "反対側に記号"];
+    ALLAROUND = ["All round", "Todo alrededor", "Tutto intorno", "Ringsum", "Sur tout le pourtour", "Em todo o redor", "环绕", "全周"];
+    FIELDW = ["Made on the site", "Hecha en obra", "Eseguita in cantiere", "Baustellenschweißung", "Faite sur chantier", "Feita em obra", "现场焊接", "現場溶接"];
+    TEXTH = ["Text height", "Altura del texto", "Altezza del testo", "Texthöhe", "Hauteur du texte", "Altura do texto", "文字高度", "文字の高さ"];
 }
 
 const fn arg(flag: &'static str, label: &'static Words, kind: Kind) -> Arg {
@@ -2503,6 +2514,73 @@ pub const COMMANDS: &[Command] = &[
         ]
     ),
     command!(
+        "section-broken",
+        "section-broken",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Section along a broken plane",
+            "Sección por plano quebrado",
+            "Sezione con piano spezzato",
+            "Schnitt in versetzten Ebenen",
+            "Coupe à plans successifs",
+            "Corte por plano quebrado",
+            "转折剖面",
+            "折れ断面"
+        ],
+        [
+            MESHIN,
+            need("--axis", AXIS, Kind::Choice(AXES)),
+            need("--planes", PLANESW, Kind::Text),
+            arg("--svg", OUTF, Kind::Out),
+            arg("--dxf", OUTF, Kind::Out),
+            OVERW
+        ]
+    ),
+    command!(
+        "drawing-symbol",
+        "drawing-symbol",
+        [],
+        Export,
+        true,
+        true,
+        [
+            "Roughness or weld symbol",
+            "Símbolo de rugosidad o de soldadura",
+            "Simbolo di rugosità o di saldatura",
+            "Rauheits- oder Schweißzeichen",
+            "Symbole de rugosité ou de soudure",
+            "Símbolo de rugosidade ou de soldadura",
+            "粗糙度或焊接符号",
+            "粗さ・溶接記号"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            arg("--roughness", ROUGHAT, Kind::Text),
+            arg(
+                "--machining",
+                MACHININGW,
+                Kind::Choice(&["", "any", "required", "prohibited"])
+            ),
+            arg("--text", TEXTW, Kind::Text),
+            arg("--weld", WELDTIP, Kind::Text),
+            arg("--from", WELDFROM, Kind::Text),
+            arg(
+                "--kind",
+                KINDW,
+                Kind::Choice(&["", "fillet", "square", "v", "u"])
+            ),
+            arg("--size", SIZEW, Kind::Text),
+            arg("--other-side", OTHERSIDE, Kind::Flag(false)),
+            arg("--all-around", ALLAROUND, Kind::Flag(false)),
+            arg("--field", FIELDW, Kind::Flag(false)),
+            arg("--height", TEXTH, Kind::Quantity("mm")),
+            OVERW
+        ]
+    ),
+    command!(
         "measure",
         "measure",
         [],
@@ -2638,14 +2716,14 @@ pub const NOT_YET: &[Words] = &[
         "汎用形状カーネルと自由曲面",
     ],
     [
-        "Booleans between any solids",
-        "Booleanas entre sólidos cualesquiera",
-        "Booleane tra solidi qualsiasi",
-        "Boolesche Operationen beliebiger Körper",
-        "Booléennes entre solides quelconques",
-        "Booleanas entre quaisquer sólidos",
-        "任意实体布尔运算",
-        "任意の立体のブーリアン",
+        "Booleans of any solids in the history",
+        "Booleanas de sólidos cualesquiera en el historial",
+        "Booleane di solidi qualsiasi nella cronologia",
+        "Boolesche Operationen beliebiger Körper im Verlauf",
+        "Booléennes de solides quelconques dans l'historique",
+        "Booleanas de quaisquer sólidos no histórico",
+        "历史中的任意实体布尔运算",
+        "履歴での任意ソリッドのブーリアン",
     ],
     [
         "Embedded scripting",
@@ -2668,14 +2746,14 @@ pub const NOT_YET: &[Words] = &[
         "色と材質付き glTF",
     ],
     [
-        "Broken sections, welding and roughness symbols",
-        "Secciones quebradas, soldadura y rugosidad",
-        "Sezioni spezzate, saldature e rugosità",
-        "Stufenschnitte, Schweiß- und Rauheitszeichen",
-        "Coupes brisées, soudures et rugosité",
-        "Cortes quebrados, soldadura e rugosidade",
-        "转折剖面、焊接与粗糙度符号",
-        "折れ断面・溶接・粗さ記号",
+        "Broken sections, welding and roughness symbols on the project sheets",
+        "Secciones quebradas, soldadura y rugosidad en los planos del proyecto",
+        "Sezioni spezzate, saldature e rugosità nei fogli del progetto",
+        "Stufenschnitte, Schweiß- und Rauheitszeichen in den Projektblättern",
+        "Coupes brisées, soudures et rugosité dans les plans du projet",
+        "Cortes quebrados, soldadura e rugosidade nas folhas do projeto",
+        "项目图纸中的转折剖面、焊接与粗糙度符号",
+        "プロジェクト図面の折れ断面・溶接・粗さ記号",
     ],
     [
         "Finite elements and fluid flow",
