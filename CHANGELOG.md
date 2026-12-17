@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **The STEP file draws the rounded and chamfered edges around the lid and the floor with their exact faces:** each of the four edges is a strip, a quarter cylinder (rounded) or a plane (chamfered), the flat lid and floor are pulled in by the size of the treatment and the sides stop where the strips start. Neighbouring strips meet in the mitre the volume of the model counts: two chamfers share a straight edge and two quarter cylinders share a quarter of an ellipse. It works with the lid, the floor or both, with every style of hole and with the shapes already in the file; a model whose vertical edges are also treated, or a shape that reaches a treated edge, is still refused with `PHOENIX-CAD-022` and says why. The tests read the file back with the reader of this program (closed surface, volume taken by the treatment against the formulas of the model, box) and walk every edge once each way. No CAD program has opened the file.
+
 ## [0.2.1] - Exact STEP faces for turned bodies, a glTF scene, variants that older versions still edit around and a time limit for reading STEP files
 
 - **No workflow runs on a timer any more:** the scheduled triggers (and the notice sent to the central dashboard, where there was one) are removed, so GitHub Actions only works on the software of this repository when it changes or when a person starts it.

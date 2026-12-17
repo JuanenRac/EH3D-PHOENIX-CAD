@@ -2689,6 +2689,62 @@ mod round_trip_tests {
     }
 
     #[test]
+    fn the_treated_edges_of_the_lid_and_the_floor_are_read_back_closed_with_their_volume() {
+        use crate::enclosure::{Edging, HoleStyle, Operation, Treatment};
+        let plain = exported_mm3(&small_box());
+        let cases = [
+            (Treatment::Round(mm(2)), Treatment::Sharp),
+            (Treatment::Sharp, Treatment::Round(mm(2))),
+            (Treatment::Round(mm(2)), Treatment::Round(mm(2))),
+            (Treatment::Chamfer(mm(3)), Treatment::Sharp),
+            (Treatment::Sharp, Treatment::Chamfer(mm(3))),
+            (Treatment::Chamfer(mm(3)), Treatment::Chamfer(mm(3))),
+            (Treatment::Round(mm(2)), Treatment::Chamfer(mm(3))),
+        ];
+        for (top, bottom) in cases {
+            let mut e = small_box();
+            e.apply(Operation::SetEdging(Edging {
+                top,
+                bottom,
+                ..Edging::default()
+            }))
+            .unwrap();
+            // what the treatment takes from the box, by the formulas of the model
+            let lost = e.edging_volume().unwrap().nm3 as f64 / 1.0e18;
+            let got = exported_mm3(&e);
+            // a quarter of a circle is a polygon of 18 pieces, a little inside the circle
+            let rounded =
+                matches!(top, Treatment::Round(_)) || matches!(bottom, Treatment::Round(_));
+            let slack = if rounded { 0.02 * lost } else { 0.01 };
+            assert!(
+                ((plain - got) - lost).abs() < slack,
+                "{top:?} {bottom:?}: {} against {lost}",
+                plain - got
+            );
+            // the outer size is still the one of the box
+            let text = crate::step::export_step(&e).unwrap();
+            let bodies = read_step(&text, &limits()).unwrap();
+            for k in 0..3 {
+                let mesh = &bodies[0].mesh;
+                let high = mesh.vertices.iter().map(|v| v[k]).fold(f64::MIN, f64::max);
+                let low = mesh.vertices.iter().map(|v| v[k]).fold(f64::MAX, f64::min);
+                assert_eq!((low, high), (0.0, [104.0e6, 64.0e6, 35.0e6][k]));
+            }
+            // with a hole in the lid, in the floor and in a side
+            let faces = [(Face::Top, 3.0), (Face::Bottom, 2.0), (Face::Front, 2.0)];
+            let mut removed = 0.0;
+            for (n, (face, wall)) in faces.into_iter().enumerate() {
+                add_styled(&mut e, n as u64 + 1, face, (30, 16), 4, HoleStyle::Plain);
+                removed += polygon_area(4.0, 72) * wall;
+            }
+            assert!(
+                (got - exported_mm3(&e) - removed).abs() < 0.01,
+                "{top:?} {bottom:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_foot_of_a_post_and_the_centring_lip_are_read_back_closed_with_their_volume() {
         use crate::enclosure::{HoleStyle, Operation};
         use crate::mount::{Base, BoreKind, Lid, LidFixing, Lip, Post};

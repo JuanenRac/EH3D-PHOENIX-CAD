@@ -25,9 +25,11 @@
 //! millimetres with the digits they have (at most six decimals, and seven for a radius of an odd
 //! number of nanometres), never rounded. Entities are numbered in the order they are made.
 //!
-//! The treatment of the edges around the lid or the floor is not drawn, and [`to_step`] gives the
-//! box alone, without the parts and bodies next to it and without checking the model: use
-//! [`export_step`], which writes every solid, refuses the treated edges (`PHOENIX-CAD-022`) and
+//! The edges around the lid or the floor are drawn with their exact faces (strips of quarter
+//! cylinders or planes that meet in a mitre) when the vertical edges are sharp, and [`to_step`]
+//! gives the box alone, without the parts and bodies next to it and without checking the model:
+//! use [`export_step`], which writes every solid, refuses what it cannot draw (`PHOENIX-CAD-022`:
+//! the treated lid together with treated vertical edges, and a shape that reaches a treated edge) and
 //! refuses what the solid of triangles refuses (`PHOENIX-CAD-048` to `-050`: a hole over a corner
 //! of the walls, two shapes of a face that cross, a post in a wall) instead of writing a broken
 //! file. The script of [`crate::scad`] says what it draws. A post is part of the void: its wall (and the cone of its
@@ -43,11 +45,12 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::config::{MeshSettings, Settings};
-use crate::enclosure::{Enclosure, Face, FeatureKind, HoleStyle, Treatment};
+use crate::enclosure::{Edging, Enclosure, Face, FeatureKind, HoleStyle, Operation, Treatment};
 use crate::mesh::Mesh;
 use crate::profile::{Outline, Piece};
 use crate::CadError;
 
+mod rim;
 mod turned;
 
 /// How far, in nanometres, the end of an arc of a sketch may be from the circle of its start.
@@ -1351,8 +1354,11 @@ fn box_solids(enclosure: &Enclosure) -> (Builder, Vec<usize>) {
         n(p.wall.get() + p.inner_width.get()),
         n(p.floor.get() + p.inner_height.get()),
     );
-    let vertical = enclosure.edging().vertical;
-    let mut faces = if vertical.is_sharp() {
+    let edging = enclosure.edging();
+    let vertical = edging.vertical;
+    let mut faces = if !edging.top.is_sharp() || !edging.bottom.is_sharp() {
+        rim::faces(&mut b, outer_max, edging, &outer_circles)
+    } else if vertical.is_sharp() {
         box_faces(&mut b, outer_min, outer_max, &outer_circles)
     } else {
         treated_faces(&mut b, outer_max, vertical, &outer_circles)
@@ -1561,10 +1567,9 @@ pub fn export_step(enclosure: &Enclosure) -> Result<String, CadError> {
 /// of the circles of the parts and bodies and the limit of their triangles.
 pub fn export_step_with(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<String, CadError> {
     let edging = enclosure.edging();
-    if !edging.top.is_sharp() || !edging.bottom.is_sharp() {
-        return Err(CadError::NotExported(
-            "rounded or chamfered edges around the lid or the floor".into(),
-        ));
+    let rimmed = !edging.top.is_sharp() || !edging.bottom.is_sharp();
+    if rimmed {
+        rim::check(enclosure)?;
     }
     if let Some(lip) = lip_place(enclosure) {
         if lip.clearance <= 0 {
@@ -1618,7 +1623,19 @@ pub fn export_step_with(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<St
         }
     }
     // the same checks as the solid of triangles, which also gives the surfaces of the others
-    let bodies = crate::solid::bodies(enclosure, mesh)?;
+    // (the triangles do not make a rounded or chamfered lid or floor, so the box without them
+    // is the one that is checked: the shapes on its faces are the same)
+    let bodies = if rimmed {
+        let mut plain = enclosure.clone();
+        plain.apply(Operation::SetEdging(Edging {
+            top: Treatment::Sharp,
+            bottom: Treatment::Sharp,
+            ..*edging
+        }))?;
+        crate::solid::bodies(&plain, mesh)?
+    } else {
+        crate::solid::bodies(enclosure, mesh)?
+    };
     let (mut b, mut breps) = box_solids(enclosure);
     for body in bodies.iter().skip(1) {
         // a turned body of a full turn has its exact faces; what cannot be written so (and every
@@ -1994,12 +2011,15 @@ mod tests {
     fn a_shape_that_the_file_does_not_draw_is_refused_instead_of_left_out() {
         let plain = enclosure(&[(Face::Front, 20, 15, 8)]);
         assert_eq!(export_step(&plain).unwrap(), to_step(&plain));
+        // the corner where a treated vertical edge meets a treated lid is not defined
         for edging in [
             crate::enclosure::Edging {
+                vertical: crate::enclosure::Treatment::Round(mm(2)),
                 top: crate::enclosure::Treatment::Round(mm(2)),
                 ..crate::enclosure::Edging::default()
             },
             crate::enclosure::Edging {
+                vertical: crate::enclosure::Treatment::Chamfer(mm(2)),
                 bottom: crate::enclosure::Treatment::Chamfer(mm(2)),
                 ..crate::enclosure::Edging::default()
             },
@@ -2009,6 +2029,73 @@ mod tests {
             let err = export_step(&rounded).unwrap_err();
             assert_eq!(err.code(), "PHOENIX-CAD-022");
         }
+    }
+
+    #[test]
+    fn treated_edges_of_the_lid_and_the_floor_are_drawn_with_their_faces() {
+        use crate::enclosure::{Edging, Treatment};
+        // the treatment of the lid, of the floor, the strips, the cylinders, the ellipses where
+        // two round strips meet and the planes (the six faces of the inner space and the sides
+        // and the lid and floor are planes, and so is each chamfered strip)
+        let cases = [
+            (Treatment::Round(mm(2)), Treatment::Sharp, 4, 4, 4, 12),
+            (Treatment::Sharp, Treatment::Round(mm(2)), 4, 4, 4, 12),
+            (
+                Treatment::Round(mm(2)),
+                Treatment::Round(mm(2)),
+                8,
+                8,
+                8,
+                12,
+            ),
+            (Treatment::Chamfer(mm(3)), Treatment::Sharp, 4, 0, 0, 16),
+            (
+                Treatment::Chamfer(mm(3)),
+                Treatment::Chamfer(mm(3)),
+                8,
+                0,
+                0,
+                20,
+            ),
+            (
+                Treatment::Round(mm(2)),
+                Treatment::Chamfer(mm(3)),
+                8,
+                4,
+                4,
+                16,
+            ),
+        ];
+        for (top, bottom, strips, cylinders, ellipses, planes) in cases {
+            let mut e = enclosure(&[(Face::Front, 20, 15, 8), (Face::Top, 30, 30, 10)]);
+            e.apply(Operation::SetEdging(Edging {
+                top,
+                bottom,
+                ..Edging::default()
+            }))
+            .unwrap();
+            let text = export_step(&e).unwrap();
+            // the box has twelve faces and two holes add one each
+            assert_eq!(count(&text, "ADVANCED_FACE"), 12 + 2 + strips, "{top:?}");
+            assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 2 + cylinders);
+            assert_eq!(count(&text, "ELLIPSE"), ellipses);
+            assert_eq!(count(&text, "PLANE"), planes, "{top:?} {bottom:?}");
+            assert_every_edge_once_each_way(&text);
+            assert_references_in_order(&text);
+        }
+    }
+
+    #[test]
+    fn a_treated_lid_and_floor_with_no_shapes_in_the_way_give_the_same_text_every_time() {
+        use crate::enclosure::{Edging, Treatment};
+        let mut e = enclosure(&[]);
+        e.apply(Operation::SetEdging(Edging {
+            top: Treatment::Round(mm(2)),
+            bottom: Treatment::Chamfer(mm(2)),
+            ..Edging::default()
+        }))
+        .unwrap();
+        assert_eq!(export_step(&e).unwrap(), export_step(&e).unwrap());
     }
 
     fn styled(face: Face, u: i64, v: i64, d: i64, style: HoleStyle) -> Enclosure {
