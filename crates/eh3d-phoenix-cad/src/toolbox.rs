@@ -288,6 +288,18 @@ words! {
     METRICS = ["Link statistics", "Estadísticas del enlace", "Statistiche del collegamento", "Verbindungsstatistik", "Statistiques de la liaison", "Estatísticas da ligação", "连接统计", "通信の統計"];
     QUANTITYIN = ["Length or angle", "Longitud o ángulo", "Lunghezza o angolo", "Länge oder Winkel", "Longueur ou angle", "Comprimento ou ângulo", "长度或角度", "長さまたは角度"];
     FRACTION = ["Inch fraction (1/N)", "Fracción de pulgada (1/N)", "Frazione di pollice (1/N)", "Zollbruch (1/N)", "Fraction de pouce (1/N)", "Fração de polegada (1/N)", "英寸分数 (1/N)", "インチ分数 (1/N)"];
+    OPERATIONW = ["Operation", "Operación", "Operazione", "Operation", "Opération", "Operação", "运算", "演算"];
+    EDGEW = ["Edge X:Y:Z..X:Y:Z", "Arista X:Y:Z..X:Y:Z", "Spigolo X:Y:Z..X:Y:Z", "Kante X:Y:Z..X:Y:Z", "Arête X:Y:Z..X:Y:Z", "Aresta X:Y:Z..X:Y:Z", "边 X:Y:Z..X:Y:Z", "エッジ X:Y:Z..X:Y:Z"];
+    RADIUSW = ["Radius", "Radio", "Raggio", "Radius", "Rayon", "Raio", "半径", "半径"];
+    SEGMENTSW = ["Segments", "Segmentos", "Segmenti", "Segmente", "Segments", "Segmentos", "分段数", "分割数"];
+    PITCHW = ["Pitch", "Paso", "Passo", "Steigung", "Pas", "Passo", "螺距", "ピッチ"];
+    LENGTHW = ["Length", "Longitud", "Lunghezza", "Länge", "Longueur", "Comprimento", "长度", "長さ"];
+    SEMIAW = ["First semi axis", "Primer semieje", "Primo semiasse", "Erste Halbachse", "Premier demi-axe", "Primeiro semieixo", "第一半轴", "第 1 半軸"];
+    SEMIBW = ["Second semi axis", "Segundo semieje", "Secondo semiasse", "Zweite Halbachse", "Second demi-axe", "Segundo semieixo", "第二半轴", "第 2 半軸"];
+    TOLERANCEW = ["Tolerance of the chords", "Tolerancia de las cuerdas", "Tolleranza delle corde", "Sehnentoleranz", "Tolérance des cordes", "Tolerância das cordas", "弦公差", "弦の公差"];
+    POINTSXY = ["Points X:Y,X:Y,...", "Puntos X:Y,X:Y,...", "Punti X:Y,X:Y,...", "Punkte X:Y,X:Y,...", "Points X:Y,X:Y,...", "Pontos X:Y,X:Y,...", "点 X:Y,X:Y,...", "点 X:Y,X:Y,..."];
+    CLOSEDW = ["Closed curve", "Curva cerrada", "Curva chiusa", "Geschlossene Kurve", "Courbe fermée", "Curva fechada", "闭合曲线", "閉じた曲線"];
+    LINKSW = ["Links, as +50:0.1 or -20:H7", "Eslabones, como +50:0.1 o -20:H7", "Anelli, come +50:0.1 o -20:H7", "Glieder, z. B. +50:0.1 oder -20:H7", "Maillons, comme +50:0.1 ou -20:H7", "Elos, como +50:0.1 ou -20:H7", "环节，如 +50:0.1 或 -20:H7", "要素（例 +50:0.1、-20:H7）"];
 }
 
 const fn arg(flag: &'static str, label: &'static Words, kind: Kind) -> Arg {
@@ -2331,6 +2343,162 @@ pub const COMMANDS: &[Command] = &[
             need("", DIAMETER, Kind::Quantity("")),
             need("", KINDW, Kind::Text),
             arg("--table", FILEIN, Kind::File("csv")),
+            arg("--csv", ASCSV, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "mesh-bool",
+        "mesh-bool",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Union, difference or intersection of solids",
+            "Unión, diferencia o intersección de sólidos",
+            "Unione, differenza o intersezione di solidi",
+            "Vereinigung, Differenz oder Schnitt von Körpern",
+            "Union, différence ou intersection de solides",
+            "União, diferença ou interseção de sólidos",
+            "实体的并集、差集或交集",
+            "ソリッドの和・差・積"
+        ],
+        [
+            MESHIN,
+            need("", SECOND, Kind::File("stl")),
+            MESHOUT,
+            need(
+                "--op",
+                OPERATIONW,
+                Kind::Choice(&["union", "difference", "intersection"])
+            ),
+            arg("--ascii", ASCIIW, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-round",
+        "mesh-round",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Round a straight edge",
+            "Redondear una arista recta",
+            "Arrotonda uno spigolo retto",
+            "Gerade Kante verrunden",
+            "Arrondir une arête droite",
+            "Arredondar uma aresta reta",
+            "给直边倒圆",
+            "直線のエッジを丸める"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            need("--edge", EDGEW, Kind::Text),
+            need("--radius", RADIUSW, Kind::Quantity("mm")),
+            arg("--segments", SEGMENTSW, Kind::Count(8, 720)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-thread",
+        "mesh-thread",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Threaded rod",
+            "Varilla roscada",
+            "Barra filettata",
+            "Gewindestange",
+            "Tige filetée",
+            "Varão roscado",
+            "螺纹杆",
+            "ねじ棒"
+        ],
+        [
+            MESHOUT,
+            need("--diameter", DIAMETER, Kind::Quantity("mm")),
+            need("--pitch", PITCHW, Kind::Quantity("mm")),
+            need("--length", LENGTHW, Kind::Quantity("mm")),
+            arg("--segments", SEGMENTSW, Kind::Count(8, 256)),
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-ellipse",
+        "sketch-ellipse",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Ellipse as a drawing",
+            "Elipse como dibujo",
+            "Ellisse come disegno",
+            "Ellipse als Zeichnung",
+            "Ellipse en dessin",
+            "Elipse como desenho",
+            "椭圆图形",
+            "楕円の図面"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            need("--semi-a", SEMIAW, Kind::Quantity("mm")),
+            need("--semi-b", SEMIBW, Kind::Quantity("mm")),
+            arg("--center", CENTER, Kind::Text),
+            arg("--turn", ANGLE, Kind::Text),
+            arg("--tolerance", TOLERANCEW, Kind::Quantity("mm")),
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-spline",
+        "sketch-spline",
+        [],
+        Sketch,
+        true,
+        true,
+        [
+            "Spline as a drawing",
+            "Spline como dibujo",
+            "Spline come disegno",
+            "Spline als Zeichnung",
+            "Spline en dessin",
+            "Spline como desenho",
+            "样条曲线图形",
+            "スプラインの図面"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            need("--points", POINTSXY, Kind::Text),
+            arg("--closed", CLOSEDW, Kind::Flag(false)),
+            arg("--tolerance", TOLERANCEW, Kind::Quantity("mm")),
+            OVERW
+        ]
+    ),
+    command!(
+        "tolerance-stack",
+        "tolerance-stack",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Stack of tolerances",
+            "Acumulación de tolerancias",
+            "Accumulo di tolleranze",
+            "Toleranzkette",
+            "Cumul de tolérances",
+            "Acumulação de tolerâncias",
+            "公差累积",
+            "公差の累積"
+        ],
+        [
+            need("", LINKSW, Kind::Several),
             arg("--csv", ASCSV, Kind::Flag(false))
         ]
     ),

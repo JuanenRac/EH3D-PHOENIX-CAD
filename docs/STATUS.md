@@ -52,6 +52,10 @@ The cut of the view can lean from its axis, and the section is measured (width, 
 
 3D files and flat DXF drawings (attachments, the original of an import, files of the disk) are seen inside the window, with their size, volume and whether they fit in the box, and the suite project is signed from the window and from the commands `eh3d-keygen` and `eh3d-sign`; the window asks before a write that would remove a signature (`docs/BOARD_INTERCHANGE.md`). Keys may be under a password, only the path of the key is remembered, a signature of another key is replaced only when agreed, and a project that another program saved is not written over: the window offers to read it again or to save under another name. All of this was tried by the tests only, with a made-up second program. Both were tried on made-up files by the tests only; the windows have not been seen on a screen.
 
+## The tools of the geometry kernel
+
+`mesh-bool` makes the union, the difference and the intersection of closed solids of triangles of any shape (`meshbool.rs`, without an outside library), `mesh-round` rounds a straight edge of such a solid with the boolean operation, `mesh-thread` writes a threaded rod, `sketch-ellipse` and `sketch-spline` write the outline of a curve as a drawing that `sketch-import` reads, and `tolerance-stack` works out the gap of a chain of dimensions (`docs/EXPORT.md`). They have only been tried on solids made by their own tests (boxes, prisms, a box turned by forty five degrees, a nut cut with a threaded rod): the operation works in floating point and moves the second solid by less than a nanometre so that faces in one plane never touch, so two solids that touch stay two shells, and it says when its result is not a closed surface. The history still builds its solids from the exact boxes aligned with the axes; no file of these tools has been opened in a slicer or a CAD program, and the thread is not the one of a standard.
+
 ## Capabilities
 
 The official state of each capability is in REQUIREMENTS.md: 42 requirements, all `prototype` (FCAD-001 to FCAD-042). This page never states a state that REQUIREMENTS.md does not.

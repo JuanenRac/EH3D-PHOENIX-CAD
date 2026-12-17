@@ -68,7 +68,7 @@ pub fn warning_text(w: &ReadWarning, lang: crate::lang::Lang) -> String {
 }
 
 /// The solids of the file named, with the warnings of the reader as lines of text.
-fn read_input(
+pub(crate) fn read_input(
     file: &Path,
     config: Option<&str>,
     lang: crate::lang::Lang,
@@ -123,7 +123,7 @@ fn encode(target: &Path, bodies: &[Body], ascii: bool, schema: Schema) -> Result
 }
 
 /// Writes the solids to a file and says so.
-fn write_out(
+pub(crate) fn write_out(
     target: &Path,
     bodies: &[Body],
     a: &Args,
@@ -165,7 +165,7 @@ fn write_out(
     ))
 }
 
-fn schema_of(a: &Args) -> Result<Schema, String> {
+pub(crate) fn schema_of(a: &Args) -> Result<Schema, String> {
     match a.value("--schema") {
         None => Ok(Schema::Ap214),
         Some(word) => {
@@ -181,7 +181,7 @@ fn two_files(a: &Args) -> Result<(PathBuf, PathBuf), String> {
     }
 }
 
-fn point_nm(text: &str, lang: crate::lang::Lang) -> Result<P3, String> {
+pub(crate) fn point_nm(text: &str, lang: crate::lang::Lang) -> Result<P3, String> {
     let p = measurecmd::parse_point(text).map_err(|e| error_text(&e, lang))?;
     Ok([p[0] * 1.0e6, p[1] * 1.0e6, p[2] * 1.0e6])
 }
