@@ -17,9 +17,10 @@
 //! The extrusions and pockets of sketches and the cooling fins are part of the same solid: their
 //! straight sides are flat faces and their arcs and circles exact cylinders. An island of a pocket
 //! that goes through its face is held by nothing, so it is a solid of its own. The placed parts and
-//! the turned and swept bodies are further solids of the file, one flat face for each triangle of
-//! the surface that [`crate::solid`] makes of them (their round faces are the sides of the circle
-//! table, not cylinders).
+//! the turned and swept bodies are further solids of the file: a placed part and a turned body of
+//! a full turn with their exact faces (`parts` and `turned`), the others one flat face for each
+//! triangle of the surface that [`crate::solid`] makes of them (their round faces are the sides
+//! of the circle table, not cylinders).
 //!
 //! The text is a pure function of the model: no date, no host, no program version. Lengths are in
 //! millimetres with the digits they have (at most six decimals, and seven for a radius of an odd
@@ -50,6 +51,7 @@ use crate::mesh::Mesh;
 use crate::profile::{Outline, Piece};
 use crate::CadError;
 
+mod parts;
 mod rim;
 mod turned;
 
@@ -431,6 +433,22 @@ fn walls(
     from: &Ring,
     to: &Ring,
 ) -> Vec<usize> {
+    walls_with(b, frame, opening, from, to, &BTreeMap::new())
+}
+
+/// The further bounds that some walls of a path have, by the number of the side (a hole in the
+/// flat wall); [`walls`] with none.
+type WallBounds = BTreeMap<usize, Vec<Vec<(usize, bool)>>>;
+
+/// [`walls`], with further bounds on some of the sides of a path.
+fn walls_with(
+    b: &mut Builder,
+    frame: &FaceFrame,
+    opening: &Opening,
+    from: &Ring,
+    to: &Ring,
+    extra: &WallBounds,
+) -> Vec<usize> {
     let inwards = to.depth > from.depth;
     match opening {
         Opening::Circle { centre, radius2 } => {
@@ -454,12 +472,15 @@ fn walls(
             (0..count)
                 .map(|i| {
                     let j = (i + 1) % count;
-                    let edges = [vec![
+                    let mut edges = vec![vec![
                         (from.edges[i], true),
                         (up[j], true),
                         (to.edges[i], false),
                         (up[i], false),
                     ]];
+                    if let Some(more) = extra.get(&i) {
+                        edges.extend(more.iter().cloned());
+                    }
                     match corners[i].1 {
                         None => {
                             let (p, q, r) =
@@ -1552,6 +1573,30 @@ fn finish_file(mut b: Builder, breps: &[usize], name: &str) -> String {
     out
 }
 
+/// The closed surface of triangles of a box whose edges around the lid or the floor are treated
+/// (the vertical edges sharp): the box of the STEP file read back, so the strips are cut into the
+/// same triangles that a reader of the file makes. It has one piece: a pocket through a face that
+/// leaves an island is refused, as the solid of triangles refuses it. Refused with
+/// `PHOENIX-CAD-048` when [`export_step`] would refuse the shape.
+pub(crate) fn rimmed_mesh(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<Mesh, CadError> {
+    let refuse = |why: String| CadError::MeshShape(why);
+    rim::check(enclosure).map_err(|e| match e {
+        CadError::NotExported(why) => refuse(why),
+        other => other,
+    })?;
+    let limits = crate::step_import::StepLimits::from_settings(mesh);
+    let mut bodies = crate::step_import::read_step(&to_step(enclosure), &limits)
+        .map_err(|why| refuse(format!("the box with treated edges: {why}")))?;
+    match bodies.pop() {
+        Some(body) if bodies.is_empty() => Ok(body.mesh),
+        _ => Err(refuse(
+            "the box with treated edges around the lid or the floor has an island of a pocket \
+             that is held by nothing"
+                .into(),
+        )),
+    }
+}
+
 /// [`export_step_with`] with the shipped settings of the surfaces.
 pub fn export_step(enclosure: &Enclosure) -> Result<String, CadError> {
     export_step_with(enclosure, &Settings::defaults().mesh)
@@ -1637,17 +1682,22 @@ pub fn export_step_with(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<St
         crate::solid::bodies(enclosure, mesh)?
     };
     let (mut b, mut breps) = box_solids(enclosure);
-    for body in bodies.iter().skip(1) {
-        // a turned body of a full turn has its exact faces; what cannot be written so (and every
-        // other body) is written as the faceted solid of its triangles
-        let exact = if mesh.step_exact_turned {
+    // the bodies after the box are the placed parts, then the turned bodies and the swept ones
+    let placed_map = enclosure.placed_parts();
+    let placed: Vec<&crate::catalog::PartInstance> = placed_map.values().collect();
+    for (at, body) in bodies.iter().enumerate().skip(1) {
+        // a placed part and a turned body of a full turn have their exact faces; what cannot be
+        // written so (and every swept body) is written as the faceted solid of its triangles
+        let exact = if !mesh.step_exact_turned {
+            None
+        } else if let Some(part) = placed.get(at - 1) {
+            parts::part_solid(&mut b, part).map(|solid| vec![solid])
+        } else {
             enclosure
                 .turned()
                 .values()
                 .find(|t| t.spec.name == body.name)
                 .and_then(|t| turned::turned_solids(&mut b, t).ok())
-        } else {
-            None
         };
         match exact {
             Some(solids) => breps.extend(solids),
@@ -2724,20 +2774,89 @@ mod tests {
         let text = export_step_with(&e, &mesh).unwrap();
         assert_references_in_order(&text);
         assert_every_edge_once_each_way(&text);
-        assert!(assert_flat_faces_turn_their_way(&text) > 100);
+        assert!(assert_flat_faces_turn_their_way(&text) > 30);
         let read = read_back(&text);
         let made = crate::solid::bodies(&e, &mesh).unwrap();
         assert!(read.len() >= made.len(), "{} {}", read.len(), made.len());
         let volume: f64 = read.iter().map(|b| b.1.volume_nm3()).sum();
         let expected: f64 = made.iter().map(|b| b.mesh.volume_nm3()).sum();
+        // the parts have round faces that the reader cuts into straight pieces inside the circle
         assert!(
-            (volume - expected).abs() < 1.0e-6 * expected,
+            (volume - expected).abs() < 2.0e-4 * expected,
             "{volume} {expected}"
         );
+        // with the setting at 0 every part is the faceted solid of its triangles
+        let mut faceted = mesh;
+        faceted.step_exact_turned = false;
+        let rough = export_step_with(&e, &faceted).unwrap();
+        let volume: f64 = read_back(&rough).iter().map(|b| b.1.volume_nm3()).sum();
+        assert!((volume - expected).abs() < 1.0e-6 * expected);
+        assert!(count(&rough, "ADVANCED_FACE") > 10 * count(&text, "ADVANCED_FACE"));
         assert!(text.contains("MANIFOLD_SOLID_BREP('piece_1',"), "named");
         // the box alone has none of them
         assert_eq!(count(&to_step(&e), "MANIFOLD_SOLID_BREP"), 0);
         assert_eq!(text, export_step_with(&e, &mesh).unwrap());
+    }
+
+    #[test]
+    fn a_placed_part_has_its_exact_faces_turned_any_of_the_24_ways() {
+        use crate::catalog::Orientation;
+        let mesh = Settings::defaults().mesh;
+        // the faces of each part besides the twelve of the box
+        for (kind, faces) in [
+            ("tube", 10),
+            ("bolt", 5),
+            ("flat", 4),
+            ("hex", 10),
+            ("angle", 10),
+        ] {
+            let many = matches!(kind, "tube" | "angle");
+            for (i, o) in Orientation::all().into_iter().enumerate() {
+                if !many && i % 7 != 0 {
+                    continue;
+                }
+                let mut e = enclosure(&[]);
+                let cut = (kind == "tube").then_some(40);
+                place(&mut e, 1, kind, [150, 20, 10], o.axis, o.roll, cut);
+                let text = export_step_with(&e, &mesh).unwrap();
+                let what = format!("{kind} {o:?}");
+                assert_eq!(count(&text, "ADVANCED_FACE"), 12 + faces, "{what}");
+                assert_references_in_order(&text);
+                assert_every_edge_once_each_way(&text);
+                // the twelve faces of the box, and those of a part that have straight sides
+                assert!(assert_flat_faces_turn_their_way(&text) >= 12, "{what}");
+                let read = read_back(&text);
+                assert_eq!(read.len(), 2, "{what}");
+                let parts = e.placed_parts();
+                let part = parts.values().next().unwrap();
+                let (low, high) = part.bounds().unwrap();
+                let mesh_of_part = &read[1].1;
+                for k in 0..3 {
+                    let max = mesh_of_part
+                        .vertices
+                        .iter()
+                        .map(|v| v[k])
+                        .fold(f64::MIN, f64::max);
+                    let min = mesh_of_part
+                        .vertices
+                        .iter()
+                        .map(|v| v[k])
+                        .fold(f64::MAX, f64::min);
+                    // the corners of a hexagon of the width given across its flats reach out of
+                    // the box of the part, as they do in the solid of triangles
+                    let slack = if kind == "hex" { 1.2e6 } else { 2.0 };
+                    assert!((min - low[k] as f64).abs() < slack, "{what} {min} {low:?}");
+                    assert!(
+                        (max - high[k] as f64).abs() < slack,
+                        "{what} {max} {high:?}"
+                    );
+                }
+                // a quarter of a percent covers the pieces of the circles, which lie inside them
+                let exact = part.volume_nm3().unwrap() as f64;
+                let got = mesh_of_part.volume_nm3();
+                assert!((got - exact).abs() < 3.0e-3 * exact, "{what} {got} {exact}");
+            }
+        }
     }
 
     /// A model with the sketch turned by a full turn, away from the box.

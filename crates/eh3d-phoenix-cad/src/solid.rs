@@ -18,7 +18,9 @@
 //! shape to lie where the material is: a hole inside the thin part of its face, a post on the
 //! floor away from the walls, a feature inside the flat part of its face, shapes that do not cross.
 //! A model that breaks that is refused with `PHOENIX-CAD-048` and says which shape and which other
-//! shape it crosses; so is a box whose edges around the lid or the floor are rounded or chamfered.
+//! shape it crosses; so is a box whose edges around the lid or the floor are rounded or chamfered
+//! together with its vertical edges (the box with only the lid or the floor treated is cut into
+//! triangles from the exact faces of its STEP file, see [`crate::step`]).
 //! Every body is checked to be closed and to have the exact volume of the model within
 //! `mesh.volume_tolerance_ppm` before it is given out (`PHOENIX-CAD-049`).
 
@@ -566,6 +568,7 @@ impl Solid<'_> {
 
 /// Whether a model has a shape that the solid does not make.
 fn check_edges(enclosure: &Enclosure) -> Result<(), CadError> {
+    // the box with a treated lid or floor is made by `bodies`, from the faces of the STEP file
     let e = enclosure.edging();
     if !e.top.is_sharp() || !e.bottom.is_sharp() {
         return Err(shape_error(
@@ -948,7 +951,23 @@ pub fn bodies(enclosure: &Enclosure, settings: &MeshSettings) -> Result<Vec<Body
     let circle = Circle::new(settings.circle_segments);
     let mut budget = settings.max_triangles as usize;
     let mut out = Vec::new();
-    let mesh = enclosure_mesh(enclosure, &circle, budget)?;
+    let edging = enclosure.edging();
+    let mesh = if edging.top.is_sharp() && edging.bottom.is_sharp() {
+        enclosure_mesh(enclosure, &circle, budget)?
+    } else {
+        // the strips of the lid and the floor are cut into triangles from the exact faces of the
+        // STEP file; the shapes on the faces are checked on the box without them
+        let mut plain = enclosure.clone();
+        plain.apply(crate::enclosure::Operation::SetEdging(
+            crate::enclosure::Edging {
+                top: Treatment::Sharp,
+                bottom: Treatment::Sharp,
+                ..*edging
+            },
+        ))?;
+        enclosure_mesh(&plain, &circle, budget)?;
+        crate::step::rimmed_mesh(enclosure, settings)?
+    };
     let expected = enclosure_volume_nm3(enclosure)?;
     verify("enclosure", &mesh, expected, settings.volume_tolerance_ppm)?;
     budget -= mesh.triangles.len();
@@ -1264,9 +1283,38 @@ mod tests {
     }
 
     #[test]
+    fn treated_edges_around_the_lid_and_the_floor_keep_the_surface_closed_with_the_volume() {
+        for (top, bottom) in [
+            (Treatment::Chamfer(um(1500)), Treatment::Sharp),
+            (Treatment::Sharp, Treatment::Round(um(1500))),
+            (Treatment::Round(um(1500)), Treatment::Chamfer(um(1500))),
+        ] {
+            let mut e = model();
+            e.apply(Operation::SetEdging(Edging {
+                top,
+                bottom,
+                ..Default::default()
+            }))
+            .unwrap();
+            let body = &bodies(&e, &settings()).unwrap()[0];
+            body.mesh.check_closed().unwrap();
+            let exact = enclosure_volume_nm3(&e).unwrap() / 1.0e18;
+            // a chamfer is exact; the pieces of an arc are inside it
+            let rounded =
+                matches!(top, Treatment::Round(_)) || matches!(bottom, Treatment::Round(_));
+            close(
+                body.mesh.volume_nm3() / 1.0e18,
+                exact,
+                if rounded { 5e-5 } else { 1e-7 },
+            );
+        }
+    }
+
+    #[test]
     fn what_the_solid_cannot_be_made_of_is_refused_with_the_shape_named() {
         let mut e = model();
         e.apply(Operation::SetEdging(Edging {
+            vertical: Treatment::Round(um(1500)),
             top: Treatment::Chamfer(um(1500)),
             ..Default::default()
         }))

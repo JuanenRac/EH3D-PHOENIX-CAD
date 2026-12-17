@@ -37,9 +37,12 @@ fn unit(v: V) -> V {
     (v.0 / length, v.1 / length, v.2 / length)
 }
 
+/// A side of the box: its face, its outward direction and its direction of travel.
+type Side = (Face, (i8, i8), (i8, i8));
+
 /// The sides in the order they are walked seen from above, each with its face, its outward
 /// direction and its direction of travel (the next corner is that way).
-const SIDES: [(Face, (i8, i8), (i8, i8)); 4] = [
+const SIDES: [Side; 4] = [
     (Face::Front, (0, -1), (1, 0)),
     (Face::Right, (1, 0), (0, 1)),
     (Face::Back, (0, 1), (-1, 0)),

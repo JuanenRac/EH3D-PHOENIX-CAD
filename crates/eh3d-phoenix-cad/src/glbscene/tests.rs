@@ -262,3 +262,45 @@ fn bytes_that_are_not_a_file_of_the_profile_are_refused_and_never_panic() {
     broken[end - 4..].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(read_scene(&broken).is_err());
 }
+
+#[test]
+fn a_box_with_a_rounded_lid_and_a_chamfered_floor_comes_back_from_the_file_with_its_volume() {
+    use crate::enclosure::{Edging, Enclosure, EnclosureParams, Operation, Treatment};
+    let mm = |v: i64| crate::Length::from_mm(v).unwrap();
+    let mut e = Enclosure::new(EnclosureParams {
+        inner_length: mm(100),
+        inner_width: mm(60),
+        inner_height: mm(30),
+        wall: mm(2),
+        floor: mm(2),
+        lid: mm(3),
+        edge_margin: mm(3),
+        min_web: mm(2),
+    })
+    .unwrap();
+    e.apply(Operation::SetEdging(Edging {
+        top: Treatment::Round(mm(2)),
+        bottom: Treatment::Chamfer(mm(1)),
+        ..Edging::default()
+    }))
+    .unwrap();
+    let settings = crate::config::Settings::defaults().mesh;
+    let bodies = crate::solid::bodies(&e, &settings).unwrap();
+    let list: Vec<SceneBody> = bodies
+        .iter()
+        .map(|b| SceneBody {
+            name: &b.name,
+            material: &b.material,
+            mesh: &b.mesh,
+        })
+        .collect();
+    let read = read_scene(&scene_to_glb(&list, 40, 10_000_000).unwrap()).unwrap();
+    assert_eq!(read.len(), 1);
+    let want = bodies[0].mesh.volume_nm3();
+    let got = read[0].mesh.volume_nm3();
+    // the positions are single precision metres
+    assert!((got - want).abs() < 1.0e-4 * want, "{got} {want}");
+    // the curved strips share their normals and the corners of the box stay sharp, so the file
+    // holds more vertices than the surface has
+    assert!(read[0].vertices > bodies[0].mesh.vertices.len());
+}
