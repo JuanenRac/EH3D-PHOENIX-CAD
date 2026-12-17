@@ -9,3 +9,6 @@ description = "The numeric engine that solves the constraints of a 2D sketch: da
 
 [lib]
 path = "src/lib.rs"
+
+[lints]
+workspace = true
