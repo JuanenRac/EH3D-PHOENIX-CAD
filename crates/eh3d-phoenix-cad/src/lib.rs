@@ -183,6 +183,7 @@ pub mod roundedge;
 pub mod scad;
 pub mod scene;
 pub mod schedule;
+pub mod script;
 pub mod section;
 pub mod select;
 pub mod server;
@@ -495,6 +496,10 @@ pub enum CadError {
     StepSpline(String),
     /// A STEP B-spline curve or surface that goes over a limit of the settings.
     StepSplineLimit(String),
+    /// A script that is off, has a line that is not in the language or names something that is not there.
+    Script(String),
+    /// A script that goes over a limit of the settings (its size, its steps, its loops).
+    ScriptLimit(String),
 }
 
 impl CadError {
@@ -574,6 +579,8 @@ impl CadError {
             CadError::StepRound(_) => "PHOENIX-CAD-071",
             CadError::StepSpline(_) => "PHOENIX-CAD-072",
             CadError::StepSplineLimit(_) => "PHOENIX-CAD-073",
+            CadError::Script(_) => "PHOENIX-CAD-074",
+            CadError::ScriptLimit(_) => "PHOENIX-CAD-075",
         }
     }
 }
@@ -660,7 +667,9 @@ impl fmt::Display for CadError {
             | CadError::StepSide(why)
             | CadError::StepRound(why)
             | CadError::StepSpline(why)
-            | CadError::StepSplineLimit(why) => write!(f, "{title}: {why}"),
+            | CadError::StepSplineLimit(why)
+            | CadError::Script(why)
+            | CadError::ScriptLimit(why) => write!(f, "{title}: {why}"),
         }
     }
 }
@@ -751,6 +760,8 @@ pub const REGISTRY: &[(&str, &str)] = &[
         "STEP B-spline curve or surface not valid",
     ),
     ("PHOENIX-CAD-073", "STEP B-spline beyond the limits"),
+    ("PHOENIX-CAD-074", "Script not valid or not allowed"),
+    ("PHOENIX-CAD-075", "Script beyond the limits"),
 ];
 
 #[cfg(test)]
@@ -977,6 +988,8 @@ mod tests {
             CadError::StepRound("x".into()),
             CadError::StepSpline("x".into()),
             CadError::StepSplineLimit("x".into()),
+            CadError::Script("x".into()),
+            CadError::ScriptLimit("x".into()),
         ];
         for e in errors {
             assert!(REGISTRY.iter().any(|(c, _)| *c == e.code()));

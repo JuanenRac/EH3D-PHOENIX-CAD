@@ -2974,8 +2974,8 @@ mod tests {
 
     #[test]
     fn a_body_that_is_not_written_exactly_is_the_faceted_solid_of_its_triangles() {
-        // a part of a turn, and the setting that turns the exact faces off
-        let mut e = with_turned(spindle_sketch(), crate::revolve::Axis::X);
+        // the setting that turns the exact faces off
+        let e = with_turned(spindle_sketch(), crate::revolve::Axis::X);
         let faceted = export_step_with(&e, &{
             let mut m = Settings::defaults().mesh;
             m.step_exact_turned = false;
@@ -2984,14 +2984,120 @@ mod tests {
         .unwrap();
         assert_eq!(count(&faceted, "CONICAL_SURFACE"), 0);
         assert!(count(&faceted, "ADVANCED_FACE") > 12 + 5);
-        let id = *e.turned().keys().next().unwrap();
-        let mut spec = e.turned()[&id].spec.clone();
-        spec.angle = crate::units::Angle::from_deg(90).unwrap();
-        e.apply(Operation::RemoveTurned { id }).unwrap();
-        e.apply(Operation::AddTurned { id, turned: spec }).unwrap();
+        // a full turn of a profile with a hole in it would be a void inside the solid: faceted
+        let e = with_turned_by(holed_sketch(), crate::revolve::Axis::X, 360);
         let text = export_step(&e).unwrap();
-        assert_eq!(count(&text, "CONICAL_SURFACE"), 0);
+        assert!(count(&text, "ADVANCED_FACE") > 12 + 8, "{text}");
         assert_every_edge_once_each_way(&text);
+    }
+
+    /// A rectangle with a rectangular hole in it, seen from the side.
+    fn holed_sketch() -> Sketch {
+        let mut k = on_lid("holed");
+        let mut square = |x0: i64, y0: i64, x1: i64, y1: i64| {
+            let p: Vec<_> = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .iter()
+                .map(|&(x, y)| k.add_point(mm(x), mm(y)).unwrap())
+                .collect();
+            for i in 0..4 {
+                k.add_line(p[i], p[(i + 1) % 4]).unwrap();
+            }
+        };
+        square(0, 5, 30, 20);
+        square(8, 9, 22, 16);
+        k
+    }
+
+    /// A model with the sketch turned by an angle, away from the box.
+    fn with_turned_by(sketch: Sketch, axis: crate::revolve::Axis, degrees: i64) -> Enclosure {
+        let name = sketch.name().to_string();
+        let mut e = enclosure(&[]);
+        e.set_sketches(vec![sketch], None);
+        let mut spec = crate::turned::TurnedSpec::full_turn("spindle", &name, "PLA").unwrap();
+        spec.axis = axis;
+        spec.angle = crate::units::Angle::from_deg(degrees).unwrap();
+        spec.at = [mm(150), mm(0), mm(0)];
+        e.apply(Operation::AddTurned {
+            id: ObjectId::from_parts(1_700_000_000_000, 50, 51).unwrap(),
+            turned: spec,
+        })
+        .unwrap();
+        e
+    }
+
+    #[test]
+    fn a_part_of_a_turn_has_its_exact_faces_and_a_plane_at_each_end() {
+        for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+            for degrees in [90, 180, 270, 45] {
+                let e = with_turned_by(spindle_sketch(), axis, degrees);
+                // the five faces of the full turn and the two planes where the turn starts and ends
+                let text = exact_turned(&e, 5 + 2);
+                assert_eq!(count(&text, "CONICAL_SURFACE"), 1, "{axis:?} {degrees}");
+                assert_eq!(text, export_step(&e).unwrap(), "{axis:?} {degrees}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_turn_of_a_profile_with_a_hole_is_a_tunnel_with_the_hole_in_both_ends() {
+        for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+            for degrees in [90, 200] {
+                let e = with_turned_by(holed_sketch(), axis, degrees);
+                // the sides of the rectangle and of the hole (the side of the rectangle on the axis
+                // is no face when the body is turned about the second axis) and the two ends
+                let (sides, cylinders) = if axis == crate::revolve::Axis::X {
+                    (8, 4)
+                } else {
+                    (7, 3)
+                };
+                let text = exact_turned(&e, sides + 2);
+                assert_eq!(
+                    count(&text, "CYLINDRICAL_SURFACE"),
+                    cylinders,
+                    "{axis:?} {degrees}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_turn_of_a_rounded_profile_has_a_sphere_and_a_surface_of_revolution() {
+        let mut dome = on_lid("dome-profile");
+        let (a, b) = (
+            dome.add_point(mm(0), mm(0)).unwrap(),
+            dome.add_point(mm(20), mm(0)).unwrap(),
+        );
+        let (top, flat, pole) = (
+            dome.add_point(mm(10), mm(10)).unwrap(),
+            dome.add_point(mm(0), mm(10)).unwrap(),
+            dome.add_point(mm(10), mm(0)).unwrap(),
+        );
+        dome.add_line(a, b).unwrap();
+        dome.add_arc(pole, b, top).unwrap();
+        dome.add_line(top, flat).unwrap();
+        dome.add_line(flat, a).unwrap();
+        let e = with_turned_by(dome, crate::revolve::Axis::X, 120);
+        let text = export_step(&e).unwrap();
+        assert_references_in_order(&text);
+        assert_every_edge_once_each_way(&text);
+        assert_eq!(count(&text, "SPHERICAL_SURFACE"), 1);
+        assert_eq!(count(&text, "ADVANCED_FACE"), 12 + 3 + 2);
+        let mut ring = on_lid("ring-profile");
+        let p: Vec<_> = [(0, 5), (20, 5), (20, 13), (18, 15), (0, 15), (18, 13)]
+            .iter()
+            .map(|&(x, y)| ring.add_point(mm(x), mm(y)).unwrap())
+            .collect();
+        ring.add_line(p[0], p[1]).unwrap();
+        ring.add_line(p[1], p[2]).unwrap();
+        ring.add_arc(p[5], p[2], p[3]).unwrap();
+        ring.add_line(p[3], p[4]).unwrap();
+        ring.add_line(p[4], p[0]).unwrap();
+        let e = with_turned_by(ring, crate::revolve::Axis::X, 100);
+        let text = export_step(&e).unwrap();
+        assert_references_in_order(&text);
+        assert_every_edge_once_each_way(&text);
+        assert_eq!(count(&text, "SURFACE_OF_REVOLUTION"), 1);
+        assert_eq!(count(&text, "ADVANCED_FACE"), 12 + 5 + 2);
     }
 
     #[test]

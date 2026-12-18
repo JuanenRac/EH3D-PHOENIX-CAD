@@ -94,10 +94,13 @@ The section `[history]` lives in `phoenix-cad-history.default.cfg` (printed by `
 | `max_array` | the most copies of an array |
 | `max_extra_lines`, `max_extra_bytes` | the lines of a newer program that a node keeps, and how long they may be |
 | `max_cells`, `max_prisms` | the limits of an operation between solids |
+| `[script]` `enabled`, `max_bytes`, `max_steps`, `max_depth`, `max_repeat` | the script language (`docs/SCRIPT.md`): off (0) by default, and its limits |
 
 ## The command
 
 `eh3d-phoenix-cad history-check PROJECT [--text] [--lang CODE] [--config FILE]` builds the history of a project and reports every node (`node,name,state,code,detail`, or lines for a person with `--text`). It exits with 0 when every node was built, with **2** when the verification did not pass (a node failed or inherits a failure) and with 1 when it could not run. `history-graph` writes the graph for Graphviz.
+
+`eh3d-phoenix-cad script-run SCRIPT [--out PROJECT] [--text] [--overwrite] [--config FILE] [--lang CODE]` writes a history from a script and builds it (`docs/SCRIPT.md`); it refuses while `script.enabled` is 0 and exits like `history-check`.
 
 `eh3d-phoenix-cad history-measure PROJECT [--text] [--min-wall LENGTH] [--section AXIS=POSITION] [--lang CODE] [--config FILE]` builds the history and reports the volume, the surface, the centre of mass, the box, the thinnest wall and the shadow along each axis (`quantity,axis,value,unit` in nanometres and square nanometres, or lines in millimetres for a person with `--text`) and the tensor of inertia about the centre (`inertia,xx|yy|zz|xy|yz|zx` in millimetres to the fifth, density one, floating point). With `--min-wall` it also lists every wall thinner than the length (a bare number is in millimetres) with where it is and how thick, and exits with **2** when there is one. With `--section z=5 mm` it adds the area of the cut by that plane (`section_at` and `section`). `history-check` takes `--stl OUT.stl` beside `--glb OUT.glb`, `--export OUT.ext` for the other mesh formats, and `--overwrite` for all three.
 

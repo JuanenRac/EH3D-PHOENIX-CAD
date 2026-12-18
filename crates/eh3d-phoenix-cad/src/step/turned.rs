@@ -13,14 +13,19 @@
 //! that both faces use, once each way, so the shell is closed. Everything is written in whole
 //! nanometres about the axis of the body, so the same body always gives the same text.
 //!
+//! A body turned by less than a full turn is written too ([`Part`]): the same faces, each one
+//! bounded by two seam edges (the piece of the profile where the turn starts and where it ends)
+//! and two circular arcs, and a plane at each end of the turn that holds the profile with its holes.
+//!
 //! What is not written exactly is refused (`Err`) and the caller writes the faceted solid
-//! instead: a part of a turn, a profile with a hole in it or that is a circle, a whole ball, and
-//! an arc that is not about a centre on the axis and ends on it.
+//! instead: a full turn of a profile with a hole in it (it would be a void inside the solid) and
+//! any profile that is a circle, a whole ball, and an arc that is not about a centre on the axis
+//! and ends on it.
 
 use std::collections::BTreeMap;
 
 use super::{face_of, real2, real_f, step_name, Builder, P};
-use crate::profile::{Piece, Pt};
+use crate::profile::{Outline, Piece, Pt};
 use crate::revolve::Axis;
 use crate::turned::Turned;
 
@@ -139,9 +144,7 @@ pub(super) fn turned_solids(b: &mut Builder, turned: &Turned) -> Result<Vec<usiz
 }
 
 fn solids(b: &mut Builder, turned: &Turned) -> Result<Vec<usize>, String> {
-    if turned.spec.angle.get() != FULL_TURN {
-        return Err("a part of a turn".into());
-    }
+    let full = turned.spec.angle.get() == FULL_TURN;
     let (along, across): (V3, V3) = match turned.spec.axis {
         Axis::X => ((1, 0, 0), (0, 1, 0)),
         Axis::Y => ((0, 1, 0), (1, 0, 0)),
@@ -176,6 +179,12 @@ fn solids(b: &mut Builder, turned: &Turned) -> Result<Vec<usize>, String> {
     };
     let mut out = Vec::new();
     for region in &turned.profile.regions {
+        if !full {
+            let angle = turned.spec.angle.get() as f64 / 1.0e9 * std::f64::consts::PI / 180.0;
+            let mut part = Part::new(frame.b, frame.at, along, across, angle);
+            out.push(part.region(&region.outer, &region.holes, &name, mirrored, &at_of)?);
+            continue;
+        }
         if !region.holes.is_empty() {
             return Err("a profile with a hole in it".into());
         }
@@ -328,4 +337,385 @@ fn arc_face(f: &mut Frame, s: Pt, e: Pt, c: Pt, ccw: bool) -> Result<usize, Stri
         (seam, false),
     ]];
     Ok(face_of(f.b, &loops, surface, sense))
+}
+
+/// One piece of an outline in the plane of (along the axis, distance): where it starts and ends
+/// with the material on its left, and the centre and sense when it is an arc.
+struct Item {
+    s: Pt,
+    e: Pt,
+    arc: Option<(Pt, bool)>,
+}
+
+/// The pieces of an outline walked with the material on the left in the plane of (along the axis,
+/// distance), whatever the hand of the sketch.
+fn items(outline: &Outline, at_of: &dyn Fn(Pt) -> Pt, mirrored: bool) -> Vec<Item> {
+    let mut list: Vec<Item> = outline
+        .pieces()
+        .iter()
+        .map(|piece| match *piece {
+            Piece::Line { from, to } => Item {
+                s: at_of(from),
+                e: at_of(to),
+                arc: None,
+            },
+            Piece::Arc {
+                center,
+                from,
+                to,
+                ccw,
+            } => Item {
+                s: at_of(from),
+                e: at_of(to),
+                arc: Some((at_of(center), ccw != mirrored)),
+            },
+        })
+        .collect();
+    if mirrored {
+        list.reverse();
+        for item in &mut list {
+            std::mem::swap(&mut item.s, &mut item.e);
+            if let Some((_, ccw)) = &mut item.arc {
+                *ccw = !*ccw;
+            }
+        }
+    }
+    list
+}
+
+/// A body turned by less than a full turn: the cosine and the sine of the angle, and the edges and
+/// vertices made so far for one region (so each is used by the two faces that meet at it).
+struct Part<'a> {
+    b: &'a mut Builder,
+    at: [i128; 3],
+    along: V3,
+    across: V3,
+    third: V3,
+    cos: f64,
+    sin: f64,
+    /// The vertices, by profile point and whether it is at the end of the turn.
+    vertices: BTreeMap<(Pt, bool), usize>,
+    /// The circular edge of each profile point off the axis, from the start of the turn to its end.
+    rings: BTreeMap<Pt, usize>,
+    /// The edges that lie on the axis, which the start and the end of the turn share.
+    axis_edges: BTreeMap<(Pt, Pt), usize>,
+}
+
+impl<'a> Part<'a> {
+    fn new(b: &'a mut Builder, at: [i128; 3], along: V3, across: V3, angle: f64) -> Part<'a> {
+        let snap = |v: f64| {
+            let v = if v.abs() < 1.0e-12 { 0.0 } else { v };
+            if (v - 1.0).abs() < 1.0e-12 {
+                1.0
+            } else if (v + 1.0).abs() < 1.0e-12 {
+                -1.0
+            } else {
+                v
+            }
+        };
+        Part {
+            b,
+            at,
+            along,
+            across,
+            third: crossed(along, across),
+            cos: snap(angle.cos()),
+            sin: snap(angle.sin()),
+            vertices: BTreeMap::new(),
+            rings: BTreeMap::new(),
+            axis_edges: BTreeMap::new(),
+        }
+    }
+
+    /// The point at `p.0` along the axis and `p.1` from it, where the turn starts or ends, in twice
+    /// the nanometres.
+    fn place(&self, p: Pt, end: bool) -> P {
+        let (c, s) = if end {
+            (self.cos, self.sin)
+        } else {
+            (1.0, 0.0)
+        };
+        let k = |i: usize, v: i8, across: i8, third: i8| -> i128 {
+            let radial = 2.0 * p.1 as f64 * (c * f64::from(across) + s * f64::from(third));
+            2 * (self.at[i] + i128::from(p.0) * i128::from(v)) + radial.round() as i128
+        };
+        (
+            k(0, self.along.0, self.across.0, self.third.0),
+            k(1, self.along.1, self.across.1, self.third.1),
+            k(2, self.along.2, self.across.2, self.third.2),
+        )
+    }
+
+    /// The direction of the third axis turned to the end of the turn.
+    fn third_at(&self, end: bool) -> (f64, f64, f64) {
+        let (c, s) = if end {
+            (self.cos, self.sin)
+        } else {
+            (1.0, 0.0)
+        };
+        let f = |across: i8, third: i8| c * f64::from(third) - s * f64::from(across);
+        (
+            f(self.across.0, self.third.0),
+            f(self.across.1, self.third.1),
+            f(self.across.2, self.third.2),
+        )
+    }
+
+    fn vertex(&mut self, p: Pt, end: bool) -> usize {
+        let key = (p, end && p.1 != 0);
+        if let Some(found) = self.vertices.get(&key) {
+            return *found;
+        }
+        let at = self.place(p, key.1);
+        let id = self.b.vertex(at);
+        self.vertices.insert(key, id);
+        id
+    }
+
+    /// The circular edge of a point of the profile off the axis, none for one on it.
+    fn ring(&mut self, p: Pt) -> Option<usize> {
+        if p.1 == 0 {
+            return None;
+        }
+        if let Some(found) = self.rings.get(&p) {
+            return Some(*found);
+        }
+        let centre = self.place((p.0, 0), false);
+        let placement = self.b.axis(centre, self.along, self.across);
+        let circle = self.b.add(format!(
+            "CIRCLE('',#{placement},{})",
+            real2(2 * i128::from(p.1))
+        ));
+        let (from, to) = (self.vertex(p, false), self.vertex(p, true));
+        let edge = self
+            .b
+            .add(format!("EDGE_CURVE('',#{from},#{to},#{circle},.T.)"));
+        self.rings.insert(p, edge);
+        Some(edge)
+    }
+
+    /// The edge of a piece where the turn starts or ends, and the circle of an arc.
+    fn seam(&mut self, item: &Item, end: bool) -> Result<(usize, Option<usize>), String> {
+        if item.s == item.e {
+            return Err("a side of no length".into());
+        }
+        let on_axis = item.arc.is_none() && item.s.1 == 0 && item.e.1 == 0;
+        if on_axis {
+            if let Some(found) = self.axis_edges.get(&(item.s, item.e)) {
+                return Ok((*found, None));
+            }
+        }
+        let (va, vb) = (self.vertex(item.s, end), self.vertex(item.e, end));
+        let made = match item.arc {
+            None => {
+                let from = self.place(item.s, end);
+                let to = self.place(item.e, end);
+                (self.b.line_edge(va, vb, from, to), None)
+            }
+            Some((c, ccw)) => {
+                let radius =
+                    (((item.s.0 - c.0) as f64).hypot((item.s.1 - c.1) as f64)).round() as i128;
+                if radius == 0 {
+                    return Err("an arc of no radius".into());
+                }
+                let centre = self.place(c, end);
+                let (n, along) = (
+                    self.third_at(end),
+                    (
+                        f64::from(self.along.0),
+                        f64::from(self.along.1),
+                        f64::from(self.along.2),
+                    ),
+                );
+                let placement = self.b.axis_f(centre, n, along);
+                let circle = self
+                    .b
+                    .add(format!("CIRCLE('',#{placement},{})", real2(2 * radius)));
+                let edge = self.b.add(format!(
+                    "EDGE_CURVE('',#{va},#{vb},#{circle},{})",
+                    if ccw { ".T." } else { ".F." }
+                ));
+                (edge, Some(circle))
+            }
+        };
+        if on_axis {
+            self.axis_edges.insert((item.s, item.e), made.0);
+        }
+        Ok(made)
+    }
+
+    /// The face of a piece, with its normal looking away from the material, none for a line on
+    /// the axis.
+    fn side(
+        &mut self,
+        item: &Item,
+        seams: ((usize, Option<usize>), (usize, Option<usize>)),
+    ) -> Result<Option<usize>, String> {
+        let (s, e) = (item.s, item.e);
+        if item.arc.is_none() && s.1 == 0 && e.1 == 0 {
+            return Ok(None);
+        }
+        let (rs, re) = (self.ring(s), self.ring(e));
+        let mut walk: Vec<(usize, bool)> = vec![(seams.0 .0, true)];
+        if let Some(r) = re {
+            walk.push((r, true));
+        }
+        walk.push((seams.1 .0, false));
+        if let Some(r) = rs {
+            walk.push((r, false));
+        }
+        let loops = [walk];
+        let (da, dr) = ((e.0 - s.0) as f64, (e.1 - s.1) as f64);
+        // the outward normal of the material is to the right of the way the outline is walked
+        let out = (dr, -da);
+        let (surface, sense) = match item.arc {
+            None if e.0 == s.0 => {
+                let up = if out.0 > 0.0 {
+                    self.along
+                } else {
+                    negated(self.along)
+                };
+                let at = self.place((s.0, 0), false);
+                let placement = self.b.axis(at, up, self.across);
+                (self.b.add(format!("PLANE('',#{placement})")), true)
+            }
+            None if e.1 == s.1 => {
+                let at = self.place((s.0, 0), false);
+                let placement = self.b.axis(at, self.along, self.across);
+                let wall = self.b.add(format!(
+                    "CYLINDRICAL_SURFACE('',#{placement},{})",
+                    real2(2 * i128::from(s.1))
+                ));
+                (wall, out.1 > 0.0)
+            }
+            None => {
+                let (narrow, wide) = if s.1.abs() < e.1.abs() {
+                    (s, e)
+                } else {
+                    (e, s)
+                };
+                let axis = if wide.0 > narrow.0 {
+                    self.along
+                } else {
+                    negated(self.along)
+                };
+                let at = self.place((narrow.0, 0), false);
+                let placement = self.b.axis(at, axis, self.across);
+                let angle =
+                    ((wide.1 - narrow.1).abs() as f64).atan2((wide.0 - narrow.0).abs() as f64);
+                let cone = self.b.add(format!(
+                    "CONICAL_SURFACE('',#{placement},{},{})",
+                    real2(2 * i128::from(narrow.1)),
+                    real_f(angle)
+                ));
+                (cone, out.1 > 0.0)
+            }
+            Some((c, ccw)) => {
+                let (rx, ry) = ((s.0 - c.0) as f64, (s.1 - c.1) as f64);
+                let radius = (rx.hypot(ry)).round() as i128;
+                let way = if ccw { 1.0 } else { -1.0 };
+                let tangent = (-ry * way, rx * way);
+                let out = (tangent.1, -tangent.0);
+                if c.1 == 0 {
+                    let at = self.place((c.0, 0), false);
+                    let placement = self.b.axis(at, self.along, self.across);
+                    let ball = self.b.add(format!(
+                        "SPHERICAL_SURFACE('',#{placement},{})",
+                        real2(2 * radius)
+                    ));
+                    (ball, Frame::faces(out, (rx, ry)))
+                } else {
+                    if rs.is_none() || re.is_none() {
+                        return Err("an arc about a centre off the axis that ends on it".into());
+                    }
+                    let Some(circle) = seams.0 .1 else {
+                        return Err("an arc with no circle".into());
+                    };
+                    let origin = self.b.point(self.place((0, 0), false));
+                    let direction = self.b.direction(self.along);
+                    let axis = self
+                        .b
+                        .add(format!("AXIS1_PLACEMENT('',#{origin},#{direction})"));
+                    let surface = self
+                        .b
+                        .add(format!("SURFACE_OF_REVOLUTION('',#{circle},#{axis})"));
+                    (surface, Frame::faces(out, (-rx, -ry)))
+                }
+            }
+        };
+        Ok(Some(face_of(self.b, &loops, surface, sense)))
+    }
+
+    /// The solid of one region of the profile: a face for each piece of its outlines and a plane
+    /// at each end of the turn that holds the outline with its holes.
+    fn region(
+        &mut self,
+        outer: &Outline,
+        holes: &[Outline],
+        name: &str,
+        mirrored: bool,
+        at_of: &dyn Fn(Pt) -> Pt,
+    ) -> Result<usize, String> {
+        if outer.circle_of().is_some() || outer.pieces().is_empty() {
+            return Err("a profile that is a circle".into());
+        }
+        let mut faces: Vec<usize> = Vec::new();
+        let mut starts: Vec<Vec<usize>> = Vec::new();
+        let mut ends: Vec<Vec<usize>> = Vec::new();
+        for outline in std::iter::once(outer).chain(holes.iter()) {
+            if outline.circle_of().is_some() || outline.pieces().is_empty() {
+                return Err("a hole that is a circle".into());
+            }
+            let mut first = Vec::new();
+            let mut last = Vec::new();
+            for item in items(outline, at_of, mirrored) {
+                let (a, b) = (self.seam(&item, false)?, self.seam(&item, true)?);
+                if let Some(face) = self.side(&item, (a, b))? {
+                    faces.push(face);
+                }
+                first.push(a.0);
+                last.push(b.0);
+            }
+            starts.push(first);
+            ends.push(last);
+        }
+        // the plane where the turn starts looks against the turn and the one where it ends with it
+        let third = self.third_at(false);
+        let start_axis = self.b.axis_f(
+            self.place((0, 0), false),
+            (-third.0, -third.1, -third.2),
+            (
+                f64::from(self.along.0),
+                f64::from(self.along.1),
+                f64::from(self.along.2),
+            ),
+        );
+        let start_plane = self.b.add(format!("PLANE('',#{start_axis})"));
+        let end_third = self.third_at(true);
+        let end_axis = self.b.axis_f(
+            self.place((0, 0), false),
+            end_third,
+            (
+                f64::from(self.along.0),
+                f64::from(self.along.1),
+                f64::from(self.along.2),
+            ),
+        );
+        let end_plane = self.b.add(format!("PLANE('',#{end_axis})"));
+        let backwards: Vec<Vec<(usize, bool)>> = starts
+            .iter()
+            .map(|l| l.iter().rev().map(|e| (*e, false)).collect())
+            .collect();
+        let forwards: Vec<Vec<(usize, bool)>> = ends
+            .iter()
+            .map(|l| l.iter().map(|e| (*e, true)).collect())
+            .collect();
+        faces.push(face_of(self.b, &backwards, start_plane, true));
+        faces.push(face_of(self.b, &forwards, end_plane, true));
+        let ids: Vec<String> = faces.iter().map(|f| format!("#{f}")).collect();
+        let shell = self.b.add(format!("CLOSED_SHELL('',({}))", ids.join(",")));
+        Ok(self
+            .b
+            .add(format!("MANIFOLD_SOLID_BREP('{name}',#{shell})")))
+    }
 }

@@ -86,6 +86,12 @@ State: **accepted** (record 0024).
 
 3D files and flat drawings are shown by this program without importing them; the suite project is signed with a secret key file given each time, which is only read; a save that removes a signature says so instead of being stopped.
 
+## The script language
+
+State: **accepted** (record 0025).
+
+A script is a list of calls to the history with a text repeat, written here with no outside library, off by default and limited by settings; it cannot reach anything but the history.
+
 ## The lid is fixed with screws into posts
 
 State: **accepted**.

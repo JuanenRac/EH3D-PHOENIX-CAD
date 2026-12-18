@@ -966,6 +966,32 @@ const TEXTS: &[Row] = &[
             "B-spline de STEP acima dos limites",
         ],
     ),
+    (
+        "PHOENIX-CAD-074",
+        [
+            "Script not valid or not allowed",
+            "Guion no válido o no permitido",
+            "Skript ungültig oder nicht erlaubt",
+            "Script non valide ou non autorisé",
+            "Script non valido o non consentito",
+            "スクリプトが正しくないか、許可されていません",
+            "脚本无效或不被允许",
+            "Guião inválido ou não permitido",
+        ],
+    ),
+    (
+        "PHOENIX-CAD-075",
+        [
+            "Script beyond the limits",
+            "Guion por encima de los límites",
+            "Skript über den Grenzen",
+            "Script au-delà des limites",
+            "Script oltre i limiti",
+            "スクリプトが上限を超えています",
+            "脚本超出限制",
+            "Guião acima dos limites",
+        ],
+    ),
 ];
 
 /// The text of a diagnostic in a language (`en`, `es`, `de`, `fr`, `it`, `ja`, `zh` or `pt`), or

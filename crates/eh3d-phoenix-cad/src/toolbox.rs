@@ -310,6 +310,7 @@ words! {
     OTHERSIDE = ["Sign on the other side", "Signo en el otro lado", "Segno sull'altro lato", "Zeichen auf der anderen Seite", "Signe de l'autre côté", "Sinal do outro lado", "符号在另一侧", "反対側に記号"];
     ALLAROUND = ["All round", "Todo alrededor", "Tutto intorno", "Ringsum", "Sur tout le pourtour", "Em todo o redor", "环绕", "全周"];
     FIELDW = ["Made on the site", "Hecha en obra", "Eseguita in cantiere", "Baustellenschweißung", "Faite sur chantier", "Feita em obra", "现场焊接", "現場溶接"];
+    SCRIPTF = ["Script file", "Fichero del guion", "File dello script", "Skriptdatei", "Fichier du script", "Ficheiro do guião", "脚本文件", "スクリプトファイル"];
     TEXTH = ["Text height", "Altura del texto", "Altezza del testo", "Texthöhe", "Hauteur du texte", "Altura do texto", "文字高度", "文字の高さ"];
 }
 
@@ -1756,6 +1757,30 @@ pub const COMMANDS: &[Command] = &[
         ]
     ),
     command!(
+        "script-run",
+        "script-run",
+        [],
+        History,
+        true,
+        true,
+        [
+            "Run a script",
+            "Ejecutar un guion",
+            "Esegui uno script",
+            "Skript ausführen",
+            "Exécuter un script",
+            "Executar um guião",
+            "运行脚本",
+            "スクリプトを実行"
+        ],
+        [
+            need("", SCRIPTF, Kind::File("txt")),
+            arg("--out", OUTF, Kind::Out),
+            TEXT_ON,
+            OVERW
+        ]
+    ),
+    command!(
         "history-graph",
         "history-graph",
         [],
@@ -2726,14 +2751,14 @@ pub const NOT_YET: &[Words] = &[
         "履歴での任意ソリッドのブーリアン",
     ],
     [
-        "Embedded scripting",
-        "Guiones integrados",
-        "Script integrati",
-        "Eingebaute Skripte",
-        "Scripts intégrés",
-        "Guiões integrados",
-        "内置脚本",
-        "組み込みスクリプト",
+        "Loops over data and functions in scripts",
+        "Bucles sobre datos y funciones en los guiones",
+        "Cicli sui dati e funzioni negli script",
+        "Schleifen über Daten und Funktionen in Skripten",
+        "Boucles sur des données et fonctions dans les scripts",
+        "Ciclos sobre dados e funções nos guiões",
+        "脚本中的数据循环与函数",
+        "スクリプトでのデータ繰り返しと関数",
     ],
     [
         "glTF with colours and materials",

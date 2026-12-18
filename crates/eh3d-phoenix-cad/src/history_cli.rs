@@ -28,15 +28,18 @@ use crate::lang::{fill, Lang, Msg};
 use crate::mesh::{self, number};
 use crate::prism::Solid;
 use crate::project::Document;
+use crate::script::{self, ScriptSettings};
 use crate::solidquery;
 use crate::stlsolid;
 use crate::tools_cli::Args;
 use crate::uiconfig::UiSettings;
 use crate::window::error_text;
+use crate::CadError;
 
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 4] = [
+pub const COMMANDS: [&str; 5] = [
     "history-check",
+    "script-run",
     "history-graph",
     "history-measure",
     "sketch-points",
@@ -50,6 +53,7 @@ const MAX_PROJECT_BYTES: usize = 256 << 20;
 pub fn run(command: &str, args: &[String]) -> Result<(String, bool), String> {
     match command {
         "history-check" => check(args),
+        "script-run" => script_run(args),
         "history-graph" => graph(args),
         "history-measure" => measure(args),
         "sketch-points" => points(args),
@@ -615,6 +619,120 @@ fn points(args: &[String]) -> Result<(String, bool), String> {
     Ok((out, true))
 }
 
+/// `script-run SCRIPT [--out PROJECT] [--text] [--overwrite] [--config FILE]`: runs a script of the
+/// embedded language (record 0015) in its sandbox, builds the history it wrote and reports every
+/// node as `history-check` does. The language is off unless the settings say `script.enabled = 1`:
+/// then the file is not even read.
+/// Writes the project file a script made: never over a file that is there unless `overwrite`,
+/// and in one step when it is (the check of an export refuses the name of a project, so this
+/// has its own).
+fn write_project(path: &Path, bytes: &[u8], overwrite: bool, max_kib: u32) -> Result<(), CadError> {
+    if bytes.len() as u64 > u64::from(max_kib) * 1024 {
+        return Err(CadError::Export(format!(
+            "the file has {} bytes, more than the {max_kib} KiB allowed",
+            bytes.len()
+        )));
+    }
+    if overwrite {
+        return crate::store::save_atomic(path, bytes, 0)
+            .map_err(|e| CadError::Export(format!("cannot write the file: {e}")));
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => CadError::ExportExists(
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
+            _ => CadError::Export(format!("cannot create the file: {e}")),
+        })?;
+    std::io::Write::write_all(&mut file, bytes)
+        .map_err(|e| CadError::Export(format!("cannot write the file: {e}")))
+}
+
+fn script_run(args: &[String]) -> Result<(String, bool), String> {
+    let a = Args::parse(args, &["--config", "--out"], &["--text", "--overwrite"])?;
+    let file = a.only_word("script file")?;
+    if a.has("--overwrite") && a.value("--out").is_none() {
+        return Err("--overwrite is for --out".to_owned());
+    }
+    let (lib, hist, ui) = settings(a.value("--config"))?;
+    let user = match a.value("--config") {
+        Some(path) => fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?,
+        None => String::new(),
+    };
+    let rules = ScriptSettings::with_user_config(&user).map_err(|e| error_text(&e, a.lang))?;
+    if !rules.enabled {
+        return Err(error_text(&script::off(), a.lang));
+    }
+    let size = fs::metadata(file)
+        .map_err(|e| format!("{file}: {e}"))?
+        .len();
+    if size > rules.max_bytes as u64 {
+        let over = CadError::ScriptLimit(format!(
+            "the script has {size} bytes, the most is {}",
+            rules.max_bytes
+        ));
+        return Err(error_text(&over, a.lang));
+    }
+    let text = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let made = script::run_script(&text, &rules, hist, &lib).map_err(|e| error_text(&e, a.lang))?;
+    let mut dag = made.dag;
+    let rebuild = dag.rebuild(&lib).map_err(|e| error_text(&e, a.lang))?;
+    let mut out = String::new();
+    if let Some(target) = a.value("--out") {
+        let mut doc = Document::new();
+        doc.set_history(&dag).map_err(|e| error_text(&e, a.lang))?;
+        write_project(
+            Path::new(target),
+            &doc.to_bytes(),
+            a.has("--overwrite"),
+            ui.export.max_kib,
+        )
+        .map_err(|e| error_text(&e, a.lang))?;
+        out.push_str(&fill(
+            Msg::ScriptWrote.tr(a.lang),
+            &[&dag.len().to_string(), &made.steps.to_string(), target],
+        ));
+        out.push('\n');
+    }
+    if a.has("--text") {
+        out.push_str(&fill(
+            Msg::FeatHead.tr(a.lang),
+            &[
+                &dag.len().to_string(),
+                &rebuild.computed().to_string(),
+                &rebuild.reused().to_string(),
+                &rebuild.failed().to_string(),
+                &rebuild.inherited().to_string(),
+            ],
+        ));
+        out.push('\n');
+        for r in &rebuild.reports {
+            if matches!(r.state, BuildState::Failed | BuildState::Inherited) {
+                out.push_str(&r.text(a.lang.code()));
+                out.push('\n');
+            }
+        }
+    } else {
+        out.push_str("node,name,state,code,detail\n");
+        for r in &rebuild.reports {
+            out.push_str(&format!(
+                "{},{},{},{},{}\n",
+                r.id,
+                csv(&r.name),
+                state_word(r.state),
+                r.code.unwrap_or(""),
+                csv(&r.detail)
+            ));
+        }
+    }
+    Ok((out, rebuild.is_clean()))
+}
+
 fn graph(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(args, &["--config"], &[])?;
     let (dag, lib, _) = open(&a, a.lang)?;
@@ -1074,5 +1192,93 @@ mod tests {
         assert!(run("sketch-points", &s(&[])).is_err());
         assert!(run("sketch-points", &s(&["1,2,3"])).is_err());
         assert!(run("sketch-points", &s(&["--start", "@1,1", "0,0"])).is_ok());
+    }
+
+    /// A folder of its own for the files of one test of the script command.
+    fn script_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "cad20_scriptcli_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const SCRIPT: &str = "param wall = 4 mm\nbase = box(0 mm, 0 mm, 0 mm, 40 mm, 30 mm, 10 mm)\nhole = box(5 mm, 5 mm, -1 mm, wall, wall, 12 mm)\ncut = difference(base, hole)\ntip cut\n";
+
+    #[test]
+    fn a_script_does_not_run_while_the_language_is_off_and_says_so_in_the_language() {
+        let dir = script_dir();
+        let file = dir.join("a.ehs");
+        fs::write(&file, SCRIPT).unwrap();
+        let file = file.to_string_lossy().into_owned();
+        let err = run("script-run", &s(&[&file])).unwrap_err();
+        assert!(err.contains("PHOENIX-CAD-074"), "{err}");
+        let err = run("script-run", &s(&[&file, "--lang", "es"])).unwrap_err();
+        assert!(err.contains("PHOENIX-CAD-074"), "{err}");
+        // not even the file is read: a name that does not exist gives the same answer
+        let none = dir.join("none.ehs").to_string_lossy().into_owned();
+        assert!(run("script-run", &s(&[&none])).unwrap_err().contains("074"));
+    }
+
+    #[test]
+    fn a_script_that_is_allowed_is_run_and_written_as_a_project_that_never_overwrites() {
+        let dir = script_dir();
+        let file = dir.join("a.ehs");
+        fs::write(&file, SCRIPT).unwrap();
+        let cfg = dir.join("on.cfg");
+        fs::write(&cfg, "[script]\nenabled = 1\n").unwrap();
+        let (file, cfg) = (
+            file.to_string_lossy().into_owned(),
+            cfg.to_string_lossy().into_owned(),
+        );
+        let (csv, ok) = run("script-run", &s(&[&file, "--config", &cfg])).unwrap();
+        assert!(ok, "{csv}");
+        assert!(csv.starts_with("node,name,state,code,detail\n"), "{csv}");
+        assert!(csv.contains(",cut,built,,"), "{csv}");
+        let (text, ok) = run("script-run", &s(&[&file, "--config", &cfg, "--text"])).unwrap();
+        assert!(ok && text.starts_with("4 nodes: "), "{text}");
+
+        let out = dir.join("out.phoenixproj").to_string_lossy().into_owned();
+        let (said, ok) = run(
+            "script-run",
+            &s(&[&file, "--config", &cfg, "--out", &out, "--text"]),
+        )
+        .unwrap();
+        assert!(ok && said.contains(&out), "{said}");
+        // the project that was written is a history that the check of the history passes
+        let (check, ok) = run("history-check", &s(&[&out])).unwrap();
+        assert!(ok && check.contains(",cut,built,,"), "{check}");
+        // never over a file that is there, unless it is asked for
+        assert!(run("script-run", &s(&[&file, "--config", &cfg, "--out", &out])).is_err());
+        assert!(run(
+            "script-run",
+            &s(&[&file, "--config", &cfg, "--out", &out, "--overwrite"])
+        )
+        .is_ok());
+        assert!(run("script-run", &s(&[&file, "--config", &cfg, "--overwrite"])).is_err());
+    }
+
+    #[test]
+    fn a_script_that_is_wrong_or_too_big_is_an_error_with_its_line() {
+        let dir = script_dir();
+        let cfg = dir.join("on.cfg");
+        fs::write(&cfg, "[script]\nenabled = 1\nmax_bytes = 100\n").unwrap();
+        let cfg = cfg.to_string_lossy().into_owned();
+        let bad = dir.join("bad.ehs");
+        fs::write(&bad, "x = nothing(1)\n").unwrap();
+        let bad = bad.to_string_lossy().into_owned();
+        let err = run("script-run", &s(&[&bad, "--config", &cfg])).unwrap_err();
+        assert!(
+            err.contains("PHOENIX-CAD-074") && err.contains("line 1"),
+            "{err}"
+        );
+        let big = dir.join("big.ehs");
+        fs::write(&big, "# ".repeat(200)).unwrap();
+        let big = big.to_string_lossy().into_owned();
+        let err = run("script-run", &s(&[&big, "--config", &cfg])).unwrap_err();
+        assert!(err.contains("PHOENIX-CAD-075"), "{err}");
+        assert!(run("script-run", &s(&[])).is_err());
     }
 }
