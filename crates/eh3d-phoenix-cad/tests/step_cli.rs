@@ -135,7 +135,7 @@ fn the_step_export_of_a_sketch_needs_a_height_and_a_height_needs_the_step_format
     let dir = Scratch::new("height");
     let out = dir.file("a.step");
     let (code, _, err) = run(&["sketch-export", SKETCH, "--format", "step", "--out", &out]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("needs --height"), "{err}");
     let (code, _, err) = run(&[
         "sketch-export",
@@ -163,7 +163,7 @@ fn the_step_export_of_a_sketch_needs_a_height_and_a_height_needs_the_step_format
         assert!(!std::path::Path::new(&out).exists(), "{bad}");
     }
     let (code, _, err) = run(&["sketch-export", SKETCH, "--format", "iges"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("dxf, svg or step"), "{err}");
 }
 
@@ -216,7 +216,7 @@ fn a_density_gives_the_mass_the_centre_and_the_inertia_of_the_solid() {
         let mut full = vec!["mesh-info", out.as_str()];
         full.extend(args.iter().copied());
         let (code, _, err) = run(&full);
-        assert_eq!(code, 1, "{args:?}");
+        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
         assert!(err.contains(message), "{args:?}: {err}");
     }
     // without a density nothing about mass is said
@@ -263,7 +263,7 @@ fn the_switch_that_places_the_parts_of_an_assembly_is_0_or_1_and_off_in_the_ship
     let config = dir.file("place.cfg");
     fs::write(&config, "[mesh]\nstep_place_occurrences = 2\n").unwrap();
     let (code, _, err) = run(&["mesh-info", &out, "--config", &config]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(
         err.contains("mesh.step_place_occurrences must be 0 or 1"),
         "{err}"

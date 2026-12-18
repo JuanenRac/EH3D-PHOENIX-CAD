@@ -78,13 +78,13 @@ fn a_missing_project_and_wrong_arguments_are_errors() {
     assert_eq!(code, 1);
     assert!(error.contains("PHOENIX-CAD-012"), "{error}");
     let (code, _, error) = run(&["check"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("needs a project file"), "{error}");
     let (code, _, error) = run(&["check", EXAMPLE, "--lang", "xx"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("unknown language code"), "{error}");
     let (code, _, error) = run(&["frobnicate"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("unknown command"), "{error}");
 }
 
@@ -266,13 +266,13 @@ fn a_library_that_is_not_valid_is_an_error_with_its_code() {
         "{error}"
     );
     let (code, _, error) = run(&["library"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("needs a library file"), "{error}");
     let (code, _, error) = run(&["bill"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("needs a project file"), "{error}");
     let (code, _, error) = run(&["bill", FRAME, "--lang", "en"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("unknown option"), "{error}");
 }
 
@@ -369,7 +369,7 @@ fn the_interference_lists_the_pairs_in_conflict_and_exits_with_one() {
 #[test]
 fn the_interference_asks_for_a_project_and_refuses_a_file_that_is_not_one() {
     let (code, _, error) = run(&["interference"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(
         error.contains("interference needs a project file"),
         "{error}"
@@ -381,7 +381,7 @@ fn the_interference_asks_for_a_project_and_refuses_a_file_that_is_not_one() {
     assert_eq!(code, 1);
     assert!(error.contains("PHOENIX-CAD-012"), "{error}");
     let (code, _, error) = run(&["interference", ASSEMBLY, "--colour"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("unknown option --colour"), "{error}");
     // the help lists the command
     let (code, help, _) = run(&["help"]);
@@ -410,4 +410,21 @@ fn the_libraries_of_profiles_and_of_metric_screws_are_read_and_listed() {
     assert_eq!(lines[0], "library metric-screws: 58 parts");
     assert_eq!(lines[1], "  screw iso4762-m3x6 steel");
     assert_eq!(lines[58], "  screw iso4017-m8x40 stainless");
+}
+
+#[test]
+fn a_wrong_use_ends_with_2_and_a_command_that_cannot_run_with_1() {
+    let (code, _, err) = run(&["frobnicate"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, _, err) = run(&["history-check", "--frobnicate"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, _, err) = run(&["history-check", "no-such-project.phoenixproj"]);
+    assert_eq!(code, 1, "{err}");
+    let (code, _, err) = run(&[
+        "script-run",
+        "no-such-script.txt",
+        "--config",
+        "no-such.cfg",
+    ]);
+    assert_eq!(code, 1, "{err}");
 }

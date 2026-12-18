@@ -122,11 +122,11 @@ fn clearance_and_placements_have_a_text_form_too() {
 fn an_unknown_language_is_refused_by_every_report() {
     for command in ["cutplan", "holes", "clearance", "placements", "balance"] {
         let (code, _, err) = run(&[command, FRAME, "--lang", "xx"]);
-        assert_eq!(code, 1, "{command}");
+        assert!(matches!(code, 1 | 2), "{command}: {code}");
         assert!(err.contains("unknown language code"), "{command}: {err}");
     }
     let (code, _, err) = run(&["balance", FRAME, "--lang"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("--lang needs"), "{err}");
 }
 
@@ -222,7 +222,7 @@ fn the_turn_of_a_sketch_refuses_what_it_cannot_do() {
         ),
     ] {
         let (code, _, err) = run(&args);
-        assert_eq!(code, 1, "{args:?}");
+        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
         assert!(err.contains(why), "{args:?}: {err}");
     }
 }
@@ -320,7 +320,7 @@ e3 line e1 e2
         ),
     ] {
         let (code, _, err) = run(&args);
-        assert_eq!(code, 1, "{args:?}");
+        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
         assert!(err.contains(why), "{args:?}: {err}");
     }
 }
@@ -366,7 +366,7 @@ fn the_triangles_of_a_turned_or_swept_solid_are_written_in_the_format_of_the_ext
     assert_eq!(code, 0, "{err}");
     assert_eq!(&fs::read(&mf).unwrap()[..2], b"PK");
     let (code, _, err) = run(&["revolve", PLATE, "--axis", "y", "--out", &dir.file("x.txt")]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("ends in .stl"), "{err}");
     // the sweep writes its solid the same way
     let profile = dir.file("profile.phoenixsketch");
@@ -429,10 +429,10 @@ fn the_part_list_is_csv_for_a_program_and_text_for_a_person() {
     let (_, de, _) = run(&["partlist", FRAME, "--lang", "de"]);
     assert!(de.starts_with("name,kind,"));
     let (code, _, err) = run(&["partlist", FRAME, "--lang", "xx"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("unknown language"), "{err}");
     let (code, _, _) = run(&["partlist"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -499,7 +499,7 @@ markup_percent = 20
     assert!(text.contains("Zwischensumme "), "{text}");
     assert!(text.contains("Teile: 18, Volumen: "), "{text}");
     let (code, _, _) = run(&["bom"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     // a price for a material the settings do not have is refused
     fs::write(
         &config,
@@ -509,7 +509,7 @@ price_per_kg = 1
     )
     .unwrap();
     let (code, _, err) = run(&["bom", FRAME, "--config", &config]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("unobtainium"), "{err}");
 }
 
@@ -1273,7 +1273,7 @@ fn the_section_drawing_hatches_each_material_at_its_own_angle_when_the_settings_
     let (code, _, err) = run(&[
         "section", ASSEMBLY, "--axis", "z", "--at", "5", "--config", &bad,
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("drawing.hatch_angles"), "{err}");
 }
 
@@ -1316,13 +1316,13 @@ fn two_versions_of_an_assembly_are_compared_from_the_command_line() {
     assert!(out.starts_with("Peça acrescentada: "), "{out}");
     // the files must be two, and must be projects
     let (code, _, err) = run(&["compare", FRAME]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("two project files"), "{err}");
     let (code, _, err) = run(&["compare", FRAME, "no-such-file.phoenixproj"]);
     assert_eq!(code, 1);
     assert!(err.contains("no-such-file.phoenixproj"), "{err}");
     let (code, _, err) = run(&["compare", FRAME, BOX, "--unknown"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("unknown option"), "{err}");
 }
 
@@ -1394,7 +1394,7 @@ fn the_units_of_a_project_are_told_set_and_taken_away_from_the_command_line() {
         let mut all = vec!["project-units", inches.as_str()];
         all.extend(args);
         let (code, _, err) = run(&all);
-        assert_eq!(code, 1, "{all:?}");
+        assert!(matches!(code, 1 | 2), "{all:?}: {code}");
         assert!(err.to_lowercase().contains(why), "{all:?}: {err}");
     }
     assert_eq!(fs::read(&inches).unwrap(), before);

@@ -203,7 +203,7 @@ fn the_fits_say_that_the_table_is_not_verified() {
     assert_eq!(code, 0);
     assert!(text.ends_with(",transition\n"), "{text}");
     let (code, _, err) = run(&["iso-fit", "600", "H7/g6"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("at most 500"), "{err}");
 }
 

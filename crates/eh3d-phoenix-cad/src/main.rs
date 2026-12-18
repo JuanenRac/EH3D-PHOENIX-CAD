@@ -67,7 +67,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad measure distance|angle POINT... [--lang CODE]                  measures between points written X:Y:Z (a length with its unit or bare millimetres): the distance between two points, from a point to an edge (three points) or between two edges (four), the angle at a vertex between three points or between two edges
   eh3d-phoenix-cad config-diff FILE [--text] [--lang CODE]                       puts every key of a settings file next to its default (changed, same or extra) as comma separated values or text; exit 1 when a key is not one of the defaults
   eh3d-phoenix-cad sketch-info SKETCH.phoenixsketch [--lang CODE] [--config FILE]   what a sketch holds: the points, lines, circles and arcs, the construction geometry, the constraints and the size and drawn length of what is drawn
-  eh3d-phoenix-cad sketch-check SKETCH.phoenixsketch|PROJECT [--sketch NAME] [--text] [--lang CODE] [--config FILE]   checks a sketch file, or the sketches kept in a project (.phoenixproj or .eh3d), before one is raised: constraints that repeat or contradict others and a solver that does not converge, two points that look like one and are not joined, lines almost horizontal or vertical and open ends of the profile (kind,subject,other,value,code, or lines with --text; the limits are sketch.check_near and sketch.check_angle); it exits with 0 when there is nothing to report, with 2 when there is and with 1 when it could not run
+  eh3d-phoenix-cad sketch-check SKETCH.phoenixsketch|PROJECT [--sketch NAME] [--text] [--lang CODE] [--config FILE]   checks a sketch file, or the sketches kept in a project (.phoenixproj or .eh3d), before one is raised: constraints that repeat or contradict others and a solver that does not converge, two points that look like one and are not joined, lines almost horizontal or vertical and open ends of the profile (kind,subject,other,value,code, or lines with --text; the limits are sketch.check_near and sketch.check_angle); it exits with 0 when there is nothing to report, with 1 when there is and with 1 when it could not run
   eh3d-phoenix-cad mesh-convert FILE OUT [--ascii] [--colors] [--schema ap203|ap214] [--overwrite] [--lang CODE] [--config FILE]   reads an STL, OBJ, 3MF (also compressed ones made by other programs), STEP, PLY, OFF or DXF (3DFACE) file and writes its solids as .stl, .obj, .3mf, .ply, .off, .dxf or .step/.stp (a faceted solid for each body); every warning of the reader is printed with its name; with --colors a .3mf or .obj output keeps the colours that a STEP file gives its solids (and, in .3mf, its faces)
   eh3d-phoenix-cad mesh-transform FILE OUT [--scale F|FX:FY:FZ] [--rotate AXIS:DEGREES] [--about X:Y:Z] [--mirror AXIS[:POSITION]] [--move X:Y:Z] [--colors] [--overwrite] [--lang CODE]   scales, turns, mirrors and moves the solids of a file, in this order, and writes them (a mirror keeps the solid outside in)
   eh3d-phoenix-cad mesh-pattern FILE OUT --linear COUNT --step X:Y:Z | --circular COUNT --axis x|y|z [--center X:Y:Z] [--angle DEGREES] [--colors] [--overwrite] [--lang CODE]   repeats every solid of a file in a line or round an axis and writes the result
@@ -83,27 +83,27 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad tolerance-stack LINK... [--table FILE] [--csv] [--lang CODE]   the gap a chain of dimensions leaves: each link is [NAME=][+|-]NOMINAL[:TOL|:UP:LOW|:CLASS] in mm (a class such as H7 or g6 is read from the table of iso-fit); the nominal gap, the worst case, the statistical estimate (root sum square) and the share of each link
   eh3d-phoenix-cad section-broken FILE --axis x|y|z --planes POSITION[@FROM],POSITION@FROM,... [--svg OUT.svg] [--dxf OUT.dxf] [--overwrite] [--lang CODE] [--config FILE]   the section of the solids of a file along a broken plane: several parallel planes across one axis, each holding from a coordinate along the first axis of the drawing to the next; the outlines, the area and, with --svg or --dxf, the hatched drawing
   eh3d-phoenix-cad drawing-symbol OUT.dxf --roughness X:Y [--machining any|required|prohibited] [--text TEXT] | --weld X:Y --from X:Y [--kind fillet|square|v|u] [--size TEXT] [--other-side] [--all-around] [--field] [--height LENGTH] [--overwrite] [--lang CODE] [--config FILE]   a symbol of roughness (the V with its bar and text) or of a weld (arrow, reference line and sign) as a DXF drawing, for a sheet
-  eh3d-phoenix-cad history-check PROJECT.phoenixproj [--text] [--glb OUT.glb] [--stl OUT.stl] [--export OUT.stl|obj|3mf|ply|off] [--overwrite] [--lang CODE] [--config FILE]   builds the history of features of a project (parameters with expressions and operations that depend on each other: boxes, moves, arrays and the union, difference and intersection of aligned prisms) and reports every node as comma separated values (node,name,state,code,detail) or, with --text, as lines in the language of --lang; with --glb the solid of the history is written as a binary glTF file (the profile phoenix-cad-glb/1: metres, one mesh, flat normals) and with --stl as a binary STL file of the faces on its surface (millimetres) and with --export as the same surface in the format of the extension (STL, OBJ, 3MF, PLY or OFF, welded vertices, two triangles to a rectangle), never over a file that exists unless --overwrite is given; it exits with 0 when every node was built, with 2 when the verification did not pass (a node failed or depends on one that failed) and with 1 when it could not run
+  eh3d-phoenix-cad history-check PROJECT.phoenixproj [--text] [--glb OUT.glb] [--stl OUT.stl] [--export OUT.stl|obj|3mf|ply|off] [--overwrite] [--lang CODE] [--config FILE]   builds the history of features of a project (parameters with expressions and operations that depend on each other: boxes, moves, arrays and the union, difference and intersection of aligned prisms) and reports every node as comma separated values (node,name,state,code,detail) or, with --text, as lines in the language of --lang; with --glb the solid of the history is written as a binary glTF file (the profile phoenix-cad-glb/1: metres, one mesh, flat normals) and with --stl as a binary STL file of the faces on its surface (millimetres) and with --export as the same surface in the format of the extension (STL, OBJ, 3MF, PLY or OFF, welded vertices, two triangles to a rectangle), never over a file that exists unless --overwrite is given; it exits with 0 when every node was built, with 1 when the verification did not pass (a node failed or depends on one that failed) and with 1 when it could not run
   eh3d-phoenix-cad history-graph PROJECT.phoenixproj [--lang CODE] [--config FILE]   the graph of dependencies of the history of a project as a file for Graphviz
-  eh3d-phoenix-cad history-measure PROJECT.phoenixproj [--text] [--min-wall LENGTH] [--section AXIS=POSITION] [--lang CODE] [--config FILE]   the volume, the surface, the centre of mass, the box, the thinnest wall and the shadow along each axis of the solid of the history, exact in whole nanometres, the tensor of inertia about the centre (floating point, density 1) and, with --section z=5, the area of the section by that plane (quantity,axis,value,unit, or lines in the language of --lang); with --min-wall it lists every wall thinner than the length (a bare number is in millimetres) and exits with 2 when there is one, with 1 when it could not run
-  eh3d-phoenix-cad script-run SCRIPT [--out PROJECT.phoenixproj] [--text] [--overwrite] [--lang CODE] --config FILE   runs a script of the embedded language (record 0015, docs/SCRIPT.md) in its sandbox and builds the history it writes (node,name,state,code,detail, or lines with --text); with --out the history is kept in a new project; the language is OFF unless the settings file has `[script]` `enabled = 1`, and nothing is read then; exit 2 when a node fails, 1 when the script is refused or could not run
+  eh3d-phoenix-cad history-measure PROJECT.phoenixproj [--text] [--min-wall LENGTH] [--section AXIS=POSITION] [--lang CODE] [--config FILE]   the volume, the surface, the centre of mass, the box, the thinnest wall and the shadow along each axis of the solid of the history, exact in whole nanometres, the tensor of inertia about the centre (floating point, density 1) and, with --section z=5, the area of the section by that plane (quantity,axis,value,unit, or lines in the language of --lang); with --min-wall it lists every wall thinner than the length (a bare number is in millimetres) and exits with 1 when there is one, with 1 when it could not run
+  eh3d-phoenix-cad script-run SCRIPT [--out PROJECT.phoenixproj] [--text] [--overwrite] [--lang CODE] --config FILE   runs a script of the embedded language (record 0015, docs/SCRIPT.md) in its sandbox and builds the history it writes (node,name,state,code,detail, or lines with --text); with --out the history is kept in a new project; the language is OFF unless the settings file has `[script]` `enabled = 1`, and nothing is read then; exit 1 when a node fails, 1 when the script is refused or could not run
   eh3d-phoenix-cad sketch-points [--start POINT] [--text] [--lang CODE] POINT...   places points typed as text one after another: 10,5 (from the origin), @3,-2 (from the last point), 20<45 (distance and angle from the origin) and @20<45 (from the last point); a number without a unit is in millimetres; prints point,x_nm,y_nm or lines in the language of --lang
-  eh3d-phoenix-cad drawing-check PROJECT.phoenixproj [--text] [--lang CODE] [--config FILE]   builds the history and the sketches of a project and works its drawing sheet out against them: the views of the solids (front, top, right and isometric, with the visible and the hidden edges), the dimensions tied to the nodes of the history and the elements of the sketches (a dimension whose node or element is gone is an orphan, PHOENIX-CAD-055), the balloons tied to the bill of materials of the history; it reports every view, dimension and balloon as comma separated values (record,name,state,code,detail) or, with --text, as lines in the language of --lang; it exits with 0 when the sheet agrees with the model, with 2 when the verification did not pass and with 1 when it could not run
-  eh3d-phoenix-cad drawing-export PROJECT.phoenixproj OUT.svg|OUT.pdf|OUT.dxf|OUT.csv [--format svg|pdf|dxf|bom] [--create] [--sheet NAME] [--portrait] [--scale auto|N:D] [--force] [--overwrite] [--lang CODE] [--config FILE]   writes the drawing sheet of a project as an SVG, PDF or DXF file, or its bill of materials as comma separated values, the same bytes for the same project; it writes nothing while the check does not pass (exit 2) unless --force is given, never over a file that exists unless --overwrite is given, and --create makes the four views of the result of the history when the project has no sheet
-  eh3d-phoenix-cad eh3d-info FILE.eh3d [--text] [--key PUBLIC.pub] [--lang CODE] [--config FILE]   the branches of a project file of the suite, the ones derived from a branch that has changed since, what its checks find and what is known about each signature: with the public key of --key or of suite.trusted_keys a signature is checked (valid, wrong or made by a key that is not trusted), without one it is only seen; exit 2 when the checks find anything or a signature is wrong
+  eh3d-phoenix-cad drawing-check PROJECT.phoenixproj [--text] [--lang CODE] [--config FILE]   builds the history and the sketches of a project and works its drawing sheet out against them: the views of the solids (front, top, right and isometric, with the visible and the hidden edges), the dimensions tied to the nodes of the history and the elements of the sketches (a dimension whose node or element is gone is an orphan, PHOENIX-CAD-055), the balloons tied to the bill of materials of the history; it reports every view, dimension and balloon as comma separated values (record,name,state,code,detail) or, with --text, as lines in the language of --lang; it exits with 0 when the sheet agrees with the model, with 1 when the verification did not pass and with 1 when it could not run
+  eh3d-phoenix-cad drawing-export PROJECT.phoenixproj OUT.svg|OUT.pdf|OUT.dxf|OUT.csv [--format svg|pdf|dxf|bom] [--create] [--sheet NAME] [--portrait] [--scale auto|N:D] [--force] [--overwrite] [--lang CODE] [--config FILE]   writes the drawing sheet of a project as an SVG, PDF or DXF file, or its bill of materials as comma separated values, the same bytes for the same project; it writes nothing while the check does not pass (exit 1) unless --force is given, never over a file that exists unless --overwrite is given, and --create makes the four views of the result of the history when the project has no sheet
+  eh3d-phoenix-cad eh3d-info FILE.eh3d [--text] [--key PUBLIC.pub] [--lang CODE] [--config FILE]   the branches of a project file of the suite, the ones derived from a branch that has changed since, what its checks find and what is known about each signature: with the public key of --key or of suite.trusted_keys a signature is checked (valid, wrong or made by a key that is not trusted), without one it is only seen; exit 1 when the checks find anything or a signature is wrong
   eh3d-phoenix-cad eh3d-save PROJECT FILE.eh3d [--time T] [--audit T] [--seal NAME] [--backup] [--lang CODE]   puts a project in the branch cad of the file of the suite (made when it is not there); the other branches keep their bytes
   eh3d-phoenix-cad eh3d-open FILE.eh3d --out PROJECT.phoenixproj [--overwrite] [--lang CODE]   writes the project of the branch cad to a file of its own
   eh3d-phoenix-cad eh3d-new FILE.eh3d [--gap L] [--headroom L] [--post-height L] [--screw M3] [--kind insert|self-tapping] [--overwrite] [--time T] [--lang CODE] [--config FILE]   makes the box round the board of the branch pcb with a post under every mounting hole (what is not given comes from the section [suite] of the settings)
-  eh3d-phoenix-cad eh3d-board FILE.eh3d [--time T] [--lang CODE] [--config FILE]   takes the board of the branch pcb as it is now, moves the posts with their holes and says what changed; exit 2 when something could not be followed
-  eh3d-phoenix-cad eh3d-check FILE.eh3d [--clearance L] [--lang CODE] [--config FILE]   whether the board changed since the box took it and every part of it has room; exit 2 when not
+  eh3d-phoenix-cad eh3d-board FILE.eh3d [--time T] [--lang CODE] [--config FILE]   takes the board of the branch pcb as it is now, moves the posts with their holes and says what changed; exit 1 when something could not be followed
+  eh3d-phoenix-cad eh3d-check FILE.eh3d [--clearance L] [--lang CODE] [--config FILE]   whether the board changed since the box took it and every part of it has room; exit 1 when not
   eh3d-phoenix-cad eh3d-openings FILE.eh3d [--clearance L] [--apply] [--time T] [--lang CODE] [--config FILE]   the openings that the connectors of the board need in the walls, written into the box with --apply
   eh3d-phoenix-cad eh3d-publish FILE.eh3d [--sheet-width L] [--gap L] [--time T] [--lang CODE] [--config FILE]   hands the box to the other programs: the STL, the flat faces and the posts in cad, the report and the bill in docs/cad
   eh3d-phoenix-cad eh3d-import FILE.eh3d OTHER.stl|obj|3mf|step|ply|off|dxf [--time T] [--lang CODE]   keeps a file of another program in cad/origin with the report of what was read
   eh3d-phoenix-cad eh3d-meta FILE.eh3d [--title TEXT] [--description TEXT] [--time T] --lang CODE   the title and the description of the project in a language
   eh3d-phoenix-cad eh3d-sign FILE.eh3d --key SECRET_KEY [--branch NAMES] [--project] [--password-stdin] [--replace-signature] [--lang CODE]   signs with Ed25519 the branch cad (or the branches named, comma separated) and with --project the whole project as it is now; with --project and no --branch only the project; nothing is written when something cannot be signed; the key is only read; the password of a protected key is the first line of the standard input with --password-stdin, and a signature of another key is replaced only with --replace-signature
   eh3d-phoenix-cad eh3d-keygen --out SECRET_KEY [--password-stdin] [--lang CODE]   makes a new signing key: the secret file (never over a file that exists, readable by its owner only) and SECRET_KEY.pub, which is what those who check need; with --password-stdin the secret key is under the password of the first line of the standard input (at least 12 characters), otherwise it has none
-  eh3d-phoenix-cad select PROJECT SELECTOR [--lang CODE]   the stable names that a selector picks (>Z, |X, #Y, edges|Z, holes@>Z[d<3mm]); exit 2 when it picks nothing
-  eh3d-phoenix-cad params PROJECT [--limits FILE] [--text] [--lang CODE]   the parameters of the box, their definitions and the ones outside their limits; exit 2 when there are any
+  eh3d-phoenix-cad select PROJECT SELECTOR [--lang CODE]   the stable names that a selector picks (>Z, |X, #Y, edges|Z, holes@>Z[d<3mm]); exit 1 when it picks nothing
+  eh3d-phoenix-cad params PROJECT [--limits FILE] [--text] [--lang CODE]   the parameters of the box, their definitions and the ones outside their limits; exit 1 when there are any
   eh3d-phoenix-cad panels PROJECT OUT.dxf|OUT.svg [--sheet-width L] [--gap L] [--overwrite] [--lang CODE]   the six faces as flat templates with their holes, packed on a sheet
   eh3d-phoenix-cad config                                                         every setting of the library, of the window, of the sketch, of the history and of the drawing sheets with its default value, as a file for --config
 
@@ -1925,7 +1925,7 @@ fn main() -> ExitCode {
             || eh3d_phoenix_cad::suite_cli::COMMANDS.contains(&c.as_str())
             || eh3d_phoenix_cad::sketchcheck::COMMANDS.contains(&c.as_str())
     }) {
-        // a check that does not pass exits with 2; a command that could not run exits with 1
+        // a check that does not pass exits with 1, as a command that could not run; a wrong use exits with 2
         let ran = if eh3d_phoenix_cad::plans_cli::COMMANDS.contains(&command.as_str()) {
             eh3d_phoenix_cad::plans_cli::run(command, &args[1..])
         } else if eh3d_phoenix_cad::suite_cli::COMMANDS.contains(&command.as_str()) {
@@ -1941,12 +1941,12 @@ fn main() -> ExitCode {
                 if ok {
                     ExitCode::SUCCESS
                 } else {
-                    ExitCode::from(2)
+                    ExitCode::from(1)
                 }
             }
             Err(e) => {
                 eprintln!("error: {e}");
-                ExitCode::from(1)
+                ExitCode::from(exit_code(&e))
             }
         };
     }
@@ -1955,7 +1955,33 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::from(1),
         Err(e) => {
             eprintln!("error: {e}");
-            ExitCode::from(1)
+            ExitCode::from(exit_code(&e))
         }
+    }
+}
+
+/// The exit code of the convention of the suite for an error: 2 when the command line was used wrongly (an unknown command, option or language, a value that does
+/// not make sense or something a command needs that is missing) and 1 for a failure of the work (a file that cannot be read or written, a script that is refused).
+fn exit_code(message: &str) -> u8 {
+    const USAGE: [&str; 14] = [
+        "unknown ",
+        "(see help)",
+        "unexpected argument",
+        " needs ",
+        "is not a number",
+        " must be ",
+        "given twice",
+        "is not a material",
+        "is not a text of",
+        "not a whole number",
+        "not nm, um, mm",
+        "one to three letters",
+        "PHOENIX-CAD-007",
+        "is not a unit",
+    ];
+    if USAGE.iter().any(|m| message.contains(m)) {
+        2
+    } else {
+        1
     }
 }

@@ -129,7 +129,7 @@ fn the_bolt_circle_and_the_measures_print_what_the_drill_and_the_person_read() {
     );
     let (_, text, _) = run(&["measure", "angle", "1:0:0", "0:0:0", "0:1:0"]);
     assert_eq!(text, "Angle 90.000 degrees\n");
-    assert_eq!(run(&["measure", "angle", "1:0:0"]).0, 1);
+    assert_eq!(run(&["measure", "angle", "1:0:0"]).0, 2);
 }
 
 #[test]

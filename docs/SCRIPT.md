@@ -41,7 +41,7 @@ The words `param`, `tip`, `suppress`, `repeat`, `end` and `as` belong to the lan
 
 `script-run SCRIPT [--out PROJECT] [--text] [--overwrite] [--config FILE] [--lang CODE]` runs the script, builds the history and prints one row for each node (or a summary with `--text`). With `--out` the history is written as a project file that the other commands read (`history-check`, `history --stl`...); a file that is there is kept unless `--overwrite` is given.
 
-The exit code follows the other commands of the history: 0 when every node is built, 2 when the history is written but a node fails, 1 when the command could not run (the language is off, the script is not valid, a limit).
+The exit code follows the codes of the suite: 0 when every node is built, 1 when the history is written but a node fails or when the command could not run (the language is off, the script is not valid, a limit), 2 when the command line was used wrongly (an unknown option, or something the command needs that is missing).
 
 The text of the messages is in the eight languages (written without a native review). In the window the form is in the family History.
 

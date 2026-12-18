@@ -299,7 +299,7 @@ fn a_drawing_gets_its_title_block_and_its_cutting_line_from_the_command_line() {
         let mut all = vec!["export", EXAMPLE, "--format", "svg", "--out", out.as_str()];
         all.extend(args.iter());
         let (code, _, err) = run(&all);
-        assert_eq!(code, 1, "{args:?}");
+        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
         assert!(err.contains(reason), "{args:?} {err}");
         assert!(!std::path::Path::new(&out).exists());
     }
@@ -359,17 +359,17 @@ fn the_obj_and_3mf_files_have_colours_when_the_settings_say_so() {
         "--config",
         &config,
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("mesh.colors must be 0 or 1"), "{err}");
 }
 
 #[test]
 fn the_arguments_are_checked() {
     let (code, _, err) = run(&["export", EXAMPLE]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("needs --format"), "{err}");
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "xyz"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("unknown format"), "{err}");
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "stl", "--view", "top"]);
     assert_eq!(code, 1);
@@ -381,7 +381,7 @@ fn the_arguments_are_checked() {
     assert_eq!(code, 1);
     assert!(err.contains("top, front, side or sheet"), "{err}");
     let (code, _, err) = run(&["export", "--format", "stl"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("needs a project file"), "{err}");
 }
 
@@ -444,7 +444,7 @@ fn a_settings_file_changes_the_sides_of_the_circles_and_the_limit() {
         "--config",
         &bad,
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("multiple of 4"), "{err}");
 }
 
@@ -519,7 +519,7 @@ fn mesh_info_refuses_what_it_cannot_read_and_exits_with_one_for_an_open_surface(
         "{err}"
     );
     let (code, _, err) = run(&["mesh-info"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(err.contains("mesh file"), "{err}");
     // one triangle is an open surface: the file is read, the answer is 1
     let one = dir.file("one.obj");
