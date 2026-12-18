@@ -181,9 +181,7 @@ pub fn round_edge(
         .collect();
     let inside = meshbool::contains_each(solid, &probes);
     if inside.iter().filter(|&&x| x).count() != 1 {
-        return Err(
-            "the edge is not the convex edge of two flat faces square to each other".to_owned(),
-        );
+        return Err(NOT_SQUARE.to_owned());
     }
     let (su, sv) = signs[inside.iter().position(|&x| x).unwrap_or(0)];
     // the tool: a bar over the corner square, less the cylinder of the fillet
@@ -205,6 +203,212 @@ pub fn round_edge(
             lo - 2.0 * r,
             hi + 2.0 * r,
         ),
+        axis,
+    );
+    let tool = meshbool::boolean(&bar, &cylinder, Op::Difference, max_triangles)?;
+    if tool.mesh.triangles.is_empty() || !tool.closed {
+        return Err("the tool that takes the corner off could not be made as a solid".to_owned());
+    }
+    let out = meshbool::boolean(solid, &tool.mesh, Op::Difference, max_triangles)?;
+    Ok(Rounded {
+        mesh: out.mesh,
+        closed: out.closed,
+        axis,
+    })
+}
+
+/// The text of the refusal when an edge is not the corner of two flat faces square to each other.
+const NOT_SQUARE: &str = "the edge is not the convex edge of two flat faces square to each other";
+
+/// A prism along the third local axis whose base is a convex polygon given counter-clockwise, turned outwards.
+fn convex_prism(points: &[[f64; 2]], k0: f64, k1: f64) -> (Vec<P3>, Vec<[u32; 3]>) {
+    let n = points.len();
+    let mut vertices = Vec::with_capacity(2 * n);
+    for k in [k0, k1] {
+        for p in points {
+            vertices.push([p[0], p[1], k]);
+        }
+    }
+    let top = n as u32;
+    let mut triangles = Vec::new();
+    for i in 0..n as u32 {
+        let j = (i + 1) % n as u32;
+        triangles.push([i, j, top + j]);
+        triangles.push([i, top + j, top + i]);
+    }
+    for i in 1..n as u32 - 1 {
+        triangles.push([0, i + 1, i]);
+        triangles.push([top, top + i, top + i + 1]);
+    }
+    (vertices, triangles)
+}
+
+/// A prism along `axis` over a convex polygon given in the plane across it (the two axes in the order of the cyclic turn), as a solid of triangles turned
+/// outwards whichever way round the corners are given.
+pub fn prism_over(points: &[[f64; 2]], axis: usize, k0: f64, k1: f64) -> Mesh {
+    let mut p = points.to_vec();
+    let twice: f64 = (0..p.len())
+        .map(|i| {
+            let q = p[(i + 1) % p.len()];
+            p[i][0] * q[1] - q[0] * p[i][1]
+        })
+        .sum();
+    if twice < 0.0 {
+        p.reverse();
+    }
+    placed(convex_prism(&p, k0, k1), axis)
+}
+
+/// Rounds the straight edge from `a` to `b` (millimetres) with a cylinder of `radius_mm` tangent to both faces, whatever angle the two flat faces make
+/// (from 20 to 160 degrees between them, on the material side; at 90 degrees it is [`round_edge`]).
+///
+/// The edge must run along an axis and both faces must be flat and parallel to it, the convex edge of the solid. The faces are found from the triangles that
+/// have a side on the edge: exactly two directions of their normals are accepted. The radius must fit in the faces (the points where the cylinder touches
+/// them must lie on them). The tool that takes the corner off is the kite from the centre of the cylinder out through both points of contact, made wider than
+/// the faces, less the cylinder; the result is the difference of the solid and the tool, closed or said not to be.
+pub fn round_edge_any(
+    solid: &Mesh,
+    a: P3,
+    b: P3,
+    radius_mm: f64,
+    segments: u32,
+    max_triangles: usize,
+) -> Result<Rounded, String> {
+    let differs: Vec<usize> = (0..3).filter(|&k| (a[k] - b[k]).abs() > 1.0e-6).collect();
+    let [axis] = differs.as_slice() else {
+        return Err("the edge must be a straight line along x, y or z".to_owned());
+    };
+    let axis = *axis;
+    let (iu, iv) = across(axis);
+    let (lo, hi) = (a[axis].min(b[axis]) * NM, a[axis].max(b[axis]) * NM);
+    let e = [a[iu] * NM, a[iv] * NM];
+    let r = radius_mm * NM;
+    // the faces: the triangles with two corners on the line of the edge, and the directions of their normals
+    let near = |p: P3| (p[iu] - e[0]).hypot(p[iv] - e[1]) < 1.0e3;
+    let mut normals: Vec<[f64; 2]> = Vec::new();
+    for t in &solid.triangles {
+        let c = solid.corners(t);
+        let on = c.iter().filter(|p| near(**p)).count();
+        if on < 2
+            || c.iter()
+                .all(|p| p[axis] < lo - 1.0e3 || p[axis] > hi + 1.0e3)
+        {
+            continue;
+        }
+        let n = solid.normal(t);
+        let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if len < 1.0e-12 || (n[axis] / len).abs() > 1.0e-6 {
+            continue;
+        }
+        let dir = [n[iu] / len, n[iv] / len];
+        let k = match normals
+            .iter()
+            .position(|m| (m[0] - dir[0]).abs() < 1.0e-6 && (m[1] - dir[1]).abs() < 1.0e-6)
+        {
+            Some(k) => k,
+            None => {
+                normals.push(dir);
+                normals.len() - 1
+            }
+        };
+        let _ = k;
+    }
+    let [n1, n2] = normals.as_slice() else {
+        return Err(NOT_SQUARE.to_owned());
+    };
+    let (n1, n2) = (*n1, *n2);
+    let dotn = n1[0] * n2[0] + n1[1] * n2[1];
+    // two faces on planes across two axes, square to each other: the corner of a box
+    let on_axis = |n: [f64; 2]| n[0].abs() < 1.0e-9 || n[1].abs() < 1.0e-9;
+    if on_axis(n1) && on_axis(n2) && dotn.abs() < 1.0e-9 {
+        return round_edge(solid, a, b, radius_mm, segments, max_triangles);
+    }
+    let sum = [n1[0] + n2[0], n1[1] + n2[1]];
+    let sum_len = sum[0].hypot(sum[1]);
+    if sum_len < 1.0e-6 || (n1[0] * n2[1] - n1[1] * n2[0]).abs() < 1.0e-6 {
+        return Err("the two faces of the edge are parallel".to_owned());
+    }
+    let bis = [sum[0] / sum_len, sum[1] / sum_len];
+    // convex: the material lies on the inner side of the bisector and not on the outer one
+    let eps = (0.25 * r).max(1.0e3);
+    let mid = (lo + hi) / 2.0;
+    let probe = |s: f64| {
+        let mut p = [0.0; 3];
+        p[iu] = e[0] + s * eps * bis[0];
+        p[iv] = e[1] + s * eps * bis[1];
+        p[axis] = mid;
+        p
+    };
+    let inside = meshbool::contains_each(solid, &[probe(-1.0), probe(1.0)]);
+    if inside != [true, false] {
+        return Err(NOT_SQUARE.to_owned());
+    }
+    // the angle of the material at the edge
+    let alpha = std::f64::consts::PI - dotn.clamp(-1.0, 1.0).acos();
+    let limits = 20.0f64.to_radians()..=160.0f64.to_radians();
+    if !limits.contains(&alpha) {
+        return Err("the faces of the edge make an angle outside 20 to 160 degrees".to_owned());
+    }
+    // the way along each face from the edge, into the solid
+    let along = |n: [f64; 2], other: [f64; 2]| {
+        let d = [-n[1], n[0]];
+        if d[0] * other[0] + d[1] * other[1] < 0.0 {
+            d
+        } else {
+            [-d[0], -d[1]]
+        }
+    };
+    let (d1, d2) = (along(n1, n2), along(n2, n1));
+    let contact = r / (alpha / 2.0).tan();
+    // the contact points must lie on the faces: some vertex of the faces reaches at least as far
+    let reach_of = |n: [f64; 2], d: [f64; 2]| -> f64 {
+        let mut best = 0.0f64;
+        for t in &solid.triangles {
+            let c = solid.corners(t);
+            if c.iter().filter(|p| near(**p)).count() < 2 {
+                continue;
+            }
+            let m = solid.normal(t);
+            let len = m.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if len < 1.0e-12 {
+                continue;
+            }
+            let dir = [m[iu] / len, m[iv] / len];
+            if (dir[0] - n[0]).abs() > 1.0e-6 || (dir[1] - n[1]).abs() > 1.0e-6 {
+                continue;
+            }
+            for p in c {
+                best = best.max((p[iu] - e[0]) * d[0] + (p[iv] - e[1]) * d[1]);
+            }
+        }
+        best
+    };
+    if reach_of(n1, d1) < contact || reach_of(n2, d2) < contact {
+        return Err("the radius does not fit in the faces of the edge".to_owned());
+    }
+    let centre_at = r / (alpha / 2.0).sin();
+    let inward = [d1[0] + d2[0], d1[1] + d2[1]];
+    let il = inward[0].hypot(inward[1]);
+    let c = [
+        e[0] + inward[0] / il * centre_at,
+        e[1] + inward[1] / il * centre_at,
+    ];
+    let t1 = [e[0] + d1[0] * contact, e[1] + d1[1] * contact];
+    let t2 = [e[0] + d2[0] * contact, e[1] + d2[1] * contact];
+    let over = 0.5 * r;
+    let x = [
+        e[0] + over * sum[0] / (1.0 + dotn),
+        e[1] + over * sum[1] / (1.0 + dotn),
+    ];
+    let kite = [
+        c,
+        [t1[0] + over * n1[0], t1[1] + over * n1[1]],
+        x,
+        [t2[0] + over * n2[0], t2[1] + over * n2[1]],
+    ];
+    let bar = prism_over(&kite, axis, lo - r, hi + r);
+    let cylinder = placed(
+        polygon_prism(c, r, segments as usize, lo - 2.0 * r, hi + 2.0 * r),
         axis,
     );
     let tool = meshbool::boolean(&bar, &cylinder, Op::Difference, max_triangles)?;
@@ -312,5 +516,66 @@ mod tests {
             400_000
         )
         .is_err());
+    }
+
+    /// A prism 10 mm tall over the parallelogram with a 45 degree corner at the origin and a 135 degree one at (10, 0), in mm.
+    fn slanted() -> Mesh {
+        let h = 10.0 / 2.0f64.sqrt();
+        let pts = [[0.0, 0.0], [10.0, 0.0], [10.0 + h, h], [h, h]].map(|p| [p[0] * NM, p[1] * NM]);
+        prism_over(&pts, 2, 0.0, 10.0 * NM)
+    }
+
+    /// The area a cylinder of radius `r` takes from a corner of `alpha` degrees, in square millimetres: the kite less the sector.
+    fn corner_area(r: f64, alpha: f64) -> f64 {
+        let a = alpha.to_radians();
+        r * r * (1.0 / (a / 2.0).tan() - (std::f64::consts::PI - a) / 2.0)
+    }
+
+    #[test]
+    fn an_edge_that_is_not_square_is_rounded_with_the_cylinder_tangent_to_both_faces() {
+        let m = slanted();
+        let whole = mm3(&m);
+        let h = 10.0 / 2.0f64.sqrt();
+        assert!((whole - 10.0 * h * 10.0).abs() < 1.0e-6, "{whole}");
+        for (edge, alpha, r) in [
+            ([0.0, 0.0], 45.0, 1.0),
+            ([10.0, 0.0], 135.0, 2.0),
+            ([0.0, 0.0], 45.0, 2.0),
+        ] {
+            let out = round_edge_any(
+                &m,
+                [edge[0], edge[1], 0.0],
+                [edge[0], edge[1], 10.0],
+                r,
+                256,
+                400_000,
+            )
+            .unwrap_or_else(|e| panic!("{edge:?}: {e}"));
+            assert!(out.closed && out.axis == 2);
+            let want = whole - corner_area(r, alpha) * 10.0;
+            let got = mm3(&out.mesh);
+            assert!(
+                (got - want).abs() / want < 0.003,
+                "{edge:?} {alpha}: {got} {want}"
+            );
+        }
+        // the 90 degree corners of a cube go the way they always went
+        let c = cube(10.0);
+        let any =
+            round_edge_any(&c, [10.0, 10.0, 0.0], [10.0, 10.0, 10.0], 2.0, 64, 400_000).unwrap();
+        let old = round_edge(&c, [10.0, 10.0, 0.0], [10.0, 10.0, 10.0], 2.0, 64, 400_000).unwrap();
+        assert_eq!(any, old);
+    }
+
+    #[test]
+    fn an_edge_that_is_not_a_corner_of_two_flat_faces_is_refused() {
+        let m = slanted();
+        // a radius that does not reach the contact points (the faces are 10 mm long: the tangent length at 45 degrees is r / tan 22.5)
+        let big = round_edge_any(&m, [0.0, 0.0, 0.0], [0.0, 0.0, 10.0], 5.0, 64, 400_000);
+        assert!(big.unwrap_err().contains("does not fit"));
+        // the middle of a face is no edge
+        assert!(round_edge_any(&m, [5.0, 0.0, 0.0], [5.0, 0.0, 10.0], 1.0, 64, 400_000).is_err());
+        // an edge that does not run along an axis
+        assert!(round_edge_any(&m, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 1.0, 64, 400_000).is_err());
     }
 }

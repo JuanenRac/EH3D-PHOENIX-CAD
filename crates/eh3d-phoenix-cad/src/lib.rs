@@ -106,6 +106,7 @@ pub mod brokensection;
 pub mod browse;
 pub mod catalog;
 pub mod changes;
+pub mod cjkfont;
 pub mod clearance;
 pub mod compare;
 pub mod config;

@@ -105,8 +105,14 @@ pub fn part_nodes(
             continue;
         }
         match op {
-            Op::Box | Op::Intersection => add(&mut out)?,
-            Op::Move | Op::Difference | Op::Rotate | Op::Grow | Op::Shrink | Op::Shell => {
+            Op::Box | Op::Thread | Op::Intersection => add(&mut out)?,
+            Op::Move
+            | Op::Difference
+            | Op::Rotate
+            | Op::Turn
+            | Op::Grow
+            | Op::Shrink
+            | Op::Shell => {
                 if let Some(first) = inputs.first() {
                     stack.push((*first, mult));
                 }

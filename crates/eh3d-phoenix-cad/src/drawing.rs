@@ -1626,6 +1626,18 @@ impl Drawing {
         title: Option<(&TitleBlockSettings, &str, Lang)>,
         document_title: &str,
     ) -> Vec<u8> {
+        self.to_pdf_in(settings, title, document_title, Lang::En)
+    }
+
+    /// [`Drawing::to_pdf_with`] for a sheet in `lang`: in Japanese and in Chinese the words that Helvetica cannot write are set in the font of that
+    /// language, cut down to the glyphs of the page and embedded in the file; in the other languages the file is the same as `to_pdf_with` gives.
+    pub fn to_pdf_in(
+        &self,
+        settings: &DrawingSettings,
+        title: Option<(&TitleBlockSettings, &str, Lang)>,
+        document_title: &str,
+        lang: Lang,
+    ) -> Vec<u8> {
         let PageLayout {
             lo,
             hi,
@@ -1642,7 +1654,8 @@ impl Drawing {
         let text_size = 3.2 / scale;
         let px = |x: f64| x - lo.0 + margin + off_x;
         let py = |y: f64| hi.1 - y + margin + off_y;
-        let mut c = Canvas::new(width, height, scale * POINTS_PER_MM);
+        let mut c = Canvas::new(width, height, scale * POINTS_PER_MM)
+            .with_face(crate::cjkfont::Face::of(lang));
         for layer in [
             Layer::Outline,
             Layer::Holes,

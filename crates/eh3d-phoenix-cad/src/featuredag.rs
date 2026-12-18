@@ -55,6 +55,8 @@ use crate::config::{Config, Settings};
 use crate::enclosure::Id;
 use crate::expr::{parse, Constants, ExprLimits, Names, Value};
 use crate::graph::{fnv64, Cache, Graph, NodeState};
+use crate::mesh::Mesh;
+use crate::meshbool;
 use crate::messages;
 use crate::plans::model::valid_attr;
 use crate::plans::settings::SheetSettings;
@@ -196,11 +198,20 @@ pub enum Op {
     Shrink,
     /// The first input hollowed to a wall of the length `by`.
     Shell,
+    /// The first input turned by the angle `angle` about the line parallel to `axis` through
+    /// `cx cy cz`. A multiple of 90 degrees keeps the boxes aligned (as `rotate` does); any other
+    /// angle gives a solid of triangles, and a union, a difference or an intersection that takes
+    /// one is worked out with the booleans of triangles of [`crate::meshbool`].
+    Turn,
+    /// A rod with an external thread (see [`crate::thread`]): `x y z` is the centre of its first end, `axis` the axis it runs along, `diameter` the
+    /// diameter of the crests, `pitch` the distance from one crest to the next and `length` the length (rounded to a whole number of rows). It is a solid
+    /// of triangles: put in a union it is a bolt, taken from a block with a difference it is an internal thread.
+    Thread,
 }
 
 impl Op {
     /// Every operation.
-    pub const ALL: [Op; 11] = [
+    pub const ALL: [Op; 13] = [
         Op::Box,
         Op::Move,
         Op::Array,
@@ -212,6 +223,8 @@ impl Op {
         Op::Grow,
         Op::Shrink,
         Op::Shell,
+        Op::Turn,
+        Op::Thread,
     ];
 
     /// The name written in the file.
@@ -228,6 +241,8 @@ impl Op {
             Op::Grow => "grow",
             Op::Shrink => "shrink",
             Op::Shell => "shell",
+            Op::Turn => "turn",
+            Op::Thread => "thread",
         }
     }
 
@@ -239,8 +254,15 @@ impl Op {
     /// The inputs the operation takes.
     pub fn inputs(self) -> usize {
         match self {
-            Op::Box => 0,
-            Op::Move | Op::Array | Op::Mirror | Op::Rotate | Op::Grow | Op::Shrink | Op::Shell => 1,
+            Op::Box | Op::Thread => 0,
+            Op::Move
+            | Op::Array
+            | Op::Mirror
+            | Op::Rotate
+            | Op::Grow
+            | Op::Shrink
+            | Op::Shell
+            | Op::Turn => 1,
             Op::Union | Op::Difference | Op::Intersection => 2,
         }
     }
@@ -253,6 +275,8 @@ impl Op {
             Op::Array => &["count", "dx", "dy", "dz"],
             Op::Mirror => &["axis", "at"],
             Op::Rotate => &["axis", "quarters", "cx", "cy", "cz"],
+            Op::Turn => &["axis", "angle", "cx", "cy", "cz"],
+            Op::Thread => &["axis", "x", "y", "z", "diameter", "pitch", "length"],
             Op::Grow | Op::Shrink | Op::Shell => &["by"],
             Op::Union | Op::Difference | Op::Intersection => &[],
         }
@@ -303,6 +327,99 @@ pub enum Product {
     Value(Value),
     /// The solid of a feature.
     Solid(Solid),
+    /// The solid of triangles of a feature that was turned by an angle that is not a multiple of
+    /// 90 degrees, or that was worked out from one.
+    Skew(Skew),
+}
+
+/// A closed surface of triangles, in nanometres: what a history holds once a box lies askew.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skew(pub Mesh);
+
+// the coordinates are finite numbers, so the comparison is a total one
+impl Eq for Skew {}
+
+/// What a feature takes in: boxes aligned with the axes or triangles.
+enum Shape {
+    Boxes(Solid),
+    Tri(Mesh),
+}
+
+/// The most triangles a boolean of triangles may give in a history.
+fn tri_budget(limits: &Limits) -> usize {
+    limits
+        .max_prisms
+        .saturating_mul(12)
+        .min(meshbool::DEFAULT_MAX_TRIANGLES)
+}
+
+/// The surface of a solid of boxes as triangles (empty for an empty solid).
+fn boxes_mesh(solid: &Solid, limits: &Limits) -> Result<Mesh, CadError> {
+    if solid.is_empty() {
+        return Ok(Mesh::default());
+    }
+    crate::stlsolid::solid_to_mesh(solid, tri_budget(limits) as u32, limits)
+}
+
+fn shape_mesh(shape: Shape, limits: &Limits) -> Result<Mesh, CadError> {
+    match shape {
+        Shape::Boxes(s) => boxes_mesh(&s, limits),
+        Shape::Tri(m) => Ok(m),
+    }
+}
+
+/// A boolean of two closed surfaces; the result must be closed or the operation fails.
+fn tri_bool(a: &Mesh, b: &Mesh, op: meshbool::Op, budget: usize) -> Result<Mesh, CadError> {
+    let (ea, eb) = (a.triangles.is_empty(), b.triangles.is_empty());
+    match (op, ea, eb) {
+        (meshbool::Op::Union, true, _) => return Ok(b.clone()),
+        (meshbool::Op::Union | meshbool::Op::Difference, _, true) => return Ok(a.clone()),
+        (_, true, _) | (_, _, true) => return Ok(Mesh::default()),
+        _ => {}
+    }
+    // an operation whose result is not closed (two surfaces that meet at one of the rare angles where the cuts fall on a corner to within the rounding
+    // of the numbers) is tried again with the second solid moved by a few hundredths of a nanometre: the result is the same to within that distance
+    let mut last =
+        "the result of the operation between solids of triangles is not a closed surface"
+            .to_owned();
+    for attempt in 0..5u32 {
+        let by = f64::from(attempt) * 0.073_1;
+        let moved;
+        let second = if attempt == 0 {
+            b
+        } else {
+            moved = b.mapped(|p| [p[0] + by, p[1] + by * 1.7, p[2] + by * 0.6]);
+            &moved
+        };
+        match meshbool::boolean(a, second, op, budget) {
+            Ok(out) if out.closed => return Ok(out.mesh),
+            Ok(_) => {}
+            Err(e) => last = e,
+        }
+    }
+    Err(CadError::FeatureFailed(last))
+}
+
+/// The surface turned `nd` nano-degrees counter-clockwise about the line parallel to `axis`
+/// through `centre` (nanometres).
+fn turn_mesh(m: &Mesh, axis: usize, nd: i64, centre: [f64; 3]) -> Mesh {
+    let quarter = nd.rem_euclid(360_000_000_000);
+    // the multiples of a quarter turn use exact numbers
+    let (sin, cos) = match quarter {
+        0 => (0.0, 1.0),
+        90_000_000_000 => (1.0, 0.0),
+        180_000_000_000 => (0.0, -1.0),
+        270_000_000_000 => (-1.0, 0.0),
+        _ => (nd as f64 / 1.0e9).to_radians().sin_cos(),
+    };
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    m.mapped(|p| {
+        let (du, dv) = (p[u] - centre[u], p[v] - centre[v]);
+        let mut q = p;
+        q[u] = centre[u] + du * cos - dv * sin;
+        q[v] = centre[v] + du * sin + dv * cos;
+        q
+    })
 }
 
 /// What happened to a node in a rebuild.
@@ -1084,8 +1201,13 @@ impl FeatureDag {
     /// The solid of the tip in the last rebuild, or, when no tip is chosen, of the only feature
     /// that no other one takes.
     pub fn result(&self) -> Option<&Solid> {
+        self.result_id().and_then(|id| self.solid(id))
+    }
+
+    /// The node whose result `result` gives: the tip, or the only feature no other one takes.
+    pub fn result_id(&self) -> Option<Id> {
         if let Some(t) = self.tip {
-            return self.solid(t);
+            return Some(t);
         }
         let used: BTreeSet<Id> = self
             .nodes
@@ -1100,8 +1222,32 @@ impl FeatureDag {
             .values()
             .filter(|n| matches!(n.kind, Kind::Feature { .. }) && !used.contains(&n.id));
         match (sinks.next(), sinks.next()) {
-            (Some(only), None) => self.solid(only.id),
+            (Some(only), None) => Some(only.id),
             _ => None,
+        }
+    }
+
+    /// The solid of triangles a feature gave in the last rebuild (one that was turned askew or
+    /// worked out from one).
+    pub fn skew(&self, id: Id) -> Option<&Mesh> {
+        match self.cache.get(&id).map(|c| &c.value) {
+            Some(Product::Skew(k)) => Some(&k.0),
+            _ => None,
+        }
+    }
+
+    /// The surface of the result as triangles, whatever kind of solid it is: the boxes of an
+    /// aligned solid or the triangles of a skew one. `None` when there is no result.
+    pub fn result_mesh(&self) -> Result<Option<Mesh>, CadError> {
+        let Some(id) = self.result_id() else {
+            return Ok(None);
+        };
+        if let Some(m) = self.skew(id) {
+            return Ok(Some(m.clone()));
+        }
+        match self.solid(id) {
+            Some(s) => boxes_mesh(s, &self.settings.limits()).map(Some),
+            None => Ok(None),
         }
     }
 
@@ -1383,6 +1529,11 @@ fn compute(
                 })?;
                 match by_id.get(id) {
                     Some(Product::Solid(s)) => Ok(s.clone()),
+                    Some(Product::Skew(_)) => Err(CadError::FeatureFailed(format!(
+                        "{}: the input {} is a solid of triangles and this operation takes boxes aligned with the axes",
+                        node.name,
+                        nodes.get(id).map_or("", |n| n.name.as_str())
+                    ))),
                     _ => Err(CadError::FeatureFailed(format!(
                         "{}: the input {} has no solid",
                         node.name,
@@ -1390,13 +1541,23 @@ fn compute(
                     ))),
                 }
             };
+            // what an input gave, boxes or triangles
+            let shape_of = |i: usize| -> Result<Shape, CadError> {
+                match inputs.get(i).and_then(|id| by_id.get(id)) {
+                    Some(Product::Skew(k)) => Ok(Shape::Tri(k.0.clone())),
+                    _ => solid_of(i).map(Shape::Boxes),
+                }
+            };
             if *suppressed {
                 let passed = if inputs.is_empty() {
-                    Solid::empty()
+                    Shape::Boxes(Solid::empty())
                 } else {
-                    solid_of(0).map_err(fail)?
+                    shape_of(0).map_err(fail)?
                 };
-                return Ok(Product::Solid(passed));
+                return Ok(match passed {
+                    Shape::Boxes(s) => Product::Solid(s),
+                    Shape::Tri(m) => Product::Skew(Skew(m)),
+                });
             }
             let length = |key: &str| -> Result<Length, CadError> {
                 let text = params.get(key).ok_or_else(|| {
@@ -1419,15 +1580,31 @@ fn compute(
                     ))),
                 }
             };
-            let solid: Result<Solid, CadError> = (|| match op {
+            let budget = tri_budget(limits);
+            let vector = |key: [&str; 3]| -> Result<[Length; 3], CadError> {
+                Ok([length(key[0])?, length(key[1])?, length(key[2])?])
+            };
+            let nm_f = |l: [Length; 3]| [l[0].get() as f64, l[1].get() as f64, l[2].get() as f64];
+            let solid: Result<Shape, CadError> = (|| match op {
                 Op::Box => {
                     let p = Prism::new(
                         [length("x")?, length("y")?, length("z")?],
                         [length("sx")?, length("sy")?, length("sz")?],
                     )?;
-                    Ok(Solid::from_prism(p))
+                    Ok(Shape::Boxes(Solid::from_prism(p)))
                 }
-                Op::Move => solid_of(0)?.translate([length("dx")?, length("dy")?, length("dz")?]),
+                Op::Move => {
+                    let by = vector(["dx", "dy", "dz"])?;
+                    match shape_of(0)? {
+                        Shape::Boxes(s) => s.translate(by).map(Shape::Boxes),
+                        Shape::Tri(m) => {
+                            let d = nm_f(by);
+                            Ok(Shape::Tri(
+                                m.mapped(|p| [p[0] + d[0], p[1] + d[1], p[2] + d[2]]),
+                            ))
+                        }
+                    }
+                }
                 Op::Array => {
                     let n = match eval(params.get("count").map_or("1", String::as_str))? {
                         Value::Number(r) if r.is_integer() => r.numer(),
@@ -1445,9 +1622,7 @@ fn compute(
                         )));
                     }
                     let step = [length("dx")?, length("dy")?, length("dz")?];
-                    let base = solid_of(0)?;
-                    let mut all = base.clone();
-                    for k in 1..n {
+                    let shifts = |k: i128| -> Result<[Length; 3], CadError> {
                         let mut by = [Length::ZERO; 3];
                         for i in 0..3 {
                             let nm = step[i].get().checked_mul(k as i64).ok_or_else(|| {
@@ -1458,36 +1633,121 @@ fn compute(
                             })?;
                             by[i] = Length::new(nm)?;
                         }
-                        all = all.union(&base.translate(by)?, limits)?;
+                        Ok(by)
+                    };
+                    match shape_of(0)? {
+                        Shape::Boxes(base) => {
+                            let mut all = base.clone();
+                            for k in 1..n {
+                                all = all.union(&base.translate(shifts(k)?)?, limits)?;
+                            }
+                            Ok(Shape::Boxes(all))
+                        }
+                        Shape::Tri(base) => {
+                            let mut all = base.clone();
+                            for k in 1..n {
+                                let d = nm_f(shifts(k)?);
+                                let copy = base.mapped(|p| [p[0] + d[0], p[1] + d[1], p[2] + d[2]]);
+                                all = tri_bool(&all, &copy, meshbool::Op::Union, budget)?;
+                            }
+                            Ok(Shape::Tri(all))
+                        }
                     }
-                    Ok(all)
                 }
                 Op::Mirror => {
                     let axis = whole("axis", 0, 2)?;
                     let base = solid_of(0)?;
                     let reflected = base.mirrored(axis as usize, length("at")?, limits)?;
                     base.apply(Boolean::Union, &reflected, limits)
+                        .map(Shape::Boxes)
                 }
                 Op::Rotate => {
                     let axis = whole("axis", 0, 2)?;
                     let quarters = whole("quarters", -1_000_000, 1_000_000)?;
-                    solid_of(0)?.rotated(
-                        axis as usize,
-                        quarters as i64,
-                        [length("cx")?, length("cy")?, length("cz")?],
-                        limits,
-                    )
+                    let centre = vector(["cx", "cy", "cz"])?;
+                    match shape_of(0)? {
+                        Shape::Boxes(s) => s
+                            .rotated(axis as usize, quarters as i64, centre, limits)
+                            .map(Shape::Boxes),
+                        Shape::Tri(m) => Ok(Shape::Tri(turn_mesh(
+                            &m,
+                            axis as usize,
+                            (quarters as i64).rem_euclid(4) * 90_000_000_000,
+                            nm_f(centre),
+                        ))),
+                    }
                 }
-                Op::Grow => solid_of(0)?.grown(length("by")?, limits),
-                Op::Shrink => solid_of(0)?.shrunk(length("by")?, limits),
-                Op::Shell => solid_of(0)?.shelled(length("by")?, limits),
-                Op::Union => solid_of(0)?.apply(Boolean::Union, &solid_of(1)?, limits),
-                Op::Difference => solid_of(0)?.apply(Boolean::Difference, &solid_of(1)?, limits),
-                Op::Intersection => {
-                    solid_of(0)?.apply(Boolean::Intersection, &solid_of(1)?, limits)
+                Op::Turn => {
+                    let axis = whole("axis", 0, 2)? as usize;
+                    let text = params.get("angle").ok_or_else(|| {
+                        CadError::FeatureFailed(format!("{}: no parameter angle", node.name))
+                    })?;
+                    let nd = eval(text)?.to_angle(0)?.get();
+                    let centre = vector(["cx", "cy", "cz"])?;
+                    let quarters = nd.div_euclid(90_000_000_000);
+                    let square = nd.rem_euclid(90_000_000_000) == 0;
+                    match (shape_of(0)?, square) {
+                        (Shape::Boxes(s), true) => {
+                            s.rotated(axis, quarters, centre, limits).map(Shape::Boxes)
+                        }
+                        (shape, _) => {
+                            let m = shape_mesh(shape, limits)?;
+                            Ok(Shape::Tri(turn_mesh(&m, axis, nd, nm_f(centre))))
+                        }
+                    }
+                }
+                Op::Thread => {
+                    let axis = whole("axis", 0, 2)? as usize;
+                    let mm = |l: Length| l.get() as f64 / 1.0e6;
+                    let rod = crate::thread::rod(&crate::thread::Spec {
+                        diameter_mm: mm(length("diameter")?),
+                        pitch_mm: mm(length("pitch")?),
+                        length_mm: mm(length("length")?),
+                        segments: 32,
+                    })
+                    .map_err(CadError::FeatureFailed)?;
+                    let from = nm_f(vector(["x", "y", "z"])?);
+                    // the rod runs along z from the origin; the axes turn cyclically to put it along `axis`
+                    let (iu, iv) = ((axis + 1) % 3, (axis + 2) % 3);
+                    Ok(Shape::Tri(rod.mesh.mapped(|p| {
+                        let mut w = [0.0; 3];
+                        w[iu] = p[0];
+                        w[iv] = p[1];
+                        w[axis] = p[2];
+                        [w[0] + from[0], w[1] + from[1], w[2] + from[2]]
+                    })))
+                }
+                Op::Grow => solid_of(0)?.grown(length("by")?, limits).map(Shape::Boxes),
+                Op::Shrink => solid_of(0)?.shrunk(length("by")?, limits).map(Shape::Boxes),
+                Op::Shell => solid_of(0)?
+                    .shelled(length("by")?, limits)
+                    .map(Shape::Boxes),
+                Op::Union | Op::Difference | Op::Intersection => {
+                    let (a, b) = (shape_of(0)?, shape_of(1)?);
+                    if let (Shape::Boxes(a), Shape::Boxes(b)) = (&a, &b) {
+                        let kind = match op {
+                            Op::Union => Boolean::Union,
+                            Op::Difference => Boolean::Difference,
+                            _ => Boolean::Intersection,
+                        };
+                        return a.apply(kind, b, limits).map(Shape::Boxes);
+                    }
+                    // a box that lies askew: the booleans of triangles
+                    let kind = match op {
+                        Op::Union => meshbool::Op::Union,
+                        Op::Difference => meshbool::Op::Difference,
+                        _ => meshbool::Op::Intersection,
+                    };
+                    let (a, b) = (shape_mesh(a, limits)?, shape_mesh(b, limits)?);
+                    Ok(Shape::Tri(tri_bool(&a, &b, kind, budget)?))
                 }
             })();
-            solid.map(Product::Solid).map_err(fail)
+            solid
+                .map(|shape| match shape {
+                    Shape::Boxes(s) => Product::Solid(s),
+                    Shape::Tri(m) => Product::Skew(Skew(m)),
+                })
+                .map_err(fail)
         }
     }
 }

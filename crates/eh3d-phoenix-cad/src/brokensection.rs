@@ -123,6 +123,75 @@ pub fn cut(bodies: &[Body], axis: Dim, stages: &[Stage]) -> Result<Section, Stri
     })
 }
 
+/// The section along a cutting line that is a path of vertical planes at any angle to each other (the plan of the model is the page, the line goes from
+/// vertex to vertex of `path`, in nanometres), drawn as the aligned section of the drawing standards draws it: every leg is turned into the plane of
+/// the drawing and the legs follow each other, so the width of the drawing is the length of the path and the height is the height of the model.
+///
+/// Each leg is the ordinary section of the model by the vertical plane through the leg, cut to the length of the leg. The result is a [`Section`] across
+/// `y` (the first axis of the drawing is the length along the path, the second is `z`) of closed outlines that meet along the lines where one leg gives
+/// way to the next; the areas of the outlines add up to the area of the material that the planes go through. Refused when the path has fewer than two
+/// vertices, more than [`MAX_STAGES`] + 1, a leg shorter than a micrometre or a coordinate that is not a finite number.
+pub fn cut_path(bodies: &[Body], path: &[(f64, f64)]) -> Result<Section, String> {
+    if path.len() < 2 || path.len() > MAX_STAGES + 1 {
+        return Err(format!(
+            "a cutting path has from 2 to {} points",
+            MAX_STAGES + 1
+        ));
+    }
+    if path.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+        return Err("a point of the cutting path is not a number".to_owned());
+    }
+    let mut contours: Vec<Contour> = Vec::new();
+    let mut walked = 0.0f64;
+    for leg in path.windows(2) {
+        let (a, b) = (leg[0], leg[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length = dx.hypot(dy);
+        if length < 1.0e3 {
+            return Err("a leg of the cutting path is shorter than a micrometre".to_owned());
+        }
+        // the leg turned to run along x from the origin: the plane across y at 0
+        let (c, s) = (dx / length, dy / length);
+        let turned: Vec<Body> = bodies
+            .iter()
+            .map(|body| Body {
+                name: body.name.clone(),
+                material: body.material.clone(),
+                expected_nm3: body.expected_nm3,
+                mesh: body.mesh.mapped(|p| {
+                    let (x, y) = (p[0] - a.0, p[1] - a.1);
+                    [x * c + y * s, -x * s + y * c, p[2]]
+                }),
+            })
+            .collect();
+        for contour in section::cut(&turned, Dim::Y, Length::ZERO).contours {
+            let mut points = strip(&contour.points, 0.0, length);
+            if points.len() < 3 {
+                continue;
+            }
+            for p in &mut points {
+                p.0 += walked;
+            }
+            let area_nm2 = -signed_area(&points);
+            if area_nm2.abs() < 1.0 {
+                continue;
+            }
+            contours.push(Contour {
+                body: contour.body,
+                material: contour.material,
+                points,
+                area_nm2,
+            });
+        }
+        walked += length;
+    }
+    Ok(Section {
+        axis: Dim::Y,
+        position: Length::ZERO,
+        contours,
+    })
+}
+
 /// How far the cutting line goes beyond the box at both ends, in millimetres.
 const OVERSHOOT: f64 = 12.0;
 
@@ -225,6 +294,107 @@ impl Drawing {
             }
             notes.push(Note {
                 at: at(p, s_end - outward * 5.0),
+                text: label.to_owned(),
+                measures: None,
+                level: 0,
+            });
+        }
+        self.entities.extend(drawn);
+        self.notes.extend(notes);
+        true
+    }
+}
+
+impl Drawing {
+    /// Draws the cutting line of a path of planes (see [`cut_path`]) on the plan: a dashed line along every leg (extended at both ends), a heavy mark
+    /// at every vertex where the line turns, and at both ends a heavy mark with an arrow that points to the side the section is looked from (the left
+    /// of the way along the path) and the letters `label`. `path` is in millimetres in the coordinates of the plan, like the entities of the drawing.
+    /// False, and nothing drawn, when the view is not the plan, the path has fewer than two points or a leg has no length.
+    pub fn add_path_cut_line(&mut self, path: &[(f64, f64)], label: &str) -> bool {
+        if self.view != View::Top || path.len() < 2 || self.entities.is_empty() {
+            return false;
+        }
+        let unit = |a: (f64, f64), b: (f64, f64)| {
+            let l = (b.0 - a.0).hypot(b.1 - a.1);
+            if l > 1.0e-9 {
+                Some(((b.0 - a.0) / l, (b.1 - a.1) / l))
+            } else {
+                None
+            }
+        };
+        let mut directions = Vec::new();
+        for w in path.windows(2) {
+            match unit(w[0], w[1]) {
+                Some(d) => directions.push(d),
+                None => return false,
+            }
+        }
+        let mut drawn: Vec<(Layer, Entity)> = Vec::new();
+        let last = path.len() - 1;
+        for (i, w) in path.windows(2).enumerate() {
+            let d = directions[i];
+            let from = if i == 0 {
+                (w[0].0 - d.0 * OVERSHOOT, w[0].1 - d.1 * OVERSHOOT)
+            } else {
+                w[0]
+            };
+            let to = if i + 1 == last {
+                (w[1].0 + d.0 * OVERSHOOT, w[1].1 + d.1 * OVERSHOOT)
+            } else {
+                w[1]
+            };
+            drawn.push((Layer::Axes, Entity::Line(from, to)));
+        }
+        // a heavy tick across the line at every vertex where it turns
+        for (i, v) in path.iter().enumerate().take(last).skip(1) {
+            let (d0, d1) = (directions[i - 1], directions[i]);
+            let mut n = (-(d0.1 + d1.1), d0.0 + d1.0);
+            let l = n.0.hypot(n.1);
+            if l < 1.0e-9 {
+                n = (-d0.1, d0.0);
+            } else {
+                n = (n.0 / l, n.1 / l);
+            }
+            drawn.push((
+                Layer::Outline,
+                Entity::Line(
+                    (v.0 - n.0 * 3.0, v.1 - n.1 * 3.0),
+                    (v.0 + n.0 * 3.0, v.1 + n.1 * 3.0),
+                ),
+            ));
+        }
+        let mut notes = Vec::new();
+        for (first, outward) in [(true, -1.0), (false, 1.0)] {
+            let (p, d) = if first {
+                (path[0], directions[0])
+            } else {
+                (path[last], directions[last - 1])
+            };
+            let base = (
+                p.0 + d.0 * OVERSHOOT * outward,
+                p.1 + d.1 * OVERSHOOT * outward,
+            );
+            // the side the section is looked from: the left of the way along the path
+            let side = (-d.1, d.0);
+            let tip = (base.0 + side.0 * ARROW, base.1 + side.1 * ARROW);
+            let back = (d.0 * outward * ARROW * 0.5, d.1 * outward * ARROW * 0.5);
+            drawn.push((
+                Layer::Outline,
+                Entity::Line(
+                    (base.0 - d.0 * outward * 3.0, base.1 - d.1 * outward * 3.0),
+                    (base.0 + d.0 * outward * 3.0, base.1 + d.1 * outward * 3.0),
+                ),
+            ));
+            drawn.push((Layer::Outline, Entity::Line(base, tip)));
+            for k in [1.0, -1.0] {
+                let head = (
+                    tip.0 - side.0 * ARROW * 0.4 + back.0 * k,
+                    tip.1 - side.1 * ARROW * 0.4 + back.1 * k,
+                );
+                drawn.push((Layer::Outline, Entity::Line(tip, head)));
+            }
+            notes.push(Note {
+                at: (base.0 + d.0 * outward * 5.0, base.1 + d.1 * outward * 5.0),
                 text: label.to_owned(),
                 measures: None,
                 level: 0,
@@ -453,5 +623,74 @@ mod tests {
             },
         ];
         assert!(cut(&bodies, Dim::Z, &back).is_err());
+    }
+
+    /// A block of 20 by 6 by 10 mm.
+    fn slab() -> Vec<Body> {
+        vec![block("slab", [0, 0, 0], [20, 6, 10])]
+    }
+
+    fn nm(x: f64, y: f64) -> (f64, f64) {
+        (x * 1.0e6, y * 1.0e6)
+    }
+
+    #[test]
+    fn a_path_of_planes_at_any_angle_adds_up_the_length_of_the_path() {
+        // east along y = 1 for 10 mm, then north-east to (15, 6): 5 sqrt 2 mm more, all inside
+        let path = [nm(0.0, 1.0), nm(10.0, 1.0), nm(15.0, 6.0)];
+        let s = cut_path(&slab(), &path).unwrap();
+        let area = s.area_nm2() / MM2;
+        let expected = (10.0 + 50.0f64.sqrt()) * 10.0;
+        assert!((area - expected).abs() < 1.0e-6, "{area} {expected}");
+        // the outlines run from 0 to the length of the path
+        let (lo, hi) = s
+            .contours
+            .iter()
+            .flat_map(|c| c.points.iter())
+            .fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.0), h.max(p.0)));
+        assert!(lo.abs() < 1.0e-3);
+        assert!((hi / 1.0e6 - (10.0 + 50.0f64.sqrt())).abs() < 1.0e-9);
+        // a path that turns back on itself still adds up every leg
+        let back = [nm(0.0, 1.0), nm(10.0, 1.0), nm(10.0, 5.0), nm(2.0, 5.0)];
+        let b = cut_path(&slab(), &back).unwrap();
+        assert!(((b.area_nm2() / MM2) - (10.0 + 4.0 + 8.0) * 10.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_path_that_leaves_the_model_cuts_only_what_it_crosses() {
+        // the first leg is outside the block (y = 8), the second goes through it
+        let path = [nm(0.0, 8.0), nm(10.0, 8.0), nm(10.0, 2.0)];
+        let s = cut_path(&slab(), &path).unwrap();
+        assert!(((s.area_nm2() / MM2) - 4.0 * 10.0).abs() < 1.0e-6);
+        // the material of the second leg starts after the first one
+        let lo = s
+            .contours
+            .iter()
+            .flat_map(|c| c.points.iter())
+            .fold(f64::MAX, |l, p| l.min(p.0));
+        assert!((lo / 1.0e6 - 12.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_path_is_refused_when_it_has_no_legs_or_a_leg_has_no_length() {
+        assert!(cut_path(&slab(), &[nm(0.0, 0.0)]).is_err());
+        assert!(cut_path(&slab(), &[nm(1.0, 1.0), nm(1.0, 1.0)]).is_err());
+        assert!(cut_path(&slab(), &[nm(1.0, 1.0), (f64::NAN, 2.0)]).is_err());
+        let long: Vec<(f64, f64)> = (0..=MAX_STAGES + 1).map(|i| nm(i as f64, 0.0)).collect();
+        assert!(cut_path(&slab(), &long).is_err());
+    }
+
+    #[test]
+    fn the_cutting_line_of_a_path_marks_the_legs_the_turns_and_both_ends() {
+        let mut d = plan();
+        let before = d.entities.len();
+        assert!(d.add_path_cut_line(&[(0.0, 1.0), (10.0, 1.0), (15.0, 6.0)], "A"));
+        // two legs, one tick at the turn, and at each end a mark, an arrow and two barbs
+        assert_eq!(d.entities.len() - before, 2 + 1 + 2 * 4);
+        assert_eq!(d.notes.iter().filter(|n| n.text == "A").count(), 2);
+        let mut front = plan();
+        front.view = View::Front;
+        assert!(!front.add_path_cut_line(&[(0.0, 0.0), (1.0, 0.0)], "A"));
+        assert!(!d.add_path_cut_line(&[(1.0, 1.0), (1.0, 1.0)], "A"));
     }
 }

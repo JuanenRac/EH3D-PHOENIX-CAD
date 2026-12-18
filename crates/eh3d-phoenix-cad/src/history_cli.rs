@@ -25,7 +25,7 @@ use crate::export::write_bytes;
 use crate::featuredag::{BuildState, FeatureDag, HistorySettings};
 use crate::glb;
 use crate::lang::{fill, Lang, Msg};
-use crate::mesh::number;
+use crate::mesh::{self, number};
 use crate::prism::Solid;
 use crate::project::Document;
 use crate::solidquery;
@@ -135,12 +135,16 @@ fn check(args: &[String]) -> Result<(String, bool), String> {
     };
     let rebuild = dag.rebuild(&lib).map_err(|e| error_text(&e, a.lang))?;
     let mut out = String::new();
-    if let Some(target) = a.value("--glb") {
-        let solid = dag
-            .result()
-            .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?;
-        let bytes = glb::solid_to_glb(solid, "history", lib.mesh.max_triangles)
-            .map_err(|e| error_text(&e, a.lang))?;
+    let skew = dag
+        .result_id()
+        .and_then(|id| dag.skew(id))
+        .map(|m| (m.clone(), lib.mesh.max_triangles));
+    if let (Some(target), Some(_)) = (a.value("--glb"), &skew) {
+        let _ = target;
+        return Err(Msg::FeatSkewNoGlb.tr(a.lang).to_owned());
+    }
+    if let (Some(target), Some((mesh, _))) = (a.value("--stl"), &skew) {
+        let bytes = mesh::stl_binary(&[("history", mesh)]);
         write_bytes(
             Path::new(target),
             &bytes,
@@ -151,46 +155,25 @@ fn check(args: &[String]) -> Result<(String, bool), String> {
         .map_err(|e| error_text(&e, a.lang))?;
         out.push_str(&fill(
             Msg::MeshWrote.tr(a.lang),
-            &["1", &(solid.prisms().len() * 12).to_string(), target],
+            &["1", &mesh.triangles.len().to_string(), target],
         ));
         out.push('\n');
     }
-    if let Some(target) = a.value("--stl") {
-        let solid = dag
-            .result()
-            .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?;
-        let bytes = stlsolid::solid_to_stl(solid, lib.mesh.max_triangles, &lib_limits(&dag))
-            .map_err(|e| error_text(&e, a.lang))?;
-        let triangles = (bytes.len() - 84) / 50;
-        write_bytes(
-            Path::new(target),
-            &bytes,
-            a.has("--overwrite"),
-            None,
-            ui.export.max_kib,
-        )
-        .map_err(|e| error_text(&e, a.lang))?;
-        out.push_str(&fill(
-            Msg::MeshWrote.tr(a.lang),
-            &["1", &triangles.to_string(), target],
-        ));
-        out.push('\n');
-    }
-    if let (Some(target), Some(format)) = (a.value("--export"), export_format) {
-        let solid = dag
-            .result()
-            .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?;
+    if let (Some(target), Some(format), Some((mesh, _))) =
+        (a.value("--export"), export_format, &skew)
+    {
         let name = Path::new(target)
             .file_stem()
             .and_then(|n| n.to_str())
             .unwrap_or("history");
-        let limits = lib_limits(&dag);
-        let bytes = stlsolid::solid_to_file(solid, format, name, lib.mesh.max_triangles, &limits)
-            .map_err(|e| error_text(&e, a.lang))?;
-        let triangles = stlsolid::solid_to_mesh(solid, lib.mesh.max_triangles, &limits)
-            .map_err(|e| error_text(&e, a.lang))?
-            .triangles
-            .len();
+        let body = [(name, mesh)];
+        let bytes = match format {
+            stlsolid::FileFormat::Stl => mesh::stl_binary(&body),
+            stlsolid::FileFormat::Obj => crate::interchange::obj(&body).into_bytes(),
+            stlsolid::FileFormat::ThreeMf => crate::interchange::three_mf(&body),
+            stlsolid::FileFormat::Ply => crate::ply::write_binary(&body),
+            stlsolid::FileFormat::Off => crate::off::write(&body).into_bytes(),
+        };
         write_bytes(
             Path::new(target),
             &bytes,
@@ -201,9 +184,82 @@ fn check(args: &[String]) -> Result<(String, bool), String> {
         .map_err(|e| error_text(&e, a.lang))?;
         out.push_str(&fill(
             Msg::MeshWrote.tr(a.lang),
-            &["1", &triangles.to_string(), target],
+            &["1", &mesh.triangles.len().to_string(), target],
         ));
         out.push('\n');
+    }
+    if skew.is_none() {
+        if let Some(target) = a.value("--glb") {
+            let solid = dag
+                .result()
+                .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?;
+            let bytes = glb::solid_to_glb(solid, "history", lib.mesh.max_triangles)
+                .map_err(|e| error_text(&e, a.lang))?;
+            write_bytes(
+                Path::new(target),
+                &bytes,
+                a.has("--overwrite"),
+                None,
+                ui.export.max_kib,
+            )
+            .map_err(|e| error_text(&e, a.lang))?;
+            out.push_str(&fill(
+                Msg::MeshWrote.tr(a.lang),
+                &["1", &(solid.prisms().len() * 12).to_string(), target],
+            ));
+            out.push('\n');
+        }
+        if let Some(target) = a.value("--stl") {
+            let solid = dag
+                .result()
+                .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?;
+            let bytes = stlsolid::solid_to_stl(solid, lib.mesh.max_triangles, &lib_limits(&dag))
+                .map_err(|e| error_text(&e, a.lang))?;
+            let triangles = (bytes.len() - 84) / 50;
+            write_bytes(
+                Path::new(target),
+                &bytes,
+                a.has("--overwrite"),
+                None,
+                ui.export.max_kib,
+            )
+            .map_err(|e| error_text(&e, a.lang))?;
+            out.push_str(&fill(
+                Msg::MeshWrote.tr(a.lang),
+                &["1", &triangles.to_string(), target],
+            ));
+            out.push('\n');
+        }
+        if let (Some(target), Some(format)) = (a.value("--export"), export_format) {
+            let solid = dag
+                .result()
+                .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?;
+            let name = Path::new(target)
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or("history");
+            let limits = lib_limits(&dag);
+            let bytes =
+                stlsolid::solid_to_file(solid, format, name, lib.mesh.max_triangles, &limits)
+                    .map_err(|e| error_text(&e, a.lang))?;
+            let triangles = stlsolid::solid_to_mesh(solid, lib.mesh.max_triangles, &limits)
+                .map_err(|e| error_text(&e, a.lang))?
+                .triangles
+                .len();
+            write_bytes(
+                Path::new(target),
+                &bytes,
+                a.has("--overwrite"),
+                None,
+                ui.export.max_kib,
+            )
+            .map_err(|e| error_text(&e, a.lang))?;
+            out.push_str(&fill(
+                Msg::MeshWrote.tr(a.lang),
+                &["1", &triangles.to_string(), target],
+            ));
+            out.push('\n');
+        }
     }
     if a.has("--text") {
         out.push_str(&fill(
@@ -223,7 +279,20 @@ fn check(args: &[String]) -> Result<(String, bool), String> {
                 out.push('\n');
             }
         }
+        let skew_text = skew.as_ref().map(|(m, _)| {
+            fill(
+                Msg::FeatSkewResult.tr(a.lang),
+                &[
+                    &m.triangles.len().to_string(),
+                    &(m.volume_nm3() / 1.0e18).round().to_string(),
+                ],
+            )
+        });
         match dag.result() {
+            _ if skew_text.is_some() => {
+                out.push_str(&skew_text.unwrap_or_default());
+                out.push('\n');
+            }
             Some(s) => {
                 out.push_str(&fill(
                     Msg::FeatResult.tr(a.lang),

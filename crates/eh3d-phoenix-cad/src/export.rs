@@ -309,13 +309,6 @@ pub fn render_titled(
             if settings.drawing.scale_bar > 0 {
                 drawing.add_scale_bar(u32::from(settings.drawing.scale_bar));
             }
-            // the font of the PDF has no Japanese or Chinese glyph: the words the program writes
-            // there are English rather than question marks
-            let lang = if format == Format::PdfSheet && matches!(lang, Lang::Ja | Lang::Zh) {
-                Lang::En
-            } else {
-                lang
-            };
             if settings.drawing.legend {
                 if format.is_sheet() && settings.drawing.sheet_legends {
                     drawing.add_sheet_legend(enclosure, &settings.drawing, lang);
@@ -341,7 +334,7 @@ pub fn render_titled(
                     }
                 }
                 if pdf {
-                    return Ok(drawing.to_pdf_with(&settings.drawing, None, name));
+                    return Ok(drawing.to_pdf_in(&settings.drawing, None, name, lang));
                 }
                 text_of(if dxf {
                     drawing.to_dxf()
@@ -367,7 +360,7 @@ pub fn render_titled(
                 }
                 text_of(drawing.to_dxf_with(Some(&block)))
             } else if pdf {
-                Ok(drawing.to_pdf_with(&settings.drawing, Some((tb, name, lang)), name))
+                Ok(drawing.to_pdf_in(&settings.drawing, Some((tb, name, lang)), name, lang))
             } else {
                 text_of(drawing.to_svg_with(&settings.drawing, Some((tb, name, lang))))
             }
@@ -935,15 +928,26 @@ frame_margin = 8 mm
         // in German the cells have umlauts: they are written as the codes of the encoding, not as UTF-8
         let de = render_titled(Format::PdfSheet, &e, "", &settings, Lang::De, "plate").unwrap();
         assert!(de.is_ascii());
-        // Japanese and Chinese have no glyph in the font: the words of the program are written in
-        // English instead of a row of question marks, and the other sheets keep their own words
+        // Japanese and Chinese are set in the embedded font: the file stays ASCII (the font is
+        // hexadecimal text), has the font of its language and no row of question marks
         let mut with_legend = settings.clone();
         with_legend.drawing.legend = true;
         let en = render_titled(Format::PdfSheet, &e, "", &with_legend, Lang::En, "plate").unwrap();
         for lang in [Lang::Ja, Lang::Zh] {
             let pdf = render_titled(Format::PdfSheet, &e, "", &with_legend, lang, "plate").unwrap();
             assert!(crate::pdf::check(&pdf).is_some() && pdf.is_ascii());
-            assert_eq!(pdf, en, "{lang:?}");
+            assert_ne!(pdf, en, "{lang:?}");
+            let text = String::from_utf8_lossy(&pdf).to_string();
+            let font = if lang == Lang::Ja {
+                "NotoSansCJKjp"
+            } else {
+                "NotoSansCJKsc"
+            };
+            assert!(
+                text.contains(font) && text.contains("/FontFile2"),
+                "{lang:?}"
+            );
+            assert!(!text.contains("(???"), "{lang:?}");
             let svg = render_titled(Format::SvgSheet, &e, "", &with_legend, lang, "plate").unwrap();
             assert!(!svg.is_ascii(), "{lang:?}");
         }
@@ -996,7 +1000,11 @@ frame_margin = 8 mm
             .unwrap();
             let (w, _, objects) = crate::pdf::check(&pdf)
                 .unwrap_or_else(|| panic!("seed {seed}: not well formed\n{config}"));
-            assert_eq!(objects, 6, "seed {seed}");
+            // the file of a sheet in Japanese or Chinese that has wide text has the five objects of the font as well
+            assert!(
+                objects == 6 || (objects == 11 && matches!(lang, Lang::Ja | Lang::Zh)),
+                "seed {seed}"
+            );
             assert!(pdf.is_ascii(), "seed {seed}");
             let width_mm = svg_width_mm(&svg);
             assert!(

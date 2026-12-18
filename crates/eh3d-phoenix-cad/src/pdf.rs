@@ -8,11 +8,14 @@
 //!
 //! The page is a [`Canvas`] in user units with the origin at the top left and `y` growing downwards (the way the SVG sheet is laid out), turned into
 //! points (1/72 inch) by one factor. The text is set in Helvetica, one of the 14 fonts every reader has, with the encoding WinAnsi: a letter outside it is
-//! written as a question mark (the font has no Japanese or Chinese glyph; the PDF sheet therefore writes its own words in English for those languages, see `export`). The file has a catalogue, one page tree,
+//! written as a question mark, unless the page was made with a [`Face`]: then a text with a character Helvetica lacks is set in a subset of Noto Sans CJK, cut down to the glyphs of the page and embedded in the file as hexadecimal text (so the file stays ASCII), and the sheet writes its own words in Japanese and Chinese. The file has a catalogue, one page tree,
 //! one page, its content stream (not compressed, so it can be read in a text editor), the font and an information dictionary with the title; there is no
 //! date and no random identifier, so the same sheet always gives the same bytes. The table of cross references holds the exact offset of every object.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+
+use crate::cjkfont::{Face, Font};
 
 /// Points in one millimetre.
 pub const POINTS_PER_MM: f64 = 72.0 / 25.4;
@@ -40,10 +43,16 @@ fn win_ansi(c: char) -> u8 {
     }
 }
 
-/// The width of a text in thousandths of its size.
+/// Whether a character is one of the wide ones (Han, kana, hangul, the full-width forms) that a sheet in Japanese or Chinese writes.
+fn is_wide(c: char) -> bool {
+    matches!(c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef)
+}
+
+/// The width of a text in thousandths of its size (a wide character is as wide as it is tall).
 fn width_milli(text: &str) -> u32 {
     text.chars()
         .map(|c| match win_ansi(c) {
+            _ if is_wide(c) => 1000,
             b @ 32..=126 => u32::from(WIDTHS[usize::from(b) - 32]),
             0xd8 => 778,
             _ => 556,
@@ -97,6 +106,10 @@ pub struct Canvas {
     height: f64,
     factor: f64,
     ops: String,
+    /// The face for the text Helvetica cannot write, with its font read.
+    face: Option<(Face, Font<'static>)>,
+    /// The glyphs the page uses of that face, with the character each one stands for.
+    used: BTreeMap<u16, char>,
 }
 
 impl Canvas {
@@ -107,7 +120,15 @@ impl Canvas {
             height,
             factor,
             ops: String::new(),
+            face: None,
+            used: BTreeMap::new(),
         }
+    }
+
+    /// The page set to write a text that has characters Helvetica lacks with the font of `face` (none: with Helvetica, a question mark for each).
+    pub fn with_face(mut self, face: Option<Face>) -> Canvas {
+        self.face = face.map(|f| (f, f.font()));
+        self
     }
 
     /// The x of a user point in points.
@@ -218,16 +239,32 @@ impl Canvas {
 
     /// A text with its baseline at the point, `size` user units tall, turned `turn` degrees counter-clockwise on the page.
     pub fn text(&mut self, at: (f64, f64), size: f64, text: &str, anchor: Anchor, turn: f64) {
+        // a text with a character that Helvetica lacks and the face has is set in the face
+        let wide = self.face.is_some() && text.chars().any(|c| c != '?' && win_ansi(c) == b'?');
+        let mut hex = String::new();
+        let mut milli = width_milli(text);
+        if wide {
+            if let Some((_, font)) = &self.face {
+                milli = 0;
+                for c in text.chars() {
+                    let g = font.glyph(c).or_else(|| font.glyph('?')).unwrap_or(0);
+                    self.used.insert(g, c);
+                    milli += font.advance_milli(g);
+                    let _ = write!(hex, "{g:04X}");
+                }
+            }
+        }
         let shift = match anchor {
             Anchor::Start => 0.0,
-            Anchor::Middle => -Canvas::text_width(text, size) / 2.0,
+            Anchor::Middle => -f64::from(milli) * size / 2000.0,
         };
         let (s, c) = turn.to_radians().sin_cos();
         // the start of the text lies `shift` along the direction of the text
         let (x, y) = (at.0 + shift * c, at.1 - shift * s);
         let _ = writeln!(
             self.ops,
-            "BT /F1 {} Tf {} {} {} {} {} {} Tm {} Tj ET",
+            "BT /{} {} Tf {} {} {} {} {} {} Tm {} Tj ET",
+            if wide { "F2" } else { "F1" },
             num(size * self.factor),
             num(c),
             num(s),
@@ -235,8 +272,66 @@ impl Canvas {
             num(c),
             num(self.px(x)),
             num(self.py(y)),
-            pdf_string(text)
+            if wide {
+                format!("<{hex}>")
+            } else {
+                pdf_string(text)
+            }
         );
+    }
+
+    /// The objects 7 to 11 of a page that uses the face: the composite font, the font of its glyphs, its descriptor, the font file cut down to the glyphs of
+    /// the page (as hexadecimal text, so the file stays ASCII) and the table that gives the text back its characters.
+    fn cjk_objects(&self, face: Face, font: &Font<'static>) -> Vec<Vec<u8>> {
+        let keep = self.used.keys().copied().collect();
+        let program = font.subset(&keep).unwrap_or_default();
+        let mut hex = String::with_capacity(program.len() * 2 + 1);
+        for b in &program {
+            let _ = write!(hex, "{b:02X}");
+        }
+        hex.push('>');
+        // the tag of a font that is a subset is six capital letters and a plus, by the rule of the format
+        let name = format!(
+            "EHCAD{}+{}",
+            if face == Face::Jp { 'J' } else { 'S' },
+            face.base_name()
+        );
+        let mut widths = String::new();
+        for g in self.used.keys() {
+            let _ = write!(widths, "{g} [{}] ", font.advance_milli(*g));
+        }
+        let mut map = String::from(
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n",
+        );
+        let entries: Vec<(&u16, &char)> = self.used.iter().collect();
+        for chunk in entries.chunks(100) {
+            let _ = writeln!(map, "{} beginbfchar", chunk.len());
+            for (g, c) in chunk {
+                let mut units = [0u16; 2];
+                let text: String = c
+                    .encode_utf16(&mut units)
+                    .iter()
+                    .map(|u| format!("{u:04X}"))
+                    .collect();
+                let _ = writeln!(map, "<{g:04X}> <{text}>");
+            }
+            map.push_str("endbfchar\n");
+        }
+        map.push_str("endcmap CMapName currentdict /CMap defineresource pop end end");
+        let stream = |dict: &str, body: &str| {
+            format!(
+                "<< {dict} /Length {} >>\nstream\n{body}\nendstream",
+                body.len()
+            )
+            .into_bytes()
+        };
+        vec![
+            format!("<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [8 0 R] /ToUnicode 11 0 R >>").into_bytes(),
+            format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 9 0 R /CIDToGIDMap /Identity /DW 1000 /W [{widths}] >>").into_bytes(),
+            format!("<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [-1000 -300 2000 1100] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 733 /StemV 80 /FontFile2 10 0 R >>").into_bytes(),
+            stream(&format!("/Filter /ASCIIHexDecode /Length1 {}", program.len()), &hex),
+            stream("", &map),
+        ]
     }
 
     /// The file: the page with what was drawn on it and the title of the document (ASCII only, anything else becomes a question mark).
@@ -254,11 +349,16 @@ impl Canvas {
             }
         }
         title_text.push(')');
-        let objects: Vec<Vec<u8>> = vec![
+        let fonts = if self.used.is_empty() {
+            "/F1 5 0 R".to_owned()
+        } else {
+            "/F1 5 0 R /F2 7 0 R".to_owned()
+        };
+        let mut objects: Vec<Vec<u8>> = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << {fonts} >> >> /Contents 4 0 R >>",
                 num(self.px(self.width)),
                 num(self.py(0.0))
             )
@@ -273,6 +373,11 @@ impl Canvas {
                 .to_vec(),
             format!("<< /Title {title_text} /Producer (EH3D-PHOENIX-CAD) >>").into_bytes(),
         ];
+        if let Some((face, font)) = &self.face {
+            if !self.used.is_empty() {
+                objects.extend(self.cjk_objects(*face, font));
+            }
+        }
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (i, body) in objects.iter().enumerate() {
@@ -534,5 +639,85 @@ mod tests {
             );
             assert_eq!(file, c.finish(&title), "seed {seed}");
         }
+    }
+
+    #[test]
+    fn a_text_with_japanese_or_chinese_is_set_in_the_embedded_font_cut_to_the_page() {
+        for (face, name, text) in [
+            (Face::Jp, "NotoSansCJKjp", "寸法 Ø10 mm"),
+            (Face::Sc, "NotoSansCJKsc", "尺寸 10 mm"),
+        ] {
+            let mut c = Canvas::new(210.0, 148.0, POINTS_PER_MM).with_face(Some(face));
+            c.text((10.0, 10.0), 3.5, text, Anchor::Start, 0.0);
+            c.text((10.0, 20.0), 3.5, "plain", Anchor::Start, 0.0);
+            let file = c.finish("sheet");
+            // a well formed file that stays ASCII, with the font of the face and one font file
+            let (w, _, objects) = check(&file).expect("a well formed file");
+            assert!((w - 210.0 * POINTS_PER_MM).abs() < 0.01);
+            assert_eq!(objects, 11);
+            assert!(file.is_ascii());
+            let t = String::from_utf8(file.clone()).unwrap();
+            assert!(t.contains(name) && t.contains("/FontFile2 10 0 R") && t.contains("/F2 7 0 R"));
+            // the plain text keeps Helvetica and the wide one is set with hexadecimal glyph numbers
+            assert!(t.contains("(plain) Tj") && t.contains("/F2 "));
+            // the file with no wide text is the one of old: no font object
+            let mut plain = Canvas::new(210.0, 148.0, POINTS_PER_MM).with_face(Some(face));
+            plain.text((10.0, 10.0), 3.5, "plain", Anchor::Start, 0.0);
+            let p = plain.finish("sheet");
+            assert_eq!(check(&p).unwrap().2, 6);
+            let mut none = Canvas::new(210.0, 148.0, POINTS_PER_MM);
+            none.text((10.0, 10.0), 3.5, "plain", Anchor::Start, 0.0);
+            assert_eq!(p, none.finish("sheet"));
+            // the same page always gives the same bytes
+            let mut again = Canvas::new(210.0, 148.0, POINTS_PER_MM).with_face(Some(face));
+            again.text((10.0, 10.0), 3.5, text, Anchor::Start, 0.0);
+            again.text((10.0, 20.0), 3.5, "plain", Anchor::Start, 0.0);
+            assert_eq!(again.finish("sheet"), file);
+            // the font file in the page is much smaller than the one that ships
+            assert!(file.len() < 60_000, "{}", file.len());
+        }
+        // without a face the wide characters are question marks, as they always were
+        let mut c = Canvas::new(100.0, 100.0, 1.0);
+        c.text((1.0, 1.0), 3.0, "寸法", Anchor::Start, 0.0);
+        assert!(String::from_utf8(c.finish("t"))
+            .unwrap()
+            .contains("(??) Tj"));
+    }
+
+    #[test]
+    fn a_wide_text_is_wider_than_a_latin_one_for_the_layout() {
+        assert_eq!(Canvas::text_width("寸法", 10.0), 20.0);
+        assert!(Canvas::text_width("ab", 10.0) < 12.0);
+    }
+
+    #[test]
+    fn every_character_of_the_sources_has_a_glyph() {
+        // the characters of Japanese and Chinese that the sources write must be in the fonts (tools/make_cjk_subset.py makes them from the sources)
+        let jp = Face::Jp.font();
+        let sc = Face::Sc.font();
+        let mut missing = Vec::new();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    for c in text.chars().filter(|c| is_wide(*c)) {
+                        if jp.glyph(c).is_none() && sc.glyph(c).is_none() {
+                            missing.push(c);
+                        }
+                    }
+                }
+            }
+        }
+        missing.sort_unstable();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "run tools/make_cjk_subset.py again: {missing:?}"
+        );
     }
 }

@@ -192,7 +192,7 @@ fn round(args: &[String]) -> Result<(String, bool), String> {
     let mut first_error = None;
     let mut ok = true;
     for body in &bodies {
-        match roundedge::round_edge(&body.mesh, mm(p), mm(q), radius, segments, max) {
+        match roundedge::round_edge_any(&body.mesh, mm(p), mm(q), radius, segments, max) {
             Ok(r) => {
                 done += 1;
                 text.push_str(&fill(
@@ -518,19 +518,42 @@ fn stages_of(text: &str, a: &Args) -> Result<Vec<brokensection::Stage>, String> 
 fn section_broken(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--config", "--axis", "--planes", "--svg", "--dxf"],
+        &["--config", "--axis", "--planes", "--path", "--svg", "--dxf"],
         &["--overwrite"],
     )?;
     let input = PathBuf::from(a.only_word("file to read")?);
-    let axis = dim_of(
-        a.value("--axis")
-            .ok_or("section-broken needs --axis x, y or z")?,
-    )?;
-    let stages = stages_of(
-        a.value("--planes")
-            .ok_or("section-broken needs --planes POSITION[@FROM],POSITION@FROM,...")?,
-        &a,
-    )?;
+    let path = match a.value("--path") {
+        None => None,
+        Some(text) => {
+            if a.value("--axis").is_some() || a.value("--planes").is_some() {
+                return Err(
+                    "--path is for planes at any angle: do not give --axis or --planes with it"
+                        .to_owned(),
+                );
+            }
+            let mut points = Vec::new();
+            for part in text.split(';') {
+                let (x, y) = point2(part.trim(), &a)?;
+                points.push((x * 1.0e6, y * 1.0e6));
+            }
+            Some(points)
+        }
+    };
+    let (axis, stages) = if path.is_some() {
+        (Dim::Y, Vec::new())
+    } else {
+        (
+            dim_of(
+                a.value("--axis")
+                    .ok_or("section-broken needs --axis x, y or z, or --path X:Y;X:Y;...")?,
+            )?,
+            stages_of(
+                a.value("--planes")
+                    .ok_or("section-broken needs --planes POSITION[@FROM],POSITION@FROM,...")?,
+                &a,
+            )?,
+        )
+    };
     let (bodies, mut text, settings, ui) = read_input(&input, a.value("--config"), a.lang)?;
     let solids: Vec<SolidBody> = bodies
         .iter()
@@ -541,7 +564,10 @@ fn section_broken(args: &[String]) -> Result<(String, bool), String> {
             mesh: b.mesh.clone(),
         })
         .collect();
-    let section = brokensection::cut(&solids, axis, &stages)?;
+    let section = match &path {
+        Some(points) => brokensection::cut_path(&solids, points)?,
+        None => brokensection::cut(&solids, axis, &stages)?,
+    };
     text.push_str(&section::text_in(&section, a.lang));
     text.push('\n');
     if section.contours.is_empty() {

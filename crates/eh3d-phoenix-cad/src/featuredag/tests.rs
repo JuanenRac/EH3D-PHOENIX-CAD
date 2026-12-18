@@ -894,7 +894,10 @@ fn the_operations_have_names_inputs_and_keys() {
         assert_eq!(Op::from_name(op.name()), Some(op));
     }
     assert_eq!(Op::from_name("sphere"), None);
-    assert_eq!(Op::ALL.map(Op::inputs), [0, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1]);
+    assert_eq!(
+        Op::ALL.map(Op::inputs),
+        [0, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 0]
+    );
     assert_eq!(Op::Box.keys().len(), 6);
     assert!(Op::Union.keys().is_empty());
 }
@@ -1316,4 +1319,252 @@ fn attributes_do_not_change_what_is_built_and_go_away_with_their_node() {
     assert!(with.attrs(id(12)).is_none());
     assert_eq!(with.attr(id(12), "partno"), None);
     assert_eq!(with.attr(id(10), "partno"), Some("A-101"));
+}
+
+// ----- a box that lies askew: the booleans of triangles -----
+
+/// A cube of 10 mm at the origin (id 1) and the same cube turned `angle` about z through its
+/// centre (id 2); a third feature (id 3) puts them together with `op`.
+fn two_cubes(angle: &str, op: Op) -> FeatureDag {
+    let c = cfg();
+    let mut d = dag();
+    let cube = [
+        ("x", "0 mm"),
+        ("y", "0 mm"),
+        ("z", "0 mm"),
+        ("sx", "10 mm"),
+        ("sy", "10 mm"),
+        ("sz", "10 mm"),
+    ];
+    d.add_feature(id(1), "cube", Op::Box, &[], &cube, &c)
+        .unwrap();
+    d.add_feature(id(4), "other", Op::Box, &[], &cube, &c)
+        .unwrap();
+    d.add_feature(
+        id(2),
+        "askew",
+        Op::Turn,
+        &[id(4)],
+        &[
+            ("axis", "2"),
+            ("angle", angle),
+            ("cx", "5 mm"),
+            ("cy", "5 mm"),
+            ("cz", "0 mm"),
+        ],
+        &c,
+    )
+    .unwrap();
+    d.add_feature(id(3), "both", op, &[id(1), id(2)], &[], &c)
+        .unwrap();
+    d.set_tip(Some(id(3)), &c).unwrap();
+    d
+}
+
+#[test]
+fn a_box_turned_by_an_angle_that_is_not_a_quarter_joins_the_others_as_triangles() {
+    let c = cfg();
+    // the square and the same square turned 45 degrees overlap in a regular octagon of
+    // 2 (sqrt 2 - 1) s^2, 82.84 mm2 for a side of 10 mm, and the boxes are 10 mm tall
+    let octagon = 2.0 * (2f64.sqrt() - 1.0) * 100.0 * 10.0;
+    for (op, expected) in [
+        (Op::Intersection, octagon),
+        (Op::Union, 2000.0 - octagon),
+        (Op::Difference, 1000.0 - octagon),
+    ] {
+        let mut d = two_cubes("45 deg", op);
+        let r = d.rebuild(&c).unwrap();
+        assert!(r.is_clean(), "{op:?} {r:?}");
+        assert!(d.result().is_none(), "{op:?}");
+        let mesh = d.result_mesh().unwrap().unwrap();
+        crate::meshbool::is_closed(&mesh.triangles)
+            .then_some(())
+            .expect("closed");
+        let volume = mesh.volume_nm3() / MM3 as f64;
+        assert!(
+            (volume - expected).abs() < 1e-3,
+            "{op:?}: {volume} {expected}"
+        );
+    }
+}
+
+#[test]
+fn a_turn_by_a_multiple_of_ninety_degrees_keeps_the_boxes_exact() {
+    let c = cfg();
+    let mut d = two_cubes("90 deg", Op::Union);
+    d.rebuild(&c).unwrap();
+    // the turned cube is another box of the same size, so the union is exact whole boxes
+    assert!(d.skew(id(2)).is_none() && d.solid(id(2)).is_some());
+    assert_eq!(d.result().unwrap().volume_nm3(), 1000 * MM3);
+    let mut again = two_cubes("-270 deg", Op::Union);
+    again.rebuild(&c).unwrap();
+    assert_eq!(again.result(), d.result());
+}
+
+#[test]
+fn a_solid_of_triangles_can_be_moved_and_repeated_but_not_grown() {
+    let c = cfg();
+    let mut d = two_cubes("30 deg", Op::Union);
+    let s = &[("dx", "20 mm"), ("dy", "0 mm"), ("dz", "0 mm")];
+    d.add_feature(id(5), "moved", Op::Move, &[id(2)], s, &c)
+        .unwrap();
+    d.add_feature(
+        id(6),
+        "row",
+        Op::Array,
+        &[id(2)],
+        &[
+            ("count", "3"),
+            ("dx", "30 mm"),
+            ("dy", "0 mm"),
+            ("dz", "0 mm"),
+        ],
+        &c,
+    )
+    .unwrap();
+    d.add_feature(id(7), "fat", Op::Grow, &[id(2)], &[("by", "1 mm")], &c)
+        .unwrap();
+    let r = d.rebuild(&c).unwrap();
+    assert_eq!(r.failed(), 1, "{r:?}");
+    let fat = r.report(id(7)).unwrap();
+    assert_eq!(fat.state, BuildState::Failed);
+    assert!(fat.detail.contains("solid of triangles"), "{}", fat.detail);
+    let volume = |n: u16| d.skew(id(n)).unwrap().volume_nm3() / MM3 as f64;
+    assert!((volume(5) - 1000.0).abs() < 1e-6);
+    assert!((volume(6) - 3000.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_difference_with_a_solid_of_several_boxes_is_exact_in_volume() {
+    let c = cfg();
+    let mut d = two_cubes("20 deg", Op::Difference);
+    assert!(d.rebuild(&c).unwrap().is_clean());
+    // an L of two boxes taken away from the turned cube
+    let bar = |n: u16, name: &str, x: &str, sx: &str, sy: &str| {
+        (
+            id(n),
+            name.to_owned(),
+            [
+                ("x", x.to_owned()),
+                ("y", "0 mm".to_owned()),
+                ("z", "0 mm".to_owned()),
+                ("sx", sx.to_owned()),
+                ("sy", sy.to_owned()),
+                ("sz", "10 mm".to_owned()),
+            ],
+        )
+    };
+    for (n, name, x, sx, sy) in [
+        (10, "foot", "0 mm", "10 mm", "3 mm"),
+        (11, "wall", "0 mm", "3 mm", "10 mm"),
+    ] {
+        let (i, nm, p) = bar(n, name, x, sx, sy);
+        let params: Vec<(&str, &str)> = p.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        d.add_feature(i, &nm, Op::Box, &[], &params, &c).unwrap();
+    }
+    d.add_feature(id(12), "ell", Op::Union, &[id(10), id(11)], &[], &c)
+        .unwrap();
+    d.add_feature(id(13), "cut", Op::Difference, &[id(2), id(12)], &[], &c)
+        .unwrap();
+    let r = d.rebuild(&c).unwrap();
+    assert!(r.is_clean(), "{r:?}");
+    let cut = d.skew(id(13)).unwrap();
+    // the L covers 10x3 + 3x7 = 51 mm2 of the footprint of the turned cube, which fills it only
+    // where the cube reaches: the volume is less than the whole cube and more than 0
+    let v = cut.volume_nm3() / MM3 as f64;
+    assert!(v > 400.0 && v < 1000.0, "{v}");
+    assert!(crate::meshbool::is_closed(&cut.triangles));
+}
+
+#[test]
+fn a_thread_is_a_rod_of_triangles_that_a_block_can_take_up_or_give() {
+    let c = cfg();
+    let mut d = dag();
+    d.add_feature(
+        id(1),
+        "bolt",
+        Op::Thread,
+        &[],
+        &[
+            ("axis", "2"),
+            ("x", "10 mm"),
+            ("y", "10 mm"),
+            ("z", "0 mm"),
+            ("diameter", "6 mm"),
+            ("pitch", "1 mm"),
+            ("length", "8 mm"),
+        ],
+        &c,
+    )
+    .unwrap();
+    d.add_feature(
+        id(2),
+        "block",
+        Op::Box,
+        &[],
+        &[
+            ("x", "0 mm"),
+            ("y", "0 mm"),
+            ("z", "0 mm"),
+            ("sx", "20 mm"),
+            ("sy", "20 mm"),
+            ("sz", "8 mm"),
+        ],
+        &c,
+    )
+    .unwrap();
+    d.add_feature(id(3), "tapped", Op::Difference, &[id(2), id(1)], &[], &c)
+        .unwrap();
+    let r = d.rebuild(&c).unwrap();
+    assert!(r.is_clean(), "{r:?}");
+    let rod = d.skew(id(1)).unwrap();
+    let rod_volume = rod.volume_nm3() / MM3 as f64;
+    // between the cylinder of the root and the one of the crests
+    assert!(
+        rod_volume > 8.0 * std::f64::consts::PI * 2.4 * 2.4
+            && rod_volume < 8.0 * std::f64::consts::PI * 9.0
+    );
+    let tapped = d.skew(id(3)).unwrap();
+    let left = tapped.volume_nm3() / MM3 as f64;
+    assert!((left - (3200.0 - rod_volume)).abs() < 1.0e-3, "{left}");
+    assert!(crate::meshbool::is_closed(&tapped.triangles));
+    // along x the rod lies along the other axis
+    let mut along_x = dag();
+    along_x
+        .add_feature(
+            id(1),
+            "bolt",
+            Op::Thread,
+            &[],
+            &[
+                ("axis", "0"),
+                ("x", "0 mm"),
+                ("y", "0 mm"),
+                ("z", "0 mm"),
+                ("diameter", "6 mm"),
+                ("pitch", "1 mm"),
+                ("length", "8 mm"),
+            ],
+            &c,
+        )
+        .unwrap();
+    along_x.rebuild(&c).unwrap();
+    let m = along_x.skew(id(1)).unwrap();
+    let (lo, hi) = m.bounds().unwrap();
+    assert!((hi[0] - lo[0] - 8.0e6).abs() < 1.0e3, "{lo:?} {hi:?}");
+    assert!((hi[1] - lo[1] - 6.0e6).abs() < 1.0e3);
+}
+
+#[test]
+fn the_booleans_of_triangles_work_at_every_angle_of_the_second_box() {
+    let c = cfg();
+    let mut report = String::new();
+    for angle in [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 85] {
+        for op in [Op::Union, Op::Difference, Op::Intersection] {
+            let mut d = two_cubes(&format!("{angle} deg"), op);
+            let r = d.rebuild(&c).unwrap();
+            report.push_str(&format!("{angle} {op:?} clean={}\n", r.is_clean()));
+        }
+    }
+    assert!(!report.contains("clean=false"), "{report}");
 }
