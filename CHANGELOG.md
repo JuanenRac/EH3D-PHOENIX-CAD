@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- The workflows build against the current EH3D-COMMON and EH3D-CORE-LIBS, and the third-party notices list the crates the build now uses.
+
+- The workflows build against the current EH3D-COMMON and EH3D-CORE-LIBS; the older pinned versions no longer had every crate the code needs.
+
 ## [0.2.1] - Exact STEP faces for turned bodies, a glTF scene, variants that older versions still edit around and a time limit for reading STEP files
 
 - **No workflow runs on a timer any more:** the scheduled triggers (and the notice sent to the central dashboard, where there was one) are removed, so GitHub Actions only works on the software of this repository when it changes or when a person starts it.
