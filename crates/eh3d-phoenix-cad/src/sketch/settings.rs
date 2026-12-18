@@ -37,6 +37,10 @@ pub struct SketchSettings {
     pub damping_max: f64,
     /// The gradient under which the solver is at a minimum.
     pub stall_tolerance: f64,
+    /// The samples of a span of a spline from which the search for its nearest point starts.
+    pub spline_samples: usize,
+    /// The steps of Newton that refine that search.
+    pub spline_steps: usize,
     /// The most elements of a sketch.
     pub max_elements: usize,
     /// The most constraints of a sketch.
@@ -117,6 +121,8 @@ impl SketchSettings {
             damping_factor: real(c, "sketch.damping_factor", 1.5, 1000.0)?,
             damping_max: real(c, "sketch.damping_max", 1.0, 1e30)?,
             stall_tolerance: real(c, "sketch.stall_tolerance", 1e-15, 1.0)?,
+            spline_samples: count(c, "sketch.spline_samples", 2, 1000)? as usize,
+            spline_steps: count(c, "sketch.spline_steps", 1, 100)? as usize,
             max_elements: count(c, "sketch.max_elements", 1, 100_000)? as usize,
             max_constraints: count(c, "sketch.max_constraints", 1, 200_000)? as usize,
             max_file_bytes: u64::from(count(c, "sketch.max_file_bytes", 1024, 1 << 30)?),
@@ -156,6 +162,7 @@ mod tests {
         assert_eq!((s.damping_start, s.damping_factor), (1e-3, 10.0));
         assert_eq!(s.damping_max, 1e12);
         assert_eq!(s.stall_tolerance, 1e-7);
+        assert_eq!((s.spline_samples, s.spline_steps), (16, 8));
         assert_eq!((s.max_elements, s.max_constraints), (500, 1000));
         assert_eq!(s.max_file_bytes, 1_048_576);
         assert_eq!(s.max_sketches, 64);
@@ -199,6 +206,8 @@ mod tests {
             "[sketch]\nmax_sketches = 0\n",
             "[sketch]\nprofile_min_area = 0\n",
             "[sketch]\nprofile_chord = 2\n",
+            "[sketch]\nspline_samples = 1\n",
+            "[sketch]\nspline_steps = 0\n",
         ] {
             let error = SketchSettings::with_user_config(text).unwrap_err();
             assert_eq!(error.code(), "PHOENIX-CAD-011", "{text:?}: {error}");

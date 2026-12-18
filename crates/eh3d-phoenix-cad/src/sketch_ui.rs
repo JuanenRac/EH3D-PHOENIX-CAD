@@ -27,6 +27,7 @@ use crate::enclosure::Face;
 use crate::history::History;
 use crate::lang::{fill, Lang, Msg};
 use crate::scad::mm_text;
+use crate::sketch::curve::{ellipse_points, spline_points};
 use crate::sketch::file;
 use crate::sketch::settings::{SketchSettings, DEFAULT_SKETCH_CONFIG};
 use crate::sketch::solver::Outcome;
@@ -795,6 +796,23 @@ fn circle_distance(p: Mm, center: Mm, radius: f64) -> Option<(f64, Mm)> {
     Some(((d - radius).abs(), nearest))
 }
 
+/// The distance from a point to a polyline (closed or not) and the nearest point of it.
+fn polyline_distance(p: Mm, points: &[Mm], closed: bool) -> Option<(f64, Mm)> {
+    let n = points.len();
+    if n < 2 {
+        return None;
+    }
+    let last = if closed { n } else { n - 1 };
+    let mut best: Option<(f64, Mm)> = None;
+    for i in 0..last {
+        let found = segment_distance(p, points[i], points[(i + 1) % n]);
+        if best.is_none_or(|(d, _)| found.0 < d) {
+            best = Some(found);
+        }
+    }
+    best
+}
+
 fn direction(center: Mm, p: Mm) -> f64 {
     let (dx, dy): (f64, f64) = (p.0 - center.0, p.1 - center.1);
     dy.atan2(dx)
@@ -901,6 +919,8 @@ fn kind_msg(kind: Kind) -> Msg {
         Kind::Line => Msg::ElLine,
         Kind::Circle => Msg::ElCircle,
         Kind::Arc => Msg::ElArc,
+        Kind::Ellipse => Msg::ElEllipse,
+        Kind::Spline => Msg::ElSpline,
     }
 }
 
@@ -1186,7 +1206,41 @@ impl SketchEditor {
         }
     }
 
-    /// The nearest object (line, circle or arc) to a point and the nearest place of it.
+    /// The points of the polyline that stands for an ellipse or a span of a spline in the
+    /// sketch (the second is whether it is closed), as the canvas draws it.
+    fn curve_points(&self, id: ElementId) -> Option<(Vec<Mm>, bool)> {
+        match self.sketch.element(id)? {
+            Element::Ellipse {
+                center,
+                axis_end,
+                semi_minor,
+            } => Some((
+                ellipse_points(
+                    self.position(*center)?,
+                    self.position(*axis_end)?,
+                    mm_of(*semi_minor),
+                    self.ui.arc_segments as usize,
+                ),
+                true,
+            )),
+            Element::Spline { controls } => {
+                let c = [
+                    self.position(controls[0])?,
+                    self.position(controls[1])?,
+                    self.position(controls[2])?,
+                    self.position(controls[3])?,
+                ];
+                Some((
+                    spline_points(&c, (self.ui.arc_segments as usize / 4).max(8)),
+                    false,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The nearest object (line, circle, arc, ellipse or spline) to a point and the nearest place
+    /// of it.
     fn nearest_object(&self, p: Mm, within: f64) -> Option<(ElementId, Mm)> {
         let mut best: Option<(f64, ElementId, Mm)> = None;
         for entry in self.sketch.elements() {
@@ -1211,6 +1265,9 @@ impl SketchEditor {
                         _ => None,
                     }
                 }
+                Element::Ellipse { .. } | Element::Spline { .. } => self
+                    .curve_points(entry.id)
+                    .and_then(|(points, closed)| polyline_distance(p, &points, closed)),
             };
             if let Some((d, at)) = found {
                 if d <= within && best.is_none_or(|(bd, _, _)| d < bd) {
@@ -2607,6 +2664,15 @@ impl SketchEditor {
                         format!("{center}, R {}", mm_text(radius.get()))
                     }
                     Element::Arc { center, start, end } => format!("{center}: {start} - {end}"),
+                    Element::Ellipse {
+                        center,
+                        axis_end,
+                        semi_minor,
+                    } => format!("{center}: {axis_end}, b {}", mm_text(semi_minor.get())),
+                    Element::Spline { controls } => format!(
+                        "{} {} {} {}",
+                        controls[0], controls[1], controls[2], controls[3]
+                    ),
                 };
                 ElementRow {
                     id: e.id,
@@ -2808,6 +2874,10 @@ impl SketchEditor {
                 Some(Element::Line { a, b }) => vec![*a, *b],
                 Some(Element::Circle { center, .. }) => vec![*center],
                 Some(Element::Arc { center, start, end }) => vec![*center, *start, *end],
+                Some(Element::Ellipse {
+                    center, axis_end, ..
+                }) => vec![*center, *axis_end],
+                Some(Element::Spline { controls }) => controls.to_vec(),
                 None => Vec::new(),
             };
             for p in parts {
@@ -3168,6 +3238,19 @@ impl SketchEditor {
                         });
                     }
                 }
+                Element::Ellipse { .. } | Element::Spline { .. } => {
+                    if let Some((mut points, closed)) = self.curve_points(entry.id) {
+                        if closed {
+                            if let Some(first) = points.first().copied() {
+                                points.push(first);
+                            }
+                        }
+                        out.push(Prim::Polyline {
+                            points: to_px(points),
+                            stroke,
+                        });
+                    }
+                }
             }
         }
         for entry in self.sketch.elements() {
@@ -3190,7 +3273,13 @@ impl SketchEditor {
                 let (a, b) = (self.position(*a)?, self.position(*b)?);
                 Some(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0))
             }
-            Element::Circle { center, .. } | Element::Arc { center, .. } => self.position(*center),
+            Element::Circle { center, .. }
+            | Element::Arc { center, .. }
+            | Element::Ellipse { center, .. } => self.position(*center),
+            Element::Spline { controls } => {
+                let (a, b) = (self.position(controls[1])?, self.position(controls[2])?);
+                Some(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0))
+            }
         }
     }
 

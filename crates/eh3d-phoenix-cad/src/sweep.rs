@@ -113,6 +113,11 @@ pub fn path_of(sketch: &Sketch) -> Result<Path, CadError> {
                 circles += 1;
                 circle = Some((point_of(sketch, center)?, radius.get()));
             }
+            Element::Ellipse { .. } | Element::Spline { .. } => {
+                return Err(bad(
+                    "a path is made of lines and arcs (or one circle): an ellipse or a spline is not one of them",
+                ));
+            }
         }
     }
     if circles > 0 {

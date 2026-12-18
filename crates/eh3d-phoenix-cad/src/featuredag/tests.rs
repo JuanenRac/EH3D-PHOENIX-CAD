@@ -896,7 +896,7 @@ fn the_operations_have_names_inputs_and_keys() {
     assert_eq!(Op::from_name("sphere"), None);
     assert_eq!(
         Op::ALL.map(Op::inputs),
-        [0, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 0]
+        [0, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 0, 1]
     );
     assert_eq!(Op::Box.keys().len(), 6);
     assert!(Op::Union.keys().is_empty());
@@ -1567,4 +1567,105 @@ fn the_booleans_of_triangles_work_at_every_angle_of_the_second_box() {
         }
     }
     assert!(!report.contains("clean=false"), "{report}");
+}
+
+#[test]
+fn a_threaded_hole_is_a_block_less_a_rod_in_one_node() {
+    let c = cfg();
+    let mut d = dag();
+    d.add_feature(
+        id(1),
+        "block",
+        Op::Box,
+        &[],
+        &[
+            ("x", "0 mm"),
+            ("y", "0 mm"),
+            ("z", "0 mm"),
+            ("sx", "20 mm"),
+            ("sy", "20 mm"),
+            ("sz", "8 mm"),
+        ],
+        &c,
+    )
+    .unwrap();
+    let hole = [
+        ("axis", "2"),
+        ("x", "10 mm"),
+        ("y", "10 mm"),
+        ("z", "-1 mm"),
+        ("diameter", "6 mm"),
+        ("pitch", "1 mm"),
+        ("length", "10 mm"),
+    ];
+    d.add_feature(id(2), "tapped", Op::ThreadHole, &[id(1)], &hole, &c)
+        .unwrap();
+    // the same part made with a thread node and a difference
+    d.add_feature(id(3), "bolt", Op::Thread, &[], &hole, &c)
+        .unwrap();
+    d.add_feature(id(4), "by_hand", Op::Difference, &[id(1), id(3)], &[], &c)
+        .unwrap();
+    let r = d.rebuild(&c).unwrap();
+    assert!(r.is_clean(), "{r:?}");
+    let one = d.skew(id(2)).unwrap();
+    let two = d.skew(id(4)).unwrap();
+    assert!(crate::meshbool::is_closed(&one.triangles));
+    assert_eq!(one.triangles.len(), two.triangles.len());
+    assert!((one.volume_nm3() - two.volume_nm3()).abs() < 1.0e6);
+    // the hole goes through: the block lost the volume of the rod inside it (8 of its 10 mm)
+    let rod = d.skew(id(3)).unwrap().volume_nm3() / MM3 as f64;
+    let left = one.volume_nm3() / MM3 as f64;
+    let inside = rod * 8.0 / 10.0;
+    assert!(
+        (left - (3200.0 - inside)).abs() < 0.05 * inside,
+        "{left} {inside}"
+    );
+}
+
+#[test]
+fn a_threaded_hole_needs_a_solid_and_a_thread_that_can_be_made() {
+    let c = cfg();
+    let mut d = dag();
+    let hole = [
+        ("axis", "2"),
+        ("x", "0 mm"),
+        ("y", "0 mm"),
+        ("z", "0 mm"),
+        ("diameter", "6 mm"),
+        ("pitch", "1 mm"),
+        ("length", "5 mm"),
+    ];
+    assert!(d
+        .add_feature(id(1), "alone", Op::ThreadHole, &[], &hole, &c)
+        .is_err());
+    d.add_feature(
+        id(2),
+        "block",
+        Op::Box,
+        &[],
+        &[
+            ("x", "0 mm"),
+            ("y", "0 mm"),
+            ("z", "0 mm"),
+            ("sx", "10 mm"),
+            ("sy", "10 mm"),
+            ("sz", "5 mm"),
+        ],
+        &c,
+    )
+    .unwrap();
+    // a pitch too coarse for the diameter: the node fails and says so
+    let coarse = [
+        ("axis", "2"),
+        ("x", "5 mm"),
+        ("y", "5 mm"),
+        ("z", "0 mm"),
+        ("diameter", "6 mm"),
+        ("pitch", "6 mm"),
+        ("length", "5 mm"),
+    ];
+    d.add_feature(id(3), "bad", Op::ThreadHole, &[id(2)], &coarse, &c)
+        .unwrap();
+    let r = d.rebuild(&c).unwrap();
+    assert!(!r.is_clean());
 }

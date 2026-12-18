@@ -110,6 +110,7 @@ pub fn part_nodes(
             | Op::Difference
             | Op::Rotate
             | Op::Turn
+            | Op::ThreadHole
             | Op::Grow
             | Op::Shrink
             | Op::Shell => {

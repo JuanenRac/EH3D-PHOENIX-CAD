@@ -1,6 +1,6 @@
 # EH3D-PHOENIX-CAD: the 2D sketch
 
-A sketch is a drawing on a plane of the box (points, lines, circles, arcs) that is held together by constraints. The person says what must be true (this line is horizontal, that circle is tangent to these two lines, this side is 40 mm) and the solver moves the drawing until it is. The library part is `eh3d_phoenix_cad::sketch`; it needs no window. The window draws it (see *The window*), the sketches of a project are kept in the project file (see *The sketches in the project file*), and a closed outline can be raised from a face or cut into it (see *Extrusions and pockets*).
+A sketch is a drawing on a plane of the box (points, lines, circles, arcs, ellipses and spans of a spline) that is held together by constraints. The person says what must be true (this line is horizontal, that circle is tangent to these two lines, this side is 40 mm) and the solver moves the drawing until it is. The library part is `eh3d_phoenix_cad::sketch`; it needs no window. The window draws it (see *The window*), the sketches of a project are kept in the project file (see *The sketches in the project file*), and a closed outline can be raised from a face or cut into it (see *Extrusions and pockets*).
 
 ## The plane
 
@@ -14,6 +14,8 @@ A sketch lives on a **plane**: one of the six faces of the box, an origin given 
 | Line | two points | none: it follows its points |
 | Circle | a centre point and a radius | `radius` |
 | Arc | a centre and a start and an end point, counter-clockwise from the start to the end | none; the end is kept as far from the centre as the start is |
+| Ellipse | a centre point, a point at the end of the first semi-axis (it gives that semi-axis and the turn of the ellipse) and the length of the second semi-axis, at a right angle to the first (it may be the longer one) | `semi_minor`; five degrees of freedom with the two points |
+| Spline | one span of a uniform cubic B-spline: four different control points; the curve runs from `(P0 + 4 P1 + P2) / 6` to `(P1 + 4 P2 + P3) / 6`, and a chain of spans that share three control points with the next one is smooth (the second derivative is continuous), a closed one too | none; the control points are points |
 | Polyline | points and the lines between them (the last back to the first when closed); the lines share their points, so nothing has to be glued | the points |
 | Rectangle | four points, four lines and four constraints (two horizontal, two vertical) | the points; four degrees of freedom are left (the position of a corner, the width and the height) |
 
@@ -28,7 +30,7 @@ Geometric:
 | Constraint | Holds when | Rows |
 |---|---|---|
 | Coincident | two points are the same | 2 |
-| Point on object | a point lies on a line (the whole line, not only the segment), a circle or the circle of an arc | 1 |
+| Point on object | a point lies on a line (the whole line, not only the segment), a circle or the circle of an arc, an ellipse or a span of a spline | 1 |
 | Horizontal / Vertical | a line, or two points, share the second / first coordinate | 1 |
 | Parallel | two lines are parallel | 1 |
 | Perpendicular | two lines are perpendicular | 1 |
@@ -69,7 +71,9 @@ A dimension holds a value and, if wanted, an **expression**: a variable of the p
 
 ## The solver
 
-Every constraint gives one or two **residuals**, numbers that are zero when the constraint holds (a distance minus its value; for two lines that must be parallel, the offset of the second end of one from the other line). The unknowns are the coordinates of the points and the radii of the circles, in millimetres. The solver looks for the values that make every residual zero:
+Every constraint gives one or two **residuals**, numbers that are zero when the constraint holds (a distance minus its value; for two lines that must be parallel, the offset of the second end of one from the other line). The unknowns are the coordinates of the points, the radii of the circles and the second semi-axes of the ellipses, in millimetres. The solver looks for the values that make every residual zero:
+
+A point on an ellipse is one row: the point taken into the axes of the ellipse, put in `x^2/a^2 + y^2/b^2 - 1` and multiplied by `a b / (a + b)` so that it is a length (for a circle it is the distance to the circle to the first order; it is smooth also at the centre). A point on a span of a spline is one row: the distance from the point to the nearest point of the span, with the sign of the side of the curve it is on (the nearest point is the best of `spline_samples + 1` samples of the span refined by `spline_steps` steps of Newton, kept inside the span, so a point beyond an end of the span is not on it). Ellipses and splines take no other constraint yet (tangent, equal, dimensions: refused with `PHOENIX-CAD-032`).
 
 1. it starts from the positions of the sketch;
 2. at each step it builds the Jacobian by central differences and solves `(J'J + lambda I) d = -J'r` (damped least squares, Levenberg and Marquardt) by Cholesky; the step is cut to the largest step of the settings;
@@ -107,6 +111,7 @@ All tuned values are in `phoenix-cad-sketch.default.cfg` (section `[sketch]`), r
 | `rank_tolerance` | 0.000001 | relative size under which a row adds nothing |
 | `damping_start`, `damping_factor`, `damping_max` | 0.001, 10, 1e12 | the damping of the least squares |
 | `stall_tolerance` | 0.0000001 | the gradient under which the solver is at a minimum that is not a solution |
+| `spline_samples`, `spline_steps` | 16, 8 | the samples of a span of a spline from which the search for its nearest point starts, and the steps of Newton that refine it |
 | `max_elements`, `max_constraints` | 500, 1000 | the most of each in a sketch |
 | `max_file_bytes` | 1048576 | the largest sketch file read |
 | `max_sketches` | 64 | the most sketches a project keeps in its file |
@@ -137,7 +142,7 @@ phoenix-sketch 1
 name ...
 ```
 
-Each `[sketch]` is followed by the text of one sketch in the form below (its first line is `phoenix-sketch 1`, or `phoenix-sketch 2` when the sketch has one of the kinds of constraint that came with the second version: `collinear`, `point_line_distance`, `line_angle`, `concentric`, `symmetric_lines` and `symmetric_circles`; this program reads both, writes the lowest version that can hold the sketch, refuses a file of version 1 that has one of those kinds, and a program that reads only version 1 refuses a file of version 2 with the two versions in the message, so a sketch that does not use the newer kinds is still read by it), and the sketches come in the order of their names (a name is used once). Lengths are integer nanometres and angles integer nano-degrees. The line of an element may end with `construction`; a constraint is `on` or `off` (`ref` and `refoff` for a reference dimension, which need `phoenix-sketch 3`); a dimension may end with ` = ` and its expression. The text written is always the same for the same sketches. A text that is not in that one form, a sketch that does not hold together, two sketches of one name or more sketches than `max_sketches` allows is refused with `PHOENIX-CAD-035`, and the message names the sketch.
+Each `[sketch]` is followed by the text of one sketch in the form below (its first line is `phoenix-sketch 1`, or `phoenix-sketch 2` when the sketch has one of the kinds of constraint that came with the second version: `collinear`, `point_line_distance`, `line_angle`, `concentric`, `symmetric_lines` and `symmetric_circles`; this program reads both, writes the lowest version that can hold the sketch, refuses a file of version 1 that has one of those kinds, and a program that reads only version 1 refuses a file of version 2 with the two versions in the message, so a sketch that does not use the newer kinds is still read by it), and the sketches come in the order of their names (a name is used once). Lengths are integer nanometres and angles integer nano-degrees. The line of an element may end with `construction`; a constraint is `on` or `off` (`ref` and `refoff` for a reference dimension, which need `phoenix-sketch 3`); a dimension may end with ` = ` and its expression. An ellipse is written `ellipse CENTRE AXIS_END SEMI_MINOR` and a span of a spline `spline P0 P1 P2 P3`; a sketch that has either is written as `phoenix-sketch 4` (a file of an older version that has one is refused, and a program that reads only the older versions refuses the file with its version). The text written is always the same for the same sketches. A text that is not in that one form, a sketch that does not hold together, two sketches of one name or more sketches than `max_sketches` allows is refused with `PHOENIX-CAD-035`, and the message names the sketch.
 
 * **Old projects**: a project without the domain opens as it always did, with no sketch, and saving it writes no domain.
 * **A domain this program does not know to read**: of a newer version, or damaged, the project opens **read-only** with the error in the status bar, the steps that need the sketch are shown as failed, and nothing can be written over it; the bytes stay as they were.
@@ -254,7 +259,7 @@ The output is `kind,subject,other,value,code` (and a line `freedom,,,N,` when th
 
 ## What is not here yet
 
-Reference (driven) dimensions, ellipses and splines, tangent continuity at the end of an arc, extruding only some of the outlines of a sketch, tapered or symmetric extrusions, sketches on a plane with an offset or on a face of an extrusion (the faces of an extrusion have no names yet), a pocket checked against the holes and posts it meets, and the drawing of extrusions and pockets in the script. The sketch has only been tried on sketches made by its own tests, with values worked out by hand. The drawing code of the window of the sketch has never been opened on a screen: its look, its layout and its behaviour with the mouse are checked by no test.
+Tangent, equal and dimension constraints on an ellipse or a spline and tools in the window to draw them (the window draws, picks and lists them, and the solver keeps a point on them), tangent continuity at the end of an arc, extruding only some of the outlines of a sketch, tapered or symmetric extrusions, sketches on a plane with an offset or on a face of an extrusion (the faces of an extrusion have no names yet), a pocket checked against the holes and posts it meets, and the drawing of extrusions and pockets in the script. The sketch has only been tried on sketches made by its own tests, with values worked out by hand. The drawing code of the window of the sketch has never been opened on a screen: its look, its layout and its behaviour with the mouse are checked by no test.
 
 ## Reference dimensions
 

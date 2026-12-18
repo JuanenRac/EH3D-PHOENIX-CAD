@@ -290,6 +290,9 @@ words! {
     FRACTION = ["Inch fraction (1/N)", "Fracción de pulgada (1/N)", "Frazione di pollice (1/N)", "Zollbruch (1/N)", "Fraction de pouce (1/N)", "Fração de polegada (1/N)", "英寸分数 (1/N)", "インチ分数 (1/N)"];
     OPERATIONW = ["Operation", "Operación", "Operazione", "Operation", "Opération", "Operação", "运算", "演算"];
     EDGEW = ["Edge X:Y:Z..X:Y:Z", "Arista X:Y:Z..X:Y:Z", "Spigolo X:Y:Z..X:Y:Z", "Kante X:Y:Z..X:Y:Z", "Arête X:Y:Z..X:Y:Z", "Aresta X:Y:Z..X:Y:Z", "边 X:Y:Z..X:Y:Z", "エッジ X:Y:Z..X:Y:Z"];
+    CENTREW = ["Centre of the circle X:Y:Z", "Centro del círculo X:Y:Z", "Centro del cerchio X:Y:Z", "Mittelpunkt des Kreises X:Y:Z", "Centre du cercle X:Y:Z", "Centro do círculo X:Y:Z", "圆心 X:Y:Z", "円の中心 X:Y:Z"];
+    CIRCLEW = ["Radius of the circle", "Radio del círculo", "Raggio del cerchio", "Kreisradius", "Rayon du cercle", "Raio do círculo", "圆的半径", "円の半径"];
+    RIMAXISW = ["Axis of the circle", "Eje del círculo", "Asse del cerchio", "Achse des Kreises", "Axe du cercle", "Eixo do círculo", "圆的轴", "円の軸"];
     RADIUSW = ["Radius", "Radio", "Raggio", "Radius", "Rayon", "Raio", "半径", "半径"];
     SEGMENTSW = ["Segments", "Segmentos", "Segmenti", "Segmente", "Segments", "Segmentos", "分段数", "分割数"];
     PITCHW = ["Pitch", "Paso", "Passo", "Steigung", "Pas", "Passo", "螺距", "ピッチ"];
@@ -2433,6 +2436,34 @@ pub const COMMANDS: &[Command] = &[
             MESHIN,
             MESHOUT,
             need("--edge", EDGEW, Kind::Text),
+            need("--radius", RADIUSW, Kind::Quantity("mm")),
+            arg("--segments", SEGMENTSW, Kind::Count(8, 720)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-round-rim",
+        "mesh-round-rim",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Round a circular rim",
+            "Redondear un borde circular",
+            "Arrotonda un bordo circolare",
+            "Kreisförmigen Rand verrunden",
+            "Arrondir un bord circulaire",
+            "Arredondar um bordo circular",
+            "给圆形边缘倒圆",
+            "円形のふちを丸める"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            need("--centre", CENTREW, Kind::Text),
+            need("--axis", RIMAXISW, Kind::Choice(&["x", "y", "z"])),
+            need("--circle", CIRCLEW, Kind::Quantity("mm")),
             need("--radius", RADIUSW, Kind::Quantity("mm")),
             arg("--segments", SEGMENTSW, Kind::Count(8, 720)),
             OVERW

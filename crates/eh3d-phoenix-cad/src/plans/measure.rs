@@ -158,6 +158,10 @@ pub fn resolve(r: &Ref, model: &Model) -> Result<Resolved, Fail> {
                     INVALID,
                     format!("the element {element} of {sketch} is a point"),
                 )),
+                Element::Ellipse { .. } | Element::Spline { .. } => Err((
+                    INVALID,
+                    format!("the element {element} of {sketch} is an ellipse or a spline: measure its points"),
+                )),
             }
         }
     }

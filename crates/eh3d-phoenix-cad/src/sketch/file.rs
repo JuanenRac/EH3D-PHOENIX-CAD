@@ -9,7 +9,8 @@
 //! The file has its own version in its first line (1, or 2 when the sketch has a kind of constraint
 //! that came with the second version: `collinear`, `point_line_distance`, `line_angle`,
 //! `concentric`, `symmetric_lines` and `symmetric_circles`; a program that reads only version 1 refuses such a file with its version, and a
-//! file of version 1 that has one of those kinds is refused), and the same text is what the domain `sketch`
+//! file of version 1 that has one of those kinds is refused; 3 when a dimension is a reference one, and 4 when the sketch has an ellipse or a span
+//! of a spline), and the same text is what the domain `sketch`
 //! of the project file holds for each sketch. One line for the header, one for the name, one for the plane, one for the counters of
 //! the identifiers and then one line for each element and each constraint, in the order they
 //! were added:
@@ -47,7 +48,13 @@ use crate::units::Angle;
 use crate::{CadError, Length};
 
 /// The newest version of the format that this program reads.
-pub const FILE_VERSION: u32 = 3;
+pub const FILE_VERSION: u32 = 4;
+
+/// The version that came with the reference dimensions.
+pub const REF_VERSION: u32 = 3;
+
+/// The version that came with the ellipse and the span of a spline.
+pub const CURVES_VERSION: u32 = 4;
 
 /// The version that came with the second set of kinds of constraint.
 const KINDS_VERSION: u32 = 2;
@@ -65,12 +72,20 @@ const VERSION_2_KINDS: [&str; 6] = [
     "symmetric_circles",
 ];
 
-/// The version a sketch is written with: 3 when it has a reference dimension (the state `ref`),
-/// else 2 when it has a constraint that came with that version and 1 otherwise, so that a sketch
-/// that does not need what is newer can still be read by a program that reads the older versions.
+/// The version a sketch is written with: 4 when it has an ellipse or a span of a spline, else 3
+/// when it has a reference dimension (the state `ref`), else 2 when it has a constraint that came
+/// with that version and 1 otherwise, so that a sketch that does not need what is newer can still
+/// be read by a program that reads the older versions.
 pub fn version_of(sketch: &Sketch) -> u32 {
+    if sketch
+        .elements()
+        .iter()
+        .any(|e| matches!(e.element, Element::Ellipse { .. } | Element::Spline { .. }))
+    {
+        return CURVES_VERSION;
+    }
     if sketch.constraints().iter().any(|c| c.reference) {
-        return FILE_VERSION;
+        return REF_VERSION;
     }
     let newer = sketch
         .constraints()
@@ -178,6 +193,15 @@ pub fn to_text(sketch: &Sketch) -> String {
             Element::Line { a, b } => format!("line {a} {b}"),
             Element::Circle { center, radius } => format!("circle {center} {}", radius.get()),
             Element::Arc { center, start, end } => format!("arc {center} {start} {end}"),
+            Element::Ellipse {
+                center,
+                axis_end,
+                semi_minor,
+            } => format!("ellipse {center} {axis_end} {}", semi_minor.get()),
+            Element::Spline { controls } => format!(
+                "spline {} {} {} {}",
+                controls[0], controls[1], controls[2], controls[3]
+            ),
         };
         let tail = if e.construction { " construction" } else { "" };
         let _ = writeln!(out, "{} {body}{tail}", e.id);
@@ -454,7 +478,7 @@ fn parse_constraint(
     Ok(c)
 }
 
-fn parse_element(line: usize, words: &[&str]) -> Result<(Element, bool), CadError> {
+fn parse_element(line: usize, version: u32, words: &[&str]) -> Result<(Element, bool), CadError> {
     let (construction, words) = match words.split_last() {
         Some((&"construction", rest)) => (true, rest),
         _ => (false, words),
@@ -490,6 +514,31 @@ fn parse_element(line: usize, words: &[&str]) -> Result<(Element, bool), CadErro
                 center: element_id(line, args[0])?,
                 start: element_id(line, args[1])?,
                 end: element_id(line, args[2])?,
+            }
+        }
+        "ellipse" | "spline" if version < CURVES_VERSION => {
+            return Err(bad(
+                line,
+                format!("{kind} needs a file of version {CURVES_VERSION}"),
+            ));
+        }
+        "ellipse" => {
+            exactly(line, "ellipse", args, 3)?;
+            Element::Ellipse {
+                center: element_id(line, args[0])?,
+                axis_end: element_id(line, args[1])?,
+                semi_minor: length(line, args[2])?,
+            }
+        }
+        "spline" => {
+            exactly(line, "spline", args, 4)?;
+            Element::Spline {
+                controls: [
+                    element_id(line, args[0])?,
+                    element_id(line, args[1])?,
+                    element_id(line, args[2])?,
+                    element_id(line, args[3])?,
+                ],
             }
         }
         other => return Err(bad(line, format!("{other:?} is not a kind of element"))),
@@ -578,7 +627,7 @@ pub fn from_text(text: &str) -> Result<Sketch, CadError> {
                     return Err(bad(line, "an element has no expression"));
                 }
                 let id = element_id(line, w)?;
-                let (element, construction) = parse_element(line, rest)?;
+                let (element, construction) = parse_element(line, version, rest)?;
                 elements.push(Entry {
                     id,
                     element,
@@ -597,10 +646,10 @@ pub fn from_text(text: &str) -> Result<Sketch, CadError> {
                     "refoff" => (false, true),
                     other => return Err(bad(line, format!("{other:?} is not on or off"))),
                 };
-                if reference && version < FILE_VERSION {
+                if reference && version < REF_VERSION {
                     return Err(bad(
                         line,
-                        format!("a reference dimension needs a file of version {FILE_VERSION}"),
+                        format!("a reference dimension needs a file of version {REF_VERSION}"),
                     ));
                 }
                 let Some((kind, args)) = rest.split_first() else {
@@ -767,7 +816,7 @@ mod tests {
             .unwrap();
         assert_eq!(version_of(&k), BASE_VERSION);
         k.set_reference(held, true).unwrap();
-        assert_eq!(version_of(&k), FILE_VERSION);
+        assert_eq!(version_of(&k), REF_VERSION);
         let text = to_text(&k);
         assert!(text.starts_with("phoenix-sketch 3\n"), "{text}");
         assert!(text.contains(" ref distance "), "{text}");
@@ -804,7 +853,7 @@ mod tests {
         let cases: Vec<(String, &str)> = vec![
             ("".into(), "not a sketch file"),
             ("hello 1\n".into(), "not a sketch file"),
-            ("phoenix-sketch 4\n".into(), "version 4"),
+            ("phoenix-sketch 5\n".into(), "version 5"),
             ("phoenix-sketch 0\n".into(), "1 or more"),
             ("phoenix-sketch x\n".into(), "version is missing"),
             ("phoenix-sketch 1\n".into(), "name is missing"),
@@ -1312,10 +1361,10 @@ mod tests {
         let old = text.replacen("phoenix-sketch 2", "phoenix-sketch 1", 1);
         let e = from_text(&old).unwrap_err().to_string();
         assert!(e.contains("concentric needs a file of version 2"), "{e}");
-        let newer = text.replacen("phoenix-sketch 2", "phoenix-sketch 4", 1);
+        let newer = text.replacen("phoenix-sketch 2", "phoenix-sketch 5", 1);
         let e = from_text(&newer).unwrap_err().to_string();
         assert!(
-            e.contains("version 4 and this program reads up to 3"),
+            e.contains("version 5 and this program reads up to 4"),
             "{e}"
         );
         // a file of version 1 without the newer kinds is read as it always was, and so is the
@@ -1333,5 +1382,68 @@ c1 on horizontal e3
         let two = from_text(&plain.replacen("phoenix-sketch 1", "phoenix-sketch 2", 1)).unwrap();
         assert_eq!(one, two);
         assert_eq!(to_text(&two), plain);
+    }
+
+    #[test]
+    fn an_ellipse_and_a_spline_are_written_and_read_back() {
+        let mut k = sketch();
+        let c = k.add_point(mm(0), mm(0)).unwrap();
+        let e = k.add_point(mm(6), mm(0)).unwrap();
+        let ellipse = k.add_ellipse(c, e, mm(2)).unwrap();
+        let p: Vec<ElementId> = [(0, 5), (2, 8), (4, 5), (6, 8)]
+            .iter()
+            .map(|(x, y)| k.add_point(mm(*x), mm(*y)).unwrap())
+            .collect();
+        let span = k.add_spline([p[0], p[1], p[2], p[3]]).unwrap();
+        k.set_construction(span, true).unwrap();
+        let q = k.add_point(mm(3), mm(1)).unwrap();
+        k.add_constraint(Constraint::PointOnObject {
+            point: q,
+            object: ellipse,
+        })
+        .unwrap();
+        let text = to_text(&k);
+        assert!(
+            text.contains("e2 point 6000000 0\ne3 ellipse e1 e2 2000000\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("{span} spline e4 e5 e6 e7 construction\n")),
+            "{text}"
+        );
+        assert!(text.starts_with("phoenix-sketch 4\n"), "{text}");
+        assert_eq!(version_of(&k), CURVES_VERSION);
+        let back = from_text(&text).unwrap();
+        assert_eq!(back, k);
+        assert_eq!(to_text(&back), text);
+        // a file of an older version that has one of the curves is refused with the version
+        let old = text.replacen("phoenix-sketch 4", "phoenix-sketch 3", 1);
+        let e = from_text(&old).unwrap_err().to_string();
+        assert!(e.contains("needs a file of version 4"), "{e}");
+        // a sketch without a curve is still written as the version it needs
+        assert_eq!(version_of(&sketch()), BASE_VERSION);
+    }
+
+    #[test]
+    fn a_damaged_ellipse_or_spline_line_is_refused() {
+        let head = "phoenix-sketch 4\nname a\nplane top 0 0 0\nnext 9 2\n";
+        let points = "e1 point 0 0\ne2 point 5 0\ne3 point 1 1\ne4 point 2 2\ne5 point 3 3\n";
+        for (tail, why) in [
+            ("e6 ellipse e1 e2\n", "ellipse takes 3"),
+            ("e6 ellipse e1 e1 5\n", "two different points"),
+            ("e6 ellipse e1 e2 0\n", "positive semi-axes"),
+            ("e6 ellipse e1 e2 -5\n", "positive semi-axes"),
+            ("e6 ellipse e1 e6 5\n", "needs e6 before it"),
+            ("e6 spline e1 e2 e3\n", "spline takes 4"),
+            ("e6 spline e1 e2 e3 e3\n", "four different points"),
+            ("e6 spline e1 e2 e3 e9\n", "needs e9 before it"),
+        ] {
+            let error = from_text(&format!("{head}{points}{tail}"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(why), "{tail:?}: {error}");
+        }
+        let ok = format!("{head}{points}e6 ellipse e1 e2 5\ne7 spline e1 e2 e3 e4\n");
+        assert_eq!(from_text(&ok).unwrap().elements().len(), 7);
     }
 }

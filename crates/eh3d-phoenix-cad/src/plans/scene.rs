@@ -238,6 +238,25 @@ fn sketch_items(sk: &Sketch) -> Option<Built> {
                 grow(c, r);
                 items.push((layer, Shape::Arc { c, r, a0, a1 }));
             }
+            Element::Ellipse { .. } | Element::Spline { .. } => {
+                let tolerance = crate::profile::ProfileLimits::shipped().chord_nm as f64;
+                let Some(flat) = sk.curve_polyline_nm(e.id, tolerance) else {
+                    continue;
+                };
+                let corners: Vec<(i64, i64)> = flat
+                    .iter()
+                    .map(|p| (p.0.round() as i64, p.1.round() as i64))
+                    .collect();
+                let closed = matches!(e.element, Element::Ellipse { .. });
+                let n = corners.len();
+                let last = if closed { n } else { n.saturating_sub(1) };
+                for i in 0..last {
+                    let (a, b) = (corners[i], corners[(i + 1) % n]);
+                    grow(a, 0);
+                    grow(b, 0);
+                    items.push((layer, Shape::Line { a, b }));
+                }
+            }
             Element::Point { .. } => {}
         }
     }

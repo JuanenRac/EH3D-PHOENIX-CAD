@@ -443,6 +443,30 @@ fn point_of(sketch: &Sketch, id: crate::sketch::ElementId) -> Result<Pt, CadErro
     Ok((x.get(), y.get()))
 }
 
+/// The corners of the straight chords that stand for an ellipse or a span of a spline, in
+/// nanometres, with no two equal ones in a row (and, for an ellipse, the last different from the
+/// first).
+fn curve_corners(
+    sketch: &Sketch,
+    id: crate::sketch::ElementId,
+    limits: &ProfileLimits,
+) -> Result<Vec<Pt>, CadError> {
+    let flat = sketch
+        .curve_polyline_nm(id, limits.chord_nm as f64)
+        .ok_or_else(|| bad("a curve of the sketch has points that are not there"))?;
+    let mut out: Vec<Pt> = Vec::with_capacity(flat.len());
+    for p in flat {
+        let q = (p.0.round() as i64, p.1.round() as i64);
+        if out.last() != Some(&q) {
+            out.push(q);
+        }
+    }
+    if matches!(sketch.element(id), Some(Element::Ellipse { .. })) && out.first() == out.last() {
+        out.pop();
+    }
+    Ok(out)
+}
+
 fn chains(segs: &[Seg], limits: &ProfileLimits) -> Result<Vec<Vec<Piece>>, CadError> {
     let mut nodes: Vec<Pt> = Vec::new();
     let mut ends: Vec<(usize, usize)> = Vec::with_capacity(segs.len());
@@ -648,6 +672,33 @@ impl Profile {
                         r,
                         limits.chord_nm,
                     ));
+                }
+                Element::Ellipse { .. } => {
+                    // a closed outline of straight chords that sag from the ellipse by no more
+                    // than the chord of the limits
+                    let corners = curve_corners(sketch, entry.id, limits)?;
+                    if corners.len() < 3 {
+                        return Err(bad("an ellipse is too small to be an outline"));
+                    }
+                    let n = corners.len();
+                    let pieces: Vec<Piece> = (0..n)
+                        .map(|i| Piece::Line {
+                            from: corners[i],
+                            to: corners[(i + 1) % n],
+                        })
+                        .collect();
+                    outlines.push(Outline::chain(pieces, limits.chord_nm));
+                }
+                Element::Spline { .. } => {
+                    // the span as straight chords; it joins the other pieces at its two ends
+                    let corners = curve_corners(sketch, entry.id, limits)?;
+                    for pair in corners.windows(2) {
+                        segs.push(Seg {
+                            center: None,
+                            p: pair[0],
+                            q: pair[1],
+                        });
+                    }
                 }
             }
         }
@@ -1081,5 +1132,65 @@ mod tests {
         assert_eq!(a, Profile::from_sketch(&s, &limits()).unwrap());
         assert_eq!(a.regions[0].holes.len(), 2);
         assert!(a.regions[0].holes[0].circle_of().unwrap().0 .0 < 20_000_000);
+    }
+
+    #[test]
+    fn an_ellipse_is_a_closed_outline_with_its_area_and_a_hole_can_be_cut_in_it() {
+        // a = 20 mm along x, b = 10 mm: area pi * 20 * 10 = 628.3185 mm2 (the chords sag inside)
+        let mut s = new();
+        let c = s.add_point(mm(0), mm(0)).unwrap();
+        let e = s.add_point(mm(20), mm(0)).unwrap();
+        s.add_ellipse(c, e, mm(10)).unwrap();
+        let p = Profile::from_sketch(&s, &limits()).unwrap();
+        assert_eq!(p.regions.len(), 1);
+        let area = p.area_nm2() / 1e12;
+        assert!((area - 200.0 * PI).abs() < 0.5, "{area}");
+        // every corner is on the ellipse, within the sag of the chord
+        for q in p.regions[0].outer.polygon() {
+            let (x, y) = (q.0 as f64 / 1e6, q.1 as f64 / 1e6);
+            assert!(
+                ((x / 20.0).powi(2) + (y / 10.0).powi(2) - 1.0).abs() < 1e-6,
+                "{x} {y}"
+            );
+        }
+        // a circle inside makes a hole
+        let mut t = s.clone();
+        circle(&mut t, 0, 0, 3);
+        let q = Profile::from_sketch(&t, &limits()).unwrap();
+        assert_eq!(q.regions[0].holes.len(), 1);
+        assert!((q.area_nm2() / 1e12 - (200.0 * PI - 9.0 * PI)).abs() < 0.5);
+        assert_eq!(p, Profile::from_sketch(&s, &limits()).unwrap());
+    }
+
+    #[test]
+    fn four_spans_of_a_closed_spline_make_one_outline() {
+        // the four control points of a square, each span taking the other three in turn: a smooth
+        // closed curve inside the square, and the spans meet end to end
+        let mut s = new();
+        let p: Vec<_> = [(0, 0), (20, 0), (20, 20), (0, 20)]
+            .iter()
+            .map(|(x, y)| s.add_point(mm(*x), mm(*y)).unwrap())
+            .collect();
+        for k in 0..4 {
+            s.add_spline([p[k], p[(k + 1) % 4], p[(k + 2) % 4], p[(k + 3) % 4]])
+                .unwrap();
+        }
+        let profile = Profile::from_sketch(&s, &limits()).unwrap();
+        assert_eq!(profile.regions.len(), 1);
+        let area = profile.area_nm2() / 1e12;
+        // the curve is round-ish: between the inscribed circle (r = 10) and the square
+        assert!(area > 250.0 && area < 400.0, "{area}");
+    }
+
+    #[test]
+    fn a_spline_left_open_is_refused_like_any_open_chain() {
+        let mut s = new();
+        let p: Vec<_> = [(0, 0), (10, 5), (20, -5), (30, 0)]
+            .iter()
+            .map(|(x, y)| s.add_point(mm(*x), mm(*y)).unwrap())
+            .collect();
+        s.add_spline([p[0], p[1], p[2], p[3]]).unwrap();
+        let error = Profile::from_sketch(&s, &limits()).unwrap_err();
+        assert!(error.to_string().contains("not closed"), "{error}");
     }
 }

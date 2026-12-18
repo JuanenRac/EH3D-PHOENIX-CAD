@@ -34,6 +34,10 @@ pub struct Info {
     pub circles: usize,
     /// How many arcs.
     pub arcs: usize,
+    /// How many ellipses.
+    pub ellipses: usize,
+    /// How many spans of splines.
+    pub splines: usize,
     /// How many of the elements are construction geometry.
     pub construction: usize,
     /// How many constraints.
@@ -74,6 +78,8 @@ pub fn info(sketch: &Sketch) -> Info {
         lines: 0,
         circles: 0,
         arcs: 0,
+        ellipses: 0,
+        splines: 0,
         construction: 0,
         constraints: sketch.constraints().len(),
         dimensions: sketch
@@ -91,6 +97,8 @@ pub fn info(sketch: &Sketch) -> Info {
             Element::Line { .. } => out.lines += 1,
             Element::Circle { .. } => out.circles += 1,
             Element::Arc { .. } => out.arcs += 1,
+            Element::Ellipse { .. } => out.ellipses += 1,
+            Element::Spline { .. } => out.splines += 1,
         }
         if entry.construction {
             out.construction += 1;
@@ -129,6 +137,25 @@ pub fn info(sketch: &Sketch) -> Info {
                     }
                 }
                 out.length_mm += r * sweep;
+            }
+            Element::Ellipse { .. } | Element::Spline { .. } => {
+                let tolerance = crate::profile::ProfileLimits::shipped().chord_nm as f64;
+                let Some(flat) = sketch.curve_polyline_nm(entry.id, tolerance) else {
+                    continue;
+                };
+                let corners: Vec<(f64, f64)> = flat
+                    .iter()
+                    .map(|p| (p.0 / NM_PER_MM, p.1 / NM_PER_MM))
+                    .collect();
+                let closed = matches!(entry.element, Element::Ellipse { .. });
+                let n = corners.len();
+                let last = if closed { n } else { n.saturating_sub(1) };
+                for i in 0..last {
+                    let (a, b) = (corners[i], corners[(i + 1) % n]);
+                    grow(&mut out.bounds_mm, a.0, a.1);
+                    grow(&mut out.bounds_mm, b.0, b.1);
+                    out.length_mm += (b.0 - a.0).hypot(b.1 - a.1);
+                }
             }
         }
     }

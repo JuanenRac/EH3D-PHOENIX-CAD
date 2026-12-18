@@ -12,14 +12,19 @@
 //! central differences, keeps the step when the sum of squares goes down, and then asks for more
 //! damping when it does not.
 //!
-//! * the unknowns are the coordinates of the points and the radii of the circles, in
-//!   millimetres; the sketch is changed only when the answer is a solution, and then the values
+//! * the unknowns are the coordinates of the points and the radii of the circles and the second
+//!   semi-axes of the ellipses, in millimetres; the sketch is changed only when the answer is a solution, and then the values
 //!   are rounded to the nanometre;
 //! * the degrees of freedom left are the unknowns minus the rank of the Jacobian at the solution;
 //! * a constraint whose rows of the Jacobian are a combination of the rows of the constraints
 //!   before it adds nothing: when the system is solved it is **redundant**, when it is not it is
 //!   in **conflict** with them; the report names the constraint and the earlier ones it depends
 //!   on, in the order of their identifiers;
+//! * a point on an ellipse is one row, the point taken into the axes of the ellipse and put in
+//!   `x^2/a^2 + y^2/b^2 = 1` and scaled to a length (it is the distance to the ellipse for a
+//!   circle); a point on a span of a spline is one row, the signed distance to the nearest point of
+//!   the span, found from a few samples of the span and a few steps of Newton (both numbers are
+//!   settings);
 //! * no function of the mathematical library is used (only sums, products, quotients and
 //!   square roots, which every platform computes the same way, and the integer table of sines
 //!   of [`Angle`]), so the same sketch gives the same result bit for bit.
@@ -30,6 +35,7 @@
 
 use std::collections::BTreeMap;
 
+use super::curve;
 use super::settings::SketchSettings;
 use super::{Constraint, ConstraintEntry, ConstraintId, Element, ElementId, Sketch};
 use crate::units::Angle;
@@ -128,6 +134,10 @@ struct Model<'a> {
     pidx: BTreeMap<ElementId, usize>,
     ridx: BTreeMap<ElementId, usize>,
     n: usize,
+    /// The samples of a span of a spline that the search for its nearest point starts from.
+    spline_samples: usize,
+    /// The steps of Newton that refine that search.
+    spline_steps: usize,
     active: Vec<&'a ConstraintEntry>,
     /// The side of a tangent, chosen when the solver starts.
     branch: Vec<f64>,
@@ -148,7 +158,7 @@ fn mirror_rows(p: Pt, q: Pt, s: Pt, t: Pt, out: &mut Vec<f64>) {
 }
 
 impl<'a> Model<'a> {
-    fn new(sketch: &'a Sketch) -> (Model<'a>, Vec<f64>) {
+    fn new(sketch: &'a Sketch, settings: &SketchSettings) -> (Model<'a>, Vec<f64>) {
         let mut pidx = BTreeMap::new();
         let mut ridx = BTreeMap::new();
         let mut x0 = Vec::new();
@@ -163,7 +173,11 @@ impl<'a> Model<'a> {
                     ridx.insert(entry.id, x0.len());
                     x0.push(mm_of(radius));
                 }
-                Element::Line { .. } | Element::Arc { .. } => {}
+                Element::Ellipse { semi_minor, .. } => {
+                    ridx.insert(entry.id, x0.len());
+                    x0.push(mm_of(semi_minor));
+                }
+                Element::Line { .. } | Element::Arc { .. } | Element::Spline { .. } => {}
             }
         }
         let active: Vec<&ConstraintEntry> =
@@ -173,6 +187,8 @@ impl<'a> Model<'a> {
             pidx,
             ridx,
             n: x0.len(),
+            spline_samples: settings.spline_samples,
+            spline_steps: settings.spline_steps,
             active,
             branch: Vec::new(),
             owners: Vec::new(),
@@ -294,6 +310,25 @@ impl<'a> Model<'a> {
                 if self.is_line(*object) {
                     let (a, b) = self.line_ends(x, *object);
                     out.push(side(p, a, b));
+                } else if let Some(Element::Ellipse {
+                    center, axis_end, ..
+                }) = self.sketch.element(*object)
+                {
+                    let b = self.ridx.get(object).map_or(0.0, |i| x[*i]);
+                    out.push(curve::ellipse_row(
+                        p,
+                        self.pt(x, *center),
+                        self.pt(x, *axis_end),
+                        b,
+                    ));
+                } else if let Some(Element::Spline { controls }) = self.sketch.element(*object) {
+                    let c = controls.map(|id| self.pt(x, id));
+                    out.push(curve::spline_signed_distance(
+                        p,
+                        &c,
+                        self.spline_samples,
+                        self.spline_steps,
+                    ));
                 } else {
                     out.push(dist(p, self.center(x, *object)) - self.radius(x, *object));
                 }
@@ -573,7 +608,7 @@ impl Sketch {
     /// same outcome every time.
     pub fn solve(&mut self, s: &SketchSettings) -> Result<Outcome, CadError> {
         self.check_size(s)?;
-        let (model, x0) = Model::new(self);
+        let (model, x0) = Model::new(self, s);
         let solution = engine::solve(&model, &x0, &engine_settings(s)).map_err(engine_error)?;
         let x = solution.x;
         let (iterations, residual, dof) = match solution.verdict {
@@ -651,7 +686,7 @@ impl Sketch {
     /// hold; call [`Sketch::solve`] first.
     pub fn degrees_of_freedom(&self, s: &SketchSettings) -> Result<usize, CadError> {
         self.check_size(s)?;
-        let (model, x) = Model::new(self);
+        let (model, x) = Model::new(self, s);
         engine::degrees_of_freedom(&model, &x, &engine_settings(s)).map_err(engine_error)
     }
 
@@ -661,7 +696,7 @@ impl Sketch {
     /// sines of [`Angle`], so it is the same on every platform; it serves the drawing (the value
     /// to show beside an angle), the solver does not use it.
     pub fn measured_angle(&self, a: ElementId, b: ElementId) -> Result<Angle, CadError> {
-        let (model, x) = Model::new(self);
+        let (model, x) = Model::new(self, &SketchSettings::defaults());
         if !model.is_line(a) || !model.is_line(b) {
             return Err(CadError::SketchConstraint(
                 "an angle is between two lines".into(),
@@ -674,7 +709,7 @@ impl Sketch {
     /// The angle from the first axis to the direction of a line, found as
     /// [`Sketch::measured_angle`] finds the angle between two lines.
     pub fn measured_line_angle(&self, line: ElementId) -> Result<Angle, CadError> {
-        let (model, x) = Model::new(self);
+        let (model, x) = Model::new(self, &SketchSettings::defaults());
         if !model.is_line(line) {
             return Err(CadError::SketchConstraint(
                 "an angle to the axis is of a line".into(),
@@ -1974,5 +2009,247 @@ mod tests {
                 .code(),
             "PHOENIX-CAD-032"
         );
+    }
+
+    #[test]
+    fn a_point_on_an_ellipse_lands_on_it_and_the_second_semi_axis_follows_a_point() {
+        let mut k = sketch();
+        let c = k.add_point(mm(0), mm(0)).unwrap();
+        let e = k.add_point(mm(5), mm(0)).unwrap();
+        let ellipse = k.add_ellipse(c, e, um(2500)).unwrap();
+        let p = k.add_point(mm(3), mm(2)).unwrap();
+        k.fix_point(c).unwrap();
+        k.fix_point(e).unwrap();
+        k.add_constraint(Constraint::PointOnObject {
+            point: p,
+            object: ellipse,
+        })
+        .unwrap();
+        k.add_constraint(Constraint::DistanceX {
+            a: c,
+            b: p,
+            dim: Dim::fixed(mm(4)),
+        })
+        .unwrap();
+        // the point on the ellipse at x = 4 is free to move up or down with the semi-axis: one degree
+        assert_eq!(solved(&mut k), 1);
+        k.add_constraint(Constraint::DistanceY {
+            a: c,
+            b: p,
+            dim: Dim::fixed(um(1800)),
+        })
+        .unwrap();
+        // x = 4 and y = 1.8 on an ellipse of semi-axis 5 give the other one as 3: 16/25 + 3.24/9 = 1
+        assert_eq!(solved(&mut k), 0);
+        assert_eq!(k.point(p).unwrap(), (mm(4), um(1800)));
+        match k.element(ellipse) {
+            Some(Element::Ellipse { semi_minor, .. }) => {
+                assert!(
+                    (semi_minor.get() - mm(3).get()).abs() <= 2,
+                    "{semi_minor:?}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_ellipse_turns_with_the_end_of_its_first_semi_axis() {
+        // the first semi-axis is held to 45 degrees by the end point; the point on the ellipse is
+        // on x^2/a^2 + y^2/b^2 = 1 in the axes of the ellipse, with the second semi-axis the
+        // solver left (it is free)
+        let mut k = sketch();
+        let c = k.add_point(mm(0), mm(0)).unwrap();
+        let e = k.add_point(mm(4), mm(4)).unwrap();
+        let ellipse = k.add_ellipse(c, e, mm(2)).unwrap();
+        let p = k.add_point(mm(-1), mm(2)).unwrap();
+        k.fix_point(c).unwrap();
+        k.fix_point(e).unwrap();
+        k.add_constraint(Constraint::PointOnObject {
+            point: p,
+            object: ellipse,
+        })
+        .unwrap();
+        k.add_constraint(Constraint::DistanceX {
+            a: c,
+            b: p,
+            dim: Dim::fixed(um(-1414)),
+        })
+        .unwrap();
+        solved(&mut k);
+        let (x, y) = k.point(p).unwrap();
+        // the same point taken into the axes of the ellipse is on x^2/a^2 + y^2/b^2 = 1
+        let (x, y) = (x.get() as f64 / 1e6, y.get() as f64 / 1e6);
+        let b = match k.element(ellipse) {
+            Some(Element::Ellipse { semi_minor, .. }) => semi_minor.get() as f64 / 1e6,
+            other => panic!("{other:?}"),
+        };
+        let a = 32.0f64.sqrt();
+        let (u, v) = ((x + y) / 2.0f64.sqrt(), (y - x) / 2.0f64.sqrt());
+        assert!(
+            (u * u / (a * a) + v * v / (b * b) - 1.0).abs() < 1e-6,
+            "{u} {v}"
+        );
+    }
+
+    #[test]
+    fn a_point_on_a_span_of_a_spline_lands_on_it() {
+        let mut k = sketch();
+        let controls = [
+            k.add_point(mm(0), mm(0)).unwrap(),
+            k.add_point(mm(10), mm(10)).unwrap(),
+            k.add_point(mm(20), mm(-10)).unwrap(),
+            k.add_point(mm(30), mm(0)).unwrap(),
+        ];
+        let spline = k.add_spline(controls).unwrap();
+        for c in controls {
+            k.fix_point(c).unwrap();
+        }
+        let q = k.add_point(mm(12), mm(2)).unwrap();
+        k.add_constraint(Constraint::PointOnObject {
+            point: q,
+            object: spline,
+        })
+        .unwrap();
+        k.add_constraint(Constraint::DistanceX {
+            a: controls[0],
+            b: q,
+            dim: Dim::fixed(mm(12)),
+        })
+        .unwrap();
+        assert_eq!(solved(&mut k), 0);
+        // at t = 0.2 the span is at (12, 3.48)
+        let (x, y) = k.point(q).unwrap();
+        assert_eq!(x, mm(12));
+        assert!((y.get() - um(3480).get()).abs() <= 2, "{y:?}");
+    }
+
+    #[test]
+    fn the_control_points_of_a_spline_move_to_put_a_point_on_it() {
+        // a free control point is moved so that the curve passes through a fixed point
+        let mut k = sketch();
+        let controls = [
+            k.add_point(mm(0), mm(0)).unwrap(),
+            k.add_point(mm(10), mm(0)).unwrap(),
+            k.add_point(mm(20), mm(0)).unwrap(),
+            k.add_point(mm(30), mm(0)).unwrap(),
+        ];
+        let spline = k.add_spline(controls).unwrap();
+        let q = k.add_point(mm(15), mm(2)).unwrap();
+        for id in [controls[0], controls[2], controls[3], q] {
+            k.fix_point(id).unwrap();
+        }
+        k.add_constraint(Constraint::PointOnObject {
+            point: q,
+            object: spline,
+        })
+        .unwrap();
+        k.add_constraint(Constraint::DistanceX {
+            a: controls[0],
+            b: controls[1],
+            dim: Dim::fixed(mm(10)),
+        })
+        .unwrap();
+        match k.solve(&s()).unwrap() {
+            Outcome::Solved { residual, .. } => assert!(residual <= 1e-8),
+            other => panic!("{other:?}"),
+        }
+        // the curve passes through the point: its signed distance is zero
+        let c = controls.map(|id| {
+            let (x, y) = k.point(id).unwrap();
+            (x.get() as f64 / 1e6, y.get() as f64 / 1e6)
+        });
+        let d = crate::sketch::curve::spline_signed_distance((15.0, 2.0), &c, 64, 12);
+        assert!(d.abs() < 1e-6, "{d}");
+        // the free control point went up to lift the curve
+        assert!(c[1].1 > 0.0);
+    }
+
+    #[test]
+    fn an_ellipse_and_a_spline_are_solved_to_the_same_bits_every_time() {
+        let build = || {
+            let mut k = sketch();
+            let c = k.add_point(mm(0), mm(0)).unwrap();
+            let e = k.add_point(mm(6), mm(1)).unwrap();
+            let ellipse = k.add_ellipse(c, e, mm(2)).unwrap();
+            let p = k.add_point(mm(1), mm(3)).unwrap();
+            let controls = [
+                k.add_point(mm(0), mm(0)).unwrap(),
+                k.add_point(mm(8), mm(9)).unwrap(),
+                k.add_point(mm(16), mm(-9)).unwrap(),
+                k.add_point(mm(24), mm(0)).unwrap(),
+            ];
+            let spline = k.add_spline(controls).unwrap();
+            k.fix_point(c).unwrap();
+            k.fix_point(e).unwrap();
+            k.add_constraint(Constraint::PointOnObject {
+                point: p,
+                object: ellipse,
+            })
+            .unwrap();
+            k.add_constraint(Constraint::PointOnObject {
+                point: p,
+                object: spline,
+            })
+            .unwrap();
+            k
+        };
+        let (mut a, mut b) = (build(), build());
+        let (ra, rb) = (a.solve(&s()).unwrap(), b.solve(&s()).unwrap());
+        assert_eq!(ra, rb);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_constraints_that_do_not_fit_an_ellipse_or_a_spline_are_refused() {
+        let mut k = sketch();
+        let c = k.add_point(mm(0), mm(0)).unwrap();
+        let e = k.add_point(mm(5), mm(0)).unwrap();
+        let ellipse = k.add_ellipse(c, e, mm(2)).unwrap();
+        let circle = k.add_circle(c, mm(1)).unwrap();
+        let controls = [
+            k.add_point(mm(0), mm(1)).unwrap(),
+            k.add_point(mm(1), mm(2)).unwrap(),
+            k.add_point(mm(2), mm(1)).unwrap(),
+            k.add_point(mm(3), mm(2)).unwrap(),
+        ];
+        let spline = k.add_spline(controls).unwrap();
+        for bad in [
+            Constraint::Tangent(ellipse, circle),
+            Constraint::Equal(ellipse, circle),
+            Constraint::Tangent(spline, circle),
+            Constraint::Concentric(ellipse, circle),
+        ] {
+            assert_eq!(k.add_constraint(bad).unwrap_err().code(), "PHOENIX-CAD-032");
+        }
+        // a point on a point is not a point on an object
+        assert_eq!(
+            k.add_constraint(Constraint::PointOnObject {
+                point: c,
+                object: e
+            })
+            .unwrap_err()
+            .code(),
+            "PHOENIX-CAD-032"
+        );
+    }
+
+    #[test]
+    fn the_degrees_of_freedom_of_an_ellipse_and_of_a_span_are_counted() {
+        let mut k = sketch();
+        let c = k.add_point(mm(0), mm(0)).unwrap();
+        let e = k.add_point(mm(5), mm(0)).unwrap();
+        k.add_ellipse(c, e, mm(2)).unwrap();
+        // two points and the second semi-axis
+        assert_eq!(solved(&mut k), 5);
+        let mut m = sketch();
+        let controls = [
+            m.add_point(mm(0), mm(0)).unwrap(),
+            m.add_point(mm(1), mm(0)).unwrap(),
+            m.add_point(mm(2), mm(0)).unwrap(),
+            m.add_point(mm(3), mm(0)).unwrap(),
+        ];
+        m.add_spline(controls).unwrap();
+        assert_eq!(solved(&mut m), 8);
     }
 }

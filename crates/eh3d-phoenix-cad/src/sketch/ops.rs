@@ -458,6 +458,26 @@ impl Sketch {
                         Some(self.add_arc(ic, is, ie)?)
                     }
                 }
+                Element::Ellipse {
+                    center,
+                    axis_end,
+                    semi_minor,
+                } => {
+                    let (ic, ie) = (image[&center], image[&axis_end]);
+                    if (ic, ie) == (center, axis_end) {
+                        None
+                    } else {
+                        Some(self.add_ellipse(ic, ie, semi_minor)?)
+                    }
+                }
+                Element::Spline { controls } => {
+                    let moved = controls.map(|c| image[&c]);
+                    if moved == controls {
+                        None
+                    } else {
+                        Some(self.add_spline(moved)?)
+                    }
+                }
             };
             if let Some(new) = new {
                 if entry.construction {

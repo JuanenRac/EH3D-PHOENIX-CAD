@@ -207,11 +207,16 @@ pub enum Op {
     /// diameter of the crests, `pitch` the distance from one crest to the next and `length` the length (rounded to a whole number of rows). It is a solid
     /// of triangles: put in a union it is a bolt, taken from a block with a difference it is an internal thread.
     Thread,
+    /// A threaded hole: the first input less a rod with an external thread, which leaves an internal
+    /// thread. The parameters are those of [`Op::Thread`] (`x y z` is the centre of the first end
+    /// of the rod, which runs along `axis` for `length`: a length longer than the solid makes a
+    /// through hole, a shorter one a blind hole). The result is a solid of triangles.
+    ThreadHole,
 }
 
 impl Op {
     /// Every operation.
-    pub const ALL: [Op; 13] = [
+    pub const ALL: [Op; 14] = [
         Op::Box,
         Op::Move,
         Op::Array,
@@ -225,6 +230,7 @@ impl Op {
         Op::Shell,
         Op::Turn,
         Op::Thread,
+        Op::ThreadHole,
     ];
 
     /// The name written in the file.
@@ -243,6 +249,7 @@ impl Op {
             Op::Shell => "shell",
             Op::Turn => "turn",
             Op::Thread => "thread",
+            Op::ThreadHole => "threadhole",
         }
     }
 
@@ -262,7 +269,8 @@ impl Op {
             | Op::Grow
             | Op::Shrink
             | Op::Shell
-            | Op::Turn => 1,
+            | Op::Turn
+            | Op::ThreadHole => 1,
             Op::Union | Op::Difference | Op::Intersection => 2,
         }
     }
@@ -276,7 +284,7 @@ impl Op {
             Op::Mirror => &["axis", "at"],
             Op::Rotate => &["axis", "quarters", "cx", "cy", "cz"],
             Op::Turn => &["axis", "angle", "cx", "cy", "cz"],
-            Op::Thread => &["axis", "x", "y", "z", "diameter", "pitch", "length"],
+            Op::Thread | Op::ThreadHole => &["axis", "x", "y", "z", "diameter", "pitch", "length"],
             Op::Grow | Op::Shrink | Op::Shell => &["by"],
             Op::Union | Op::Difference | Op::Intersection => &[],
         }
@@ -1585,6 +1593,28 @@ fn compute(
                 Ok([length(key[0])?, length(key[1])?, length(key[2])?])
             };
             let nm_f = |l: [Length; 3]| [l[0].get() as f64, l[1].get() as f64, l[2].get() as f64];
+            // the rod of a thread, along the axis asked for from the centre of its first end
+            let thread_rod = || -> Result<Mesh, CadError> {
+                let axis = whole("axis", 0, 2)? as usize;
+                let mm = |l: Length| l.get() as f64 / 1.0e6;
+                let rod = crate::thread::rod(&crate::thread::Spec {
+                    diameter_mm: mm(length("diameter")?),
+                    pitch_mm: mm(length("pitch")?),
+                    length_mm: mm(length("length")?),
+                    segments: 32,
+                })
+                .map_err(CadError::FeatureFailed)?;
+                let from = nm_f(vector(["x", "y", "z"])?);
+                // the rod runs along z from the origin; the axes turn cyclically to put it along `axis`
+                let (iu, iv) = ((axis + 1) % 3, (axis + 2) % 3);
+                Ok(rod.mesh.mapped(|p| {
+                    let mut w = [0.0; 3];
+                    w[iu] = p[0];
+                    w[iv] = p[1];
+                    w[axis] = p[2];
+                    [w[0] + from[0], w[1] + from[1], w[2] + from[2]]
+                }))
+            };
             let solid: Result<Shape, CadError> = (|| match op {
                 Op::Box => {
                     let p = Prism::new(
@@ -1696,26 +1726,16 @@ fn compute(
                         }
                     }
                 }
-                Op::Thread => {
-                    let axis = whole("axis", 0, 2)? as usize;
-                    let mm = |l: Length| l.get() as f64 / 1.0e6;
-                    let rod = crate::thread::rod(&crate::thread::Spec {
-                        diameter_mm: mm(length("diameter")?),
-                        pitch_mm: mm(length("pitch")?),
-                        length_mm: mm(length("length")?),
-                        segments: 32,
-                    })
-                    .map_err(CadError::FeatureFailed)?;
-                    let from = nm_f(vector(["x", "y", "z"])?);
-                    // the rod runs along z from the origin; the axes turn cyclically to put it along `axis`
-                    let (iu, iv) = ((axis + 1) % 3, (axis + 2) % 3);
-                    Ok(Shape::Tri(rod.mesh.mapped(|p| {
-                        let mut w = [0.0; 3];
-                        w[iu] = p[0];
-                        w[iv] = p[1];
-                        w[axis] = p[2];
-                        [w[0] + from[0], w[1] + from[1], w[2] + from[2]]
-                    })))
+                Op::Thread => Ok(Shape::Tri(thread_rod()?)),
+                Op::ThreadHole => {
+                    let rod = thread_rod()?;
+                    let body = shape_mesh(shape_of(0)?, limits)?;
+                    Ok(Shape::Tri(tri_bool(
+                        &body,
+                        &rod,
+                        meshbool::Op::Difference,
+                        budget,
+                    )?))
                 }
                 Op::Grow => solid_of(0)?.grown(length("by")?, limits).map(Shape::Boxes),
                 Op::Shrink => solid_of(0)?.shrunk(length("by")?, limits).map(Shape::Boxes),

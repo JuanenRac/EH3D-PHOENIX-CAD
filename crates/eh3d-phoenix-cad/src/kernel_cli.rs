@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The command line of the tools of the geometry kernel: `mesh-bool` (the union, the difference
 //! and the intersection of two solids of triangles), `mesh-round` (rounding a straight edge),
+//! `mesh-round-rim` (rounding the circular rim of a flat face and a cylinder),
 //! `mesh-thread` (a threaded rod), `sketch-ellipse` and `sketch-spline` (outlines for a sketch
 //! as a DXF drawing) and `tolerance-stack` (the gap a chain of dimensions leaves). Each answers
 //! with a text and whether everything was in order (exit 0 for yes, 1 for no), the way the
@@ -37,9 +38,10 @@ use crate::tools_cli::{load_settings, Args};
 use crate::window::error_text;
 
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 8] = [
+pub const COMMANDS: [&str; 9] = [
     "mesh-bool",
     "mesh-round",
+    "mesh-round-rim",
     "mesh-thread",
     "sketch-ellipse",
     "sketch-spline",
@@ -53,6 +55,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(String, bool), String> {
     match command {
         "mesh-bool" => boolean(args),
         "mesh-round" => round(args),
+        "mesh-round-rim" => round_rim(args),
         "mesh-thread" => thread_rod(args),
         "sketch-ellipse" => ellipse(args),
         "sketch-spline" => spline(args),
@@ -142,6 +145,106 @@ fn boolean(args: &[String]) -> Result<(String, bool), String> {
     text.push_str(&write_out(
         &PathBuf::from(output),
         &kept,
+        &a,
+        &ui,
+        schema_of(&a)?,
+    )?);
+    Ok((text, ok))
+}
+
+/// `mesh-round-rim FILE OUT --centre X:Y:Z --axis x|y|z --circle LENGTH --radius LENGTH [--segments N]`.
+fn round_rim(args: &[String]) -> Result<(String, bool), String> {
+    let a = Args::parse(
+        args,
+        &[
+            "--config",
+            "--centre",
+            "--axis",
+            "--circle",
+            "--radius",
+            "--segments",
+            "--max-triangles",
+            "--schema",
+        ],
+        &["--ascii", "--overwrite"],
+    )?;
+    let [input, output] = a.words.as_slice() else {
+        return Err("mesh-round-rim needs the file to read and the file to write".to_owned());
+    };
+    let centre = point_nm(
+        a.value("--centre")
+            .ok_or("mesh-round-rim needs --centre X:Y:Z")?,
+        a.lang,
+    )?;
+    let centre = [centre[0] / 1.0e6, centre[1] / 1.0e6, centre[2] / 1.0e6];
+    let axis = match a
+        .value("--axis")
+        .ok_or("mesh-round-rim needs --axis x, y or z")?
+    {
+        "x" => 0,
+        "y" => 1,
+        "z" => 2,
+        other => return Err(format!("{other}: the axis is x, y or z")),
+    };
+    let circle = mm_of(
+        a.value("--circle")
+            .ok_or("mesh-round-rim needs --circle LENGTH (the radius of the circle)")?,
+        &a,
+    )?;
+    let radius = mm_of(
+        a.value("--radius")
+            .ok_or("mesh-round-rim needs --radius LENGTH (the radius of the fillet)")?,
+        &a,
+    )?;
+    let segments = match a.value("--segments") {
+        None => 96,
+        Some(t) => t
+            .parse::<u32>()
+            .map_err(|_| format!("{t}: --segments must be a whole number"))?,
+    };
+    let max = max_triangles(&a)?;
+    let (bodies, mut text, _, ui) = read_input(&PathBuf::from(input), a.value("--config"), a.lang)?;
+    let mut out: Vec<Body> = Vec::new();
+    let mut done = 0;
+    let mut first_error = None;
+    let mut ok = true;
+    for body in &bodies {
+        match roundedge::round_rim(&body.mesh, centre, axis, circle, radius, segments, max) {
+            Ok(r) => {
+                done += 1;
+                text.push_str(&fill(
+                    Msg::MeshRoundDone.tr(a.lang),
+                    &[
+                        &body.name,
+                        &format!("{:.6}", r.mesh.volume_nm3() / 1.0e18),
+                        &r.mesh.triangles.len().to_string(),
+                    ],
+                ));
+                text.push('\n');
+                if !r.closed {
+                    text.push_str(&fill(Msg::MeshBoolOpen.tr(a.lang), &[&body.name]));
+                    text.push('\n');
+                    ok = false;
+                }
+                out.push(Body::new(body.name.clone(), r.mesh));
+            }
+            Err(e) => {
+                first_error.get_or_insert(e);
+                out.push(Body::new(body.name.clone(), body.mesh.clone()));
+            }
+        }
+    }
+    if done == 0 {
+        text.push_str(Msg::MeshRimNone.tr(a.lang));
+        text.push('\n');
+        if let Some(e) = first_error {
+            return Err(format!("{text}{e}"));
+        }
+        return Ok((text, false));
+    }
+    text.push_str(&write_out(
+        &PathBuf::from(output),
+        &out,
         &a,
         &ui,
         schema_of(&a)?,
@@ -823,6 +926,31 @@ mod tests {
             &args(&[&s(&a), &s(&mid), "--edge", "10:10:0", "--radius", "1"])
         )
         .is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_rim_that_is_not_there_or_is_badly_asked_for_is_refused() {
+        let dir = folder();
+        let a = cube_file(&dir, "a.stl", 0.0, 10.0);
+        let out = dir.join("rim.stl");
+        let ask = |extra: &[&str]| {
+            let mut v = vec![s(&a), s(&out)];
+            v.extend(extra.iter().map(|t| (*t).to_owned()));
+            run("mesh-round-rim", &v)
+        };
+        // A cube has no circle for a rim.
+        assert!(
+            ask(&["--centre", "5:5:10", "--axis", "z", "--circle", "3", "--radius", "1"]).is_err()
+        );
+        // Missing and wrong values.
+        assert!(ask(&["--axis", "z", "--circle", "3", "--radius", "1"]).is_err());
+        assert!(
+            ask(&["--centre", "5:5:10", "--axis", "w", "--circle", "3", "--radius", "1"]).is_err()
+        );
+        assert!(ask(&["--centre", "5:5:10", "--axis", "z", "--radius", "1"]).is_err());
+        assert!(!out.exists());
+        assert!(COMMANDS.contains(&"mesh-round-rim"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

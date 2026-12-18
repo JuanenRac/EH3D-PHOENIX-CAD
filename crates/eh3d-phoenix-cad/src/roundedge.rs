@@ -423,6 +423,164 @@ pub fn round_edge_any(
     })
 }
 
+/// The text of the refusal when a circle is not the convex rim of a flat face and a cylinder.
+const NOT_RIM: &str =
+    "the circle is not the convex rim of a flat face and a cylinder about the axis, square to each other";
+
+/// A solid of revolution about the line through `(cu, cv)` along the local third axis: the polygon
+/// of `(distance from the axis, height)` points turned round in `n` columns, the first column
+/// `phase` of a step off the first local axis so that no corner lies on a flat face. Turned
+/// outwards whichever way round the polygon is given.
+fn revolved(
+    polygon: &[[f64; 2]],
+    cu: f64,
+    cv: f64,
+    n: usize,
+    phase: f64,
+) -> (Vec<P3>, Vec<[u32; 3]>) {
+    let m = polygon.len();
+    let mut vertices = Vec::with_capacity(m * n);
+    for p in polygon {
+        for i in 0..n {
+            let a = std::f64::consts::TAU * (i as f64 + phase) / n as f64;
+            vertices.push([cu + p[0] * a.cos(), cv + p[0] * a.sin(), p[1]]);
+        }
+    }
+    let at = |k: usize, i: usize| (k * n + i % n) as u32;
+    let mut triangles = Vec::with_capacity(2 * m * n);
+    for k in 0..m {
+        let k1 = (k + 1) % m;
+        for i in 0..n {
+            triangles.push([at(k, i), at(k, i + 1), at(k1, i + 1)]);
+            triangles.push([at(k, i), at(k1, i + 1), at(k1, i)]);
+        }
+    }
+    let probe = Mesh {
+        vertices: vertices.clone(),
+        triangles: triangles.clone(),
+    };
+    if probe.volume_nm3() < 0.0 {
+        for t in &mut triangles {
+            t.swap(1, 2);
+        }
+    }
+    (vertices, triangles)
+}
+
+/// Rounds the circular edge of radius `circle_mm` about the line through `centre` along `axis`
+/// (`centre` lies on the plane of the edge) with a quarter of a torus of the radius `radius_mm`.
+///
+/// The edge must be the convex rim of a flat face square to the axis and a cylinder about it: the
+/// outer rim of a boss or a disc (the material inside the circle) or the rim of a hole (the
+/// material outside it). Which of the four quarters round the edge holds the material is found by
+/// looking at what lies inside the solid beside the edge at three places round the circle, and
+/// the rim is refused unless exactly one quarter is inside everywhere. The tool that takes the corner
+/// off is the corner of the profile less the circle of the fillet, turned round the axis (made
+/// here as a closed solid of triangles, `segments` columns round the axis and a quarter of
+/// `segments` steps along the arc, inscribed in the circle like the cylinder of [`round_edge`]),
+/// and it is taken off the solid with [`crate::meshbool`], so the result is a closed solid or the
+/// answer says it is not. The radius of the fillet must be smaller than the circle for the outer rim.
+pub fn round_rim(
+    solid: &Mesh,
+    centre: P3,
+    axis: usize,
+    circle_mm: f64,
+    radius_mm: f64,
+    segments: u32,
+    max_triangles: usize,
+) -> Result<Rounded, String> {
+    if axis > 2 {
+        return Err("the axis is 0 for x, 1 for y or 2 for z".to_owned());
+    }
+    if !SEGMENTS.contains(&segments) {
+        return Err(format!(
+            "the segments are from {} to {}",
+            SEGMENTS.start(),
+            SEGMENTS.end()
+        ));
+    }
+    for (value, what) in [(circle_mm, "circle"), (radius_mm, "radius")] {
+        if !(value.is_finite() && value > 0.0 && value < 10_000.0) {
+            return Err(format!("the {what} must be above zero and under 10 m"));
+        }
+    }
+    if centre.iter().any(|c| !c.is_finite() || c.abs() > 1.0e6) {
+        return Err("the centre has a place that is not valid".to_owned());
+    }
+    let (iu, iv) = across(axis);
+    let (cu, cv, h0) = (centre[iu] * NM, centre[iv] * NM, centre[axis] * NM);
+    let (big, r) = (circle_mm * NM, radius_mm * NM);
+    let eps = (0.25 * r).max(1.0e3);
+    let signs = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
+    let mut found: Option<(f64, f64)> = None;
+    for angle in [
+        0.3,
+        0.3 + std::f64::consts::FRAC_PI_2,
+        0.3 + std::f64::consts::PI,
+    ] {
+        let (sin, cos) = angle.sin_cos();
+        let probes: Vec<P3> = signs
+            .iter()
+            .map(|&(sr, sh)| {
+                let rho = big + sr * eps;
+                let mut p = [0.0; 3];
+                p[iu] = cu + rho * cos;
+                p[iv] = cv + rho * sin;
+                p[axis] = h0 + sh * eps;
+                p
+            })
+            .collect();
+        let inside = meshbool::contains_each(solid, &probes);
+        if inside.iter().filter(|&&x| x).count() != 1 {
+            return Err(NOT_RIM.to_owned());
+        }
+        let here = signs[inside.iter().position(|&x| x).unwrap_or(0)];
+        match found {
+            None => found = Some(here),
+            Some(first) if first != here => return Err(NOT_RIM.to_owned()),
+            Some(_) => {}
+        }
+    }
+    let (sr, sh) = found.unwrap_or((1.0, 1.0));
+    if sr < 0.0 && r >= big {
+        return Err("the radius of the fillet must be smaller than the circle".to_owned());
+    }
+    // the profile of the tool in (distance from the axis, height): the square at the corner of
+    // the edge, reaching `over` outside the material and `r` into it, less the circle of the
+    // fillet, whose centre is `r` into the material from both faces
+    let over = (0.5 * r).min(0.5 * big);
+    let centre_at = [big + sr * r, h0 + sh * r];
+    let first = [0.0, -sh];
+    let last = [-sr, 0.0];
+    let steps = ((segments / 4).max(4)) as usize;
+    let mut polygon: Vec<[f64; 2]> = vec![
+        [big - sr * over, h0 - sh * over],
+        [big + sr * r, h0 - sh * over],
+    ];
+    for k in 0..=steps {
+        let t = std::f64::consts::FRAC_PI_2 * k as f64 / steps as f64;
+        let (sin, cos) = t.sin_cos();
+        polygon.push([
+            centre_at[0] + r * (first[0] * cos + last[0] * sin),
+            centre_at[1] + r * (first[1] * cos + last[1] * sin),
+        ]);
+    }
+    polygon.push([big - sr * over, h0 + sh * r]);
+    if polygon.iter().any(|p| p[0] <= 0.0) {
+        return Err("the radius does not fit inside the circle".to_owned());
+    }
+    let tool = placed(revolved(&polygon, cu, cv, segments as usize, 0.37), axis);
+    if tool.triangles.len() > max_triangles || !meshbool::is_closed(&tool.triangles) {
+        return Err("the tool that takes the corner off could not be made as a solid".to_owned());
+    }
+    let out = meshbool::boolean(solid, &tool, Op::Difference, max_triangles)?;
+    Ok(Rounded {
+        mesh: out.mesh,
+        closed: out.closed,
+        axis,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,5 +735,83 @@ mod tests {
         assert!(round_edge_any(&m, [5.0, 0.0, 0.0], [5.0, 0.0, 10.0], 1.0, 64, 400_000).is_err());
         // an edge that does not run along an axis
         assert!(round_edge_any(&m, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 1.0, 64, 400_000).is_err());
+    }
+
+    /// A closed cylinder of `n` sides (the polygon of `polygon_prism`, inscribed) about the line
+    /// through `(cu, cv)` along z, from `z0` to `z1`, in nanometres.
+    fn cylinder(cu: f64, cv: f64, radius_mm: f64, n: usize, z0: f64, z1: f64) -> Mesh {
+        placed(
+            polygon_prism([cu, cv], radius_mm * NM, n, z0 * NM, z1 * NM),
+            2,
+        )
+    }
+
+    /// The volume a quarter of a torus fillet of radius `r` takes from a rim of radius `big`: the
+    /// corner of the profile turned round the axis (its centroid lies `0.2232 r` inside the wall).
+    fn taken_rim(big: f64, r: f64, outer: bool) -> f64 {
+        let area = (1.0 - std::f64::consts::PI / 4.0) * r * r;
+        let c = (5.0 / 6.0 - std::f64::consts::PI / 4.0) / (1.0 - std::f64::consts::PI / 4.0) * r;
+        let rho = if outer { big - c } else { big + c };
+        std::f64::consts::TAU * rho * area
+    }
+
+    #[test]
+    fn the_circular_rim_of_a_cylinder_is_rounded() {
+        let solid = cylinder(0.0, 0.0, 10.0, 96, 0.0, 20.0);
+        let before = mm3(&solid);
+        let r = round_rim(&solid, [0.0, 0.0, 20.0], 2, 10.0, 2.0, 96, 800_000).unwrap();
+        assert!(r.closed);
+        assert_eq!(r.axis, 2);
+        let want = before - taken_rim(10.0, 2.0, true);
+        assert!((mm3(&r.mesh) - want).abs() < 0.8, "{} {want}", mm3(&r.mesh));
+        // the bottom rim too, which has the material above it
+        let low = round_rim(&solid, [0.0, 0.0, 0.0], 2, 10.0, 2.0, 96, 800_000).unwrap();
+        assert!(low.closed);
+        assert!((mm3(&low.mesh) - want).abs() < 0.8);
+        // both ends rounded: the second rim of the result is still the rim it was
+        let both = round_rim(&r.mesh, [0.0, 0.0, 0.0], 2, 10.0, 2.0, 96, 800_000).unwrap();
+        assert!(both.closed);
+        assert!((mm3(&both.mesh) - (before - 2.0 * taken_rim(10.0, 2.0, true))).abs() < 1.2);
+    }
+
+    #[test]
+    fn the_rim_of_a_hole_is_rounded() {
+        // a block of 40 by 40 by 10 mm with a hole of radius 10 mm through its middle
+        let block = placed(cuboid([0.0; 3], [40.0 * NM, 40.0 * NM, 10.0 * NM]), 2);
+        let hole = cylinder(20.0 * NM, 20.0 * NM, 10.0, 96, -1.0, 11.0);
+        let holed = meshbool::boolean(&block, &hole, Op::Difference, 800_000).unwrap();
+        assert!(holed.closed);
+        let before = mm3(&holed.mesh);
+        let r = round_rim(&holed.mesh, [20.0, 20.0, 10.0], 2, 10.0, 2.0, 96, 800_000).unwrap();
+        assert!(r.closed);
+        let want = before - taken_rim(10.0, 2.0, false);
+        assert!((mm3(&r.mesh) - want).abs() < 0.8, "{} {want}", mm3(&r.mesh));
+    }
+
+    #[test]
+    fn a_circle_that_is_not_the_rim_of_a_flat_face_and_a_cylinder_is_refused() {
+        let solid = cylinder(0.0, 0.0, 10.0, 96, 0.0, 20.0);
+        // halfway up the wall there is no edge
+        let e = round_rim(&solid, [0.0, 0.0, 10.0], 2, 10.0, 2.0, 96, 800_000).unwrap_err();
+        assert!(e.contains("convex rim"), "{e}");
+        // a circle that does not run along the wall
+        assert!(round_rim(&solid, [0.0, 0.0, 20.0], 2, 7.0, 2.0, 96, 800_000).is_err());
+        // a fillet as big as the circle, a bad axis, a bad number
+        let e = round_rim(&solid, [0.0, 0.0, 20.0], 2, 10.0, 10.0, 96, 800_000).unwrap_err();
+        assert!(e.contains("smaller than the circle"), "{e}");
+        assert!(round_rim(&solid, [0.0, 0.0, 20.0], 3, 10.0, 2.0, 96, 800_000).is_err());
+        assert!(round_rim(&solid, [0.0, 0.0, 20.0], 2, 10.0, 0.0, 96, 800_000).is_err());
+        assert!(round_rim(&solid, [0.0, 0.0, 20.0], 2, f64::NAN, 2.0, 96, 800_000).is_err());
+        assert!(round_rim(&solid, [0.0, 0.0, 20.0], 2, 10.0, 2.0, 3, 800_000).is_err());
+        // the wrong axis: the edge is not a rim about x
+        assert!(round_rim(&solid, [0.0, 0.0, 20.0], 0, 10.0, 2.0, 96, 800_000).is_err());
+    }
+
+    #[test]
+    fn the_same_rim_gives_the_same_solid() {
+        let solid = cylinder(0.0, 0.0, 10.0, 64, 0.0, 12.0);
+        let a = round_rim(&solid, [0.0, 0.0, 12.0], 2, 10.0, 1.5, 64, 800_000).unwrap();
+        let b = round_rim(&solid, [0.0, 0.0, 12.0], 2, 10.0, 1.5, 64, 800_000).unwrap();
+        assert_eq!(a.mesh, b.mesh);
     }
 }

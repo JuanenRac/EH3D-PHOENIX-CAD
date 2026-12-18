@@ -8,9 +8,11 @@
 //!
 //! * a sketch lives on a [`SketchPlane`], a face of the box with an origin and the axes of the
 //!   face; the coordinates inside it are [`Length`]s (integer nanometres);
-//! * the geometry is made of points, lines (between two points), circles (a centre and a radius)
-//!   and arcs (a centre and two points, counter-clockwise from the start to the end); a polyline
-//!   and a rectangle are made of those, with the constraints that keep them what they are;
+//! * the geometry is made of points, lines (between two points), circles (a centre and a radius),
+//!   arcs (a centre and two points, counter-clockwise from the start to the end), ellipses (a
+//!   centre, the end of one semi-axis and the length of the other) and spans of a uniform cubic
+//!   B-spline (four control points); a polyline and a rectangle are made of those, with the
+//!   constraints that keep them what they are;
 //! * the constraints are geometric (coincident, point on object, horizontal, vertical, parallel,
 //!   perpendicular, tangent, equal, symmetric, midpoint, fixed) or dimensional (distances,
 //!   length, radius, diameter, angle); a dimension holds a value and, if wanted, an expression
@@ -40,6 +42,7 @@ use crate::units::{div_round_half_away, Angle};
 use crate::vars::{VarValue, Variables};
 use crate::{CadError, Length};
 
+pub mod curve;
 pub mod domain;
 pub mod file;
 mod ops;
@@ -157,6 +160,25 @@ pub enum Element {
         /// The end, a point.
         end: ElementId,
     },
+    /// An ellipse: a centre, a point at the end of one semi-axis (which gives the first semi-axis
+    /// and the turn of the ellipse) and the length of the other semi-axis, at a right angle to it.
+    /// It has five degrees of freedom. The second semi-axis may be longer than the first.
+    Ellipse {
+        /// The centre, a point.
+        center: ElementId,
+        /// The end of the first semi-axis, a point.
+        axis_end: ElementId,
+        /// The length of the second semi-axis.
+        semi_minor: Length,
+    },
+    /// One span of a uniform cubic B-spline: the curve that four control points give, from a
+    /// third of the way along the first leg of their polygon to a third of the way along the last
+    /// one. A longer spline is a chain of spans that share three control points with the next one.
+    /// The control points are points, so the solver moves them.
+    Spline {
+        /// The four control points.
+        controls: [ElementId; 4],
+    },
 }
 
 /// What an element is, without its data.
@@ -170,6 +192,10 @@ pub enum Kind {
     Circle,
     /// An arc.
     Arc,
+    /// An ellipse.
+    Ellipse,
+    /// One span of a spline.
+    Spline,
 }
 
 impl Element {
@@ -180,6 +206,8 @@ impl Element {
             Element::Line { .. } => Kind::Line,
             Element::Circle { .. } => Kind::Circle,
             Element::Arc { .. } => Kind::Arc,
+            Element::Ellipse { .. } => Kind::Ellipse,
+            Element::Spline { .. } => Kind::Spline,
         }
     }
 
@@ -190,6 +218,10 @@ impl Element {
             Element::Line { a, b } => vec![a, b],
             Element::Circle { center, .. } => vec![center],
             Element::Arc { center, start, end } => vec![center, start, end],
+            Element::Ellipse {
+                center, axis_end, ..
+            } => vec![center, axis_end],
+            Element::Spline { controls } => controls.to_vec(),
         }
     }
 }
@@ -810,6 +842,69 @@ impl Sketch {
         self.push_element(Element::Circle { center, radius }, false)
     }
 
+    /// Adds an ellipse around a point: `axis_end` is the point at the end of the first semi-axis
+    /// (it must differ from the centre) and `semi_minor` the positive length of the other one.
+    pub fn add_ellipse(
+        &mut self,
+        center: ElementId,
+        axis_end: ElementId,
+        semi_minor: Length,
+    ) -> Result<ElementId, CadError> {
+        self.need_point(center)?;
+        self.need_point(axis_end)?;
+        if center == axis_end {
+            return Err(bad_element("an ellipse needs two different points"));
+        }
+        if semi_minor <= Length::ZERO {
+            return Err(bad_element("the semi-axes of an ellipse are positive"));
+        }
+        self.push_element(
+            Element::Ellipse {
+                center,
+                axis_end,
+                semi_minor,
+            },
+            false,
+        )
+    }
+
+    /// Adds one span of a uniform cubic B-spline from four control points that differ.
+    pub fn add_spline(&mut self, controls: [ElementId; 4]) -> Result<ElementId, CadError> {
+        for id in controls {
+            self.need_point(id)?;
+        }
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                if controls[i] == controls[j] {
+                    return Err(bad_element("a spline needs four different points"));
+                }
+            }
+        }
+        self.push_element(Element::Spline { controls }, false)
+    }
+
+    /// Changes the second semi-axis of an ellipse.
+    pub fn set_ellipse_semi_minor(
+        &mut self,
+        id: ElementId,
+        semi_minor: Length,
+    ) -> Result<(), CadError> {
+        if semi_minor <= Length::ZERO {
+            return Err(bad_element("the semi-axes of an ellipse are positive"));
+        }
+        match self.elements.iter_mut().find(|e| e.id == id) {
+            Some(Entry {
+                element: Element::Ellipse { semi_minor: m, .. },
+                ..
+            }) => {
+                *m = semi_minor;
+                Ok(())
+            }
+            Some(_) => Err(bad_element(format!("{id} is not an ellipse"))),
+            None => Err(CadError::UnknownName(id.to_string())),
+        }
+    }
+
     /// Adds an arc from three different points.
     pub fn add_arc(
         &mut self,
@@ -1089,6 +1184,26 @@ impl Sketch {
                 Element::Arc { center, start, end } => {
                     Some(self.add_arc(image[&center], image[&end], image[&start])?)
                 }
+                Element::Ellipse {
+                    center,
+                    axis_end,
+                    semi_minor,
+                } => {
+                    let (ic, ie) = (image[&center], image[&axis_end]);
+                    if (ic, ie) == (center, axis_end) {
+                        None
+                    } else {
+                        Some(self.add_ellipse(ic, ie, semi_minor)?)
+                    }
+                }
+                Element::Spline { controls } => {
+                    let moved = controls.map(|c| image[&c]);
+                    if moved == controls {
+                        None
+                    } else {
+                        Some(self.add_spline(moved)?)
+                    }
+                }
             };
             if let Some(new) = new {
                 if entry.construction {
@@ -1287,7 +1402,7 @@ impl Sketch {
 
     /// Checks that a constraint is about elements of the right kinds.
     pub fn check_constraint(&self, constraint: &Constraint) -> Result<(), CadError> {
-        use Kind::{Arc, Circle, Line, Point};
+        use Kind::{Arc, Circle, Ellipse, Line, Point, Spline};
         match constraint {
             Constraint::Coincident(a, b)
             | Constraint::HorizontalPoints(a, b)
@@ -1298,7 +1413,11 @@ impl Sketch {
             }
             Constraint::PointOnObject { point, object } => {
                 self.need(*point, &[Point], "a point")?;
-                self.need(*object, &[Line, Circle, Arc], "a line, a circle or an arc")?;
+                self.need(
+                    *object,
+                    &[Line, Circle, Arc, Ellipse, Spline],
+                    "a line, a circle, an arc, an ellipse or a spline",
+                )?;
             }
             Constraint::Horizontal(l) | Constraint::Vertical(l) => {
                 self.need(*l, &[Line], "a line")?;
@@ -1866,6 +1985,24 @@ impl Sketch {
                     return Err(bad_element("the radius of a circle is positive"));
                 }
             }
+            if let Element::Ellipse {
+                center,
+                axis_end,
+                semi_minor,
+            } = e.element
+            {
+                if center == axis_end || semi_minor <= Length::ZERO {
+                    return Err(bad_element(
+                        "an ellipse has two different points and positive semi-axes",
+                    ));
+                }
+            }
+            if let Element::Spline { controls } = e.element {
+                let distinct: BTreeSet<ElementId> = controls.iter().copied().collect();
+                if distinct.len() != 4 {
+                    return Err(bad_element("a spline needs four different points"));
+                }
+            }
             earlier.insert(e.id);
         }
         let mut seen_c = BTreeSet::new();
@@ -1915,12 +2052,16 @@ impl Sketch {
     }
 
     pub(crate) fn set_radius_exact(&mut self, id: ElementId, radius: Length) {
-        if let Some(Entry {
-            element: Element::Circle { radius: r, .. },
-            ..
-        }) = self.elements.iter_mut().find(|e| e.id == id)
-        {
-            *r = radius;
+        match self.elements.iter_mut().find(|e| e.id == id) {
+            Some(Entry {
+                element: Element::Circle { radius: r, .. },
+                ..
+            }) => *r = radius,
+            Some(Entry {
+                element: Element::Ellipse { semi_minor: m, .. },
+                ..
+            }) => *m = radius,
+            _ => {}
         }
     }
 }
@@ -3021,5 +3162,92 @@ mod tests {
         // the axis along itself has no image, and an axis of no length cannot be used
         assert_eq!(s.mirror(&[o], axis, true).unwrap(), Vec::<ElementId>::new());
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn an_ellipse_and_a_span_of_a_spline_are_checked_when_they_are_added() {
+        let mut s = sketch();
+        let c = s.add_point(mm(0), mm(0)).unwrap();
+        let e = s.add_point(mm(5), mm(0)).unwrap();
+        let line = s.add_line(c, e).unwrap();
+        let ellipse = s.add_ellipse(c, e, mm(2)).unwrap();
+        assert_eq!(s.element(ellipse).unwrap().kind(), Kind::Ellipse);
+        assert_eq!(s.element(ellipse).unwrap().parts(), vec![c, e]);
+        for bad in [
+            s.add_ellipse(c, c, mm(2)),
+            s.add_ellipse(c, e, Length::ZERO),
+            s.add_ellipse(c, line, mm(2)),
+            s.add_ellipse(line, e, mm(2)),
+        ] {
+            assert_eq!(bad.unwrap_err().code(), "PHOENIX-CAD-031");
+        }
+        let p: Vec<ElementId> = (1..=4)
+            .map(|i| s.add_point(mm(i), mm(i * i)).unwrap())
+            .collect();
+        let span = s.add_spline([p[0], p[1], p[2], p[3]]).unwrap();
+        assert_eq!(s.element(span).unwrap().kind(), Kind::Spline);
+        assert_eq!(s.element(span).unwrap().parts(), p);
+        assert_eq!(
+            s.add_spline([p[0], p[1], p[2], p[2]]).unwrap_err().code(),
+            "PHOENIX-CAD-031"
+        );
+        assert_eq!(
+            s.add_spline([p[0], p[1], p[2], line]).unwrap_err().code(),
+            "PHOENIX-CAD-031"
+        );
+        // the second semi-axis is changed with a positive value only
+        s.set_ellipse_semi_minor(ellipse, mm(7)).unwrap();
+        assert_eq!(
+            s.set_ellipse_semi_minor(ellipse, Length::ZERO)
+                .unwrap_err()
+                .code(),
+            "PHOENIX-CAD-031"
+        );
+        assert_eq!(
+            s.set_ellipse_semi_minor(line, mm(1)).unwrap_err().code(),
+            "PHOENIX-CAD-031"
+        );
+        // what a curve is made of cannot be removed while it stands
+        assert!(s.remove_element(c).is_err());
+        s.remove_element(ellipse).unwrap();
+        s.remove_element(span).unwrap();
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn mirroring_an_ellipse_and_a_spline_makes_the_same_curves_on_the_other_side() {
+        let mut s = sketch();
+        let a = s.add_point(mm(0), mm(0)).unwrap();
+        let b = s.add_point(mm(0), mm(10)).unwrap();
+        let axis = s.add_line(a, b).unwrap();
+        let c = s.add_point(mm(5), mm(5)).unwrap();
+        let e = s.add_point(mm(8), mm(5)).unwrap();
+        let ellipse = s.add_ellipse(c, e, mm(2)).unwrap();
+        let p: Vec<ElementId> = [(2, 0), (4, 3), (6, 3), (8, 0)]
+            .iter()
+            .map(|(x, y)| s.add_point(mm(*x), mm(*y)).unwrap())
+            .collect();
+        let span = s.add_spline([p[0], p[1], p[2], p[3]]).unwrap();
+        let made = s.mirror(&[ellipse, span], axis, false).unwrap();
+        assert_eq!(made.len(), 2);
+        match s.element(made[0]) {
+            Some(Element::Ellipse {
+                center,
+                axis_end,
+                semi_minor,
+            }) => {
+                assert_eq!(s.point(*center).unwrap(), (mm(-5), mm(5)));
+                assert_eq!(s.point(*axis_end).unwrap(), (mm(-8), mm(5)));
+                assert_eq!(*semi_minor, mm(2));
+            }
+            other => panic!("{other:?}"),
+        }
+        match s.element(made[1]) {
+            Some(Element::Spline { controls }) => {
+                assert_eq!(s.point(controls[1]).unwrap(), (mm(-4), mm(3)));
+            }
+            other => panic!("{other:?}"),
+        }
+        s.validate().unwrap();
     }
 }
