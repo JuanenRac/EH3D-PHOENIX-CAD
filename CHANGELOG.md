@@ -38,6 +38,7 @@ All notable changes to this project are documented here.
 - The test figure in the README files is the one the CI measures.
 
 - The workflows build against the current EH3D-COMMON and EH3D-CORE-LIBS; the older pinned versions no longer had every crate the code needs.
+- **The lints are the same block in every Rust repository of the suite:** `[workspace.lints.rust]` refuses unsafe code and `[workspace.lints.clippy]` denies the default groups plus `dbg_macro`, `todo` and `unimplemented`; every package takes the block with `[lints] workspace = true`.
 
 ## [0.2.1] - Exact STEP faces for turned bodies, a glTF scene, variants that older versions still edit around and a time limit for reading STEP files
 
