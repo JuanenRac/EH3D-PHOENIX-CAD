@@ -34,6 +34,10 @@ All notable changes to this project are documented here.
 - **The STEP file draws the rounded and chamfered edges around the lid and the floor with their exact faces:** each of the four edges is a strip, a quarter cylinder (rounded) or a plane (chamfered), the flat lid and floor are pulled in by the size of the treatment and the sides stop where the strips start. Neighbouring strips meet in the mitre the volume of the model counts: two chamfers share a straight edge and two quarter cylinders share a quarter of an ellipse. It works with the lid, the floor or both, with every style of hole and with the shapes already in the file; a model whose vertical edges are also treated, or a shape that reaches a treated edge, is still refused with `PHOENIX-CAD-022` and says why. The tests read the file back with the reader of this program (closed surface, volume taken by the treatment against the formulas of the model, box) and walk every edge once each way. No CAD program has opened the file.
 
 - **The test counter in the README files is 2014:** counted with the commands of the validation workflow, `cargo test --all-targets` (the whole workspace) and `cargo test --doc`, which leave 2014 passed tests after the new tests of the treated lid and floor, the placed parts and the glTF scene; the figure of the last version (1990) was counted for the library alone and no longer applies.
+- The workflows build against the current EH3D-COMMON and EH3D-CORE-LIBS, and the third-party notices list the crates the build now uses.
+- The test figure in the README files is the one the CI measures.
+
+- The workflows build against the current EH3D-COMMON and EH3D-CORE-LIBS; the older pinned versions no longer had every crate the code needs.
 
 ## [0.2.1] - Exact STEP faces for turned bodies, a glTF scene, variants that older versions still edit around and a time limit for reading STEP files
 
