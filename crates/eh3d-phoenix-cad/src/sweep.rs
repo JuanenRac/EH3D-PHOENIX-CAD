@@ -42,7 +42,7 @@ use crate::sketch::{Element, ElementId, Sketch};
 use crate::CadError;
 
 /// Two directions closer than this (radians) are the same: the pieces are tangent.
-const TANGENT: f64 = 1e-4;
+pub(crate) const TANGENT: f64 = 1e-4;
 
 /// A corner this close to a half turn is a path that turns back on itself.
 const REVERSAL: f64 = 1e-3;
@@ -198,7 +198,7 @@ pub fn path_of(sketch: &Sketch) -> Result<Path, CadError> {
     })
 }
 
-fn reversed(piece: &Piece) -> Piece {
+pub(crate) fn reversed(piece: &Piece) -> Piece {
     match *piece {
         Piece::Line { from, to } => Piece::Line { from: to, to: from },
         Piece::Arc {
@@ -261,7 +261,7 @@ fn leg_of(piece: &Piece) -> Leg {
 }
 
 /// An angle brought into the range above minus a half turn up to a half turn.
-fn wrap(a: f64) -> f64 {
+pub(crate) fn wrap(a: f64) -> f64 {
     let r = a.rem_euclid(TAU);
     if r > PI {
         r - TAU
@@ -408,7 +408,7 @@ pub fn sweep(profile: &Profile, path: &Path) -> Result<Swept, CadError> {
 type Station = ([f64; 2], [f64; 2]);
 
 /// The unit direction of the path at the start and at the end of a piece, as (x, y).
-fn directions(piece: &Piece) -> ((f64, f64), (f64, f64)) {
+pub(crate) fn directions(piece: &Piece) -> ((f64, f64), (f64, f64)) {
     match *piece {
         Piece::Line { from, to } => {
             let (dx, dy) = ((to.0 - from.0) as f64, (to.1 - from.1) as f64);
@@ -437,13 +437,13 @@ fn directions(piece: &Piece) -> ((f64, f64), (f64, f64)) {
 }
 
 /// The left normal of a direction.
-fn left(d: (f64, f64)) -> (f64, f64) {
+pub(crate) fn left(d: (f64, f64)) -> (f64, f64) {
     (-d.1, d.0)
 }
 
 /// The offset at a corner between two directions: the mean of the two normals over one plus their
 /// product, which is `1 / cos(f / 2)` along the bisector.
-fn mitre(before: (f64, f64), after: (f64, f64)) -> [f64; 2] {
+pub(crate) fn mitre(before: (f64, f64), after: (f64, f64)) -> [f64; 2] {
     let (a, b) = (left(before), left(after));
     let k = 1.0 + a.0 * b.0 + a.1 * b.1;
     [(a.0 + b.0) / k, (a.1 + b.1) / k]

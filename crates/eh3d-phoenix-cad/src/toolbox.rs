@@ -2147,6 +2147,49 @@ pub const COMMANDS: &[Command] = &[
         [need("--out", OUTF, Kind::Out), KEYPASS]
     ),
     command!(
+        "eh3d-encrypt",
+        "eh3d-encrypt",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Encrypt a branch of the suite file",
+            "Cifrar una rama del fichero de la suite",
+            "Cifra un ramo del file della suite",
+            "Zweig der Suite-Datei verschlüsseln",
+            "Chiffrer une branche du fichier de la suite",
+            "Cifrar um ramo do ficheiro da suite",
+            "加密套件文件的分支",
+            "スイートファイルのブランチを暗号化"
+        ],
+        [
+            SUITEF,
+            arg("--branch", NAME, Kind::Text),
+            arg("--key-id", NAME, Kind::Text),
+            KEYPASS
+        ]
+    ),
+    command!(
+        "eh3d-decrypt",
+        "eh3d-decrypt",
+        [],
+        Suite,
+        true,
+        false,
+        [
+            "Decrypt a branch of the suite file",
+            "Descifrar una rama del fichero de la suite",
+            "Decifra un ramo del file della suite",
+            "Zweig der Suite-Datei entschlüsseln",
+            "Déchiffrer une branche du fichier de la suite",
+            "Decifrar um ramo do ficheiro da suite",
+            "解密套件文件的分支",
+            "スイートファイルのブランチを復号"
+        ],
+        [SUITEF, arg("--branch", NAME, Kind::Text), KEYPASS]
+    ),
+    command!(
         "server-status",
         "server-status",
         [],

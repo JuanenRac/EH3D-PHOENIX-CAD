@@ -53,6 +53,7 @@ use crate::CadError;
 
 mod parts;
 mod rim;
+mod swept;
 mod turned;
 
 /// How far, in nanometres, the end of an arc of a sketch may be from the circle of its start.
@@ -1686,8 +1687,8 @@ pub fn export_step_with(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<St
     let placed_map = enclosure.placed_parts();
     let placed: Vec<&crate::catalog::PartInstance> = placed_map.values().collect();
     for (at, body) in bodies.iter().enumerate().skip(1) {
-        // a placed part and a turned body of a full turn have their exact faces; what cannot be
-        // written so (and every swept body) is written as the faceted solid of its triangles
+        // placed parts, turned bodies and swept bodies have their exact faces; what cannot be
+        // written so is written as the faceted solid of its triangles
         let exact = if !mesh.step_exact_turned {
             None
         } else if let Some(part) = placed.get(at - 1) {
@@ -1698,6 +1699,13 @@ pub fn export_step_with(enclosure: &Enclosure, mesh: &MeshSettings) -> Result<St
                 .values()
                 .find(|t| t.spec.name == body.name)
                 .and_then(|t| turned::turned_solids(&mut b, t).ok())
+                .or_else(|| {
+                    enclosure
+                        .swept()
+                        .values()
+                        .find(|s| s.spec.name == body.name)
+                        .and_then(|s| swept::swept_solids(&mut b, s).ok())
+                })
         };
         match exact {
             Some(solids) => breps.extend(solids),
@@ -2984,10 +2992,164 @@ mod tests {
         .unwrap();
         assert_eq!(count(&faceted, "CONICAL_SURFACE"), 0);
         assert!(count(&faceted, "ADVANCED_FACE") > 12 + 5);
-        // a full turn of a profile with a hole in it would be a void inside the solid: faceted
-        let e = with_turned_by(holed_sketch(), crate::revolve::Axis::X, 360);
+    }
+
+    #[test]
+    fn a_full_turn_of_a_profile_with_a_hole_has_the_hole_as_a_void() {
+        for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+            let e = with_turned_by(holed_sketch(), axis, 360);
+            // the box has one void of its own only without holes, which is this box
+            let voids = count(
+                &export_step(&enclosure(&[])).unwrap(),
+                "ORIENTED_CLOSED_SHELL",
+            );
+            let faces = if axis == crate::revolve::Axis::X {
+                8
+            } else {
+                7
+            };
+            let text = exact_turned(&e, faces);
+            assert_eq!(count(&text, "ORIENTED_CLOSED_SHELL"), voids + 1, "{axis:?}");
+        }
+    }
+
+    /// A model with a profile swept along a path, away from the box.
+    fn with_swept(profile: Sketch, path: Sketch) -> Enclosure {
+        let spec = crate::swept::SweptSpec {
+            name: "rail".into(),
+            profile: profile.name().to_string(),
+            path: path.name().to_string(),
+            at: [mm(200), mm(20), mm(5)],
+            material: "PLA".into(),
+        };
+        let mut e = enclosure(&[]);
+        e.set_sketches(vec![profile, path], None);
+        e.apply(Operation::AddSwept {
+            id: ObjectId::from_parts(1_700_000_000_000, 60, 61).unwrap(),
+            swept: spec,
+        })
+        .unwrap();
+        e
+    }
+
+    fn outline_of(name: &str, corners: &[(i64, i64)]) -> Sketch {
+        let mut k = on_lid(name);
+        let p: Vec<_> = corners.iter().map(|&(x, y)| (mm(x), mm(y))).collect();
+        k.add_polyline(&p, true).unwrap();
+        k
+    }
+
+    fn rings(name: &str, radii: &[i64]) -> Sketch {
+        let mut k = on_lid(name);
+        for &r in radii {
+            let c = k.add_point(mm(0), mm(0)).unwrap();
+            k.add_circle(c, mm(r)).unwrap();
+        }
+        k
+    }
+
+    /// A line of 40 mm and a quarter of a circle of 30 mm radius tangent to it, turning to the
+    /// side given.
+    fn bent_path(left: bool) -> Sketch {
+        let mut k = on_lid("way");
+        let y = if left { 30 } else { -30 };
+        let a = k.add_point(mm(0), mm(0)).unwrap();
+        let b = k.add_point(mm(40), mm(0)).unwrap();
+        let o = k.add_point(mm(40), mm(y)).unwrap();
+        let c = k.add_point(mm(70), mm(y)).unwrap();
+        k.add_line(a, b).unwrap();
+        if left {
+            k.add_arc(o, b, c).unwrap();
+        } else {
+            k.add_arc(o, c, b).unwrap();
+        }
+        k
+    }
+
+    /// The exact file of a swept body, read back with the volume of the model.
+    fn exact_swept(e: &Enclosure) -> String {
+        let text = export_step(e).unwrap();
+        assert_references_in_order(&text);
+        assert_every_edge_once_each_way(&text);
+        let faceted = export_step_with(e, &{
+            let mut m = Settings::defaults().mesh;
+            m.step_exact_turned = false;
+            m
+        })
+        .unwrap();
+        assert!(faceted.len() > text.len(), "written as triangles");
+        let read = read_back(&text);
+        let body = read.iter().find(|b| b.0 == "rail").expect("the body");
+        let exact = e.swept().values().next().unwrap().volume_nm3().unwrap() as f64;
+        let volume = body.1.volume_nm3();
+        assert!(
+            (volume - exact).abs() < 0.01 * exact,
+            "read {volume}, exact {exact}"
+        );
+        text
+    }
+
+    #[test]
+    fn a_swept_polygon_has_planes_cylinders_and_cones_with_its_exact_volume() {
+        // a mitred corner: every face is a plane
+        let mut corner = on_lid("way");
+        corner
+            .add_polyline(&[(mm(0), mm(0)), (mm(50), mm(0)), (mm(50), mm(40))], false)
+            .unwrap();
+        let square = || outline_of("shape", &[(-3, 0), (3, 0), (3, 4), (-3, 4)]);
+        let text = exact_swept(&with_swept(square(), corner));
+        assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 0);
+        for left in [true, false] {
+            // two sides stand up and become cylinders in the bend, two stay flat
+            let text = exact_swept(&with_swept(square(), bent_path(left)));
+            assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 2, "{left}");
+            // a slanted side is a cone in the bend
+            let wedge = outline_of("shape", &[(-3, 0), (3, 0), (0, 4)]);
+            let text = exact_swept(&with_swept(wedge, bent_path(left)));
+            assert_eq!(count(&text, "CONICAL_SURFACE"), 2, "{left}");
+        }
+    }
+
+    #[test]
+    fn a_swept_tube_has_cylinders_and_surfaces_of_revolution() {
+        for left in [true, false] {
+            let text = exact_swept(&with_swept(rings("shape", &[5, 3]), bent_path(left)));
+            // two halves of each circle along the line and along the bend
+            assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 4, "{left}");
+            assert_eq!(count(&text, "SURFACE_OF_REVOLUTION"), 4, "{left}");
+        }
+    }
+
+    #[test]
+    fn a_holed_profile_along_a_closed_path_has_a_void() {
+        let mut way = on_lid("way");
+        let c = way.add_point(mm(0), mm(0)).unwrap();
+        way.add_circle(c, mm(40)).unwrap();
+        let mut shape = outline_of("shape", &[(-6, 0), (6, 0), (6, 10), (-6, 10)]);
+        shape
+            .add_polyline(
+                &[
+                    (mm(-3), mm(3)),
+                    (mm(3), mm(3)),
+                    (mm(3), mm(7)),
+                    (mm(-3), mm(7)),
+                ],
+                true,
+            )
+            .unwrap();
+        let text = exact_swept(&with_swept(shape, way));
+        assert!(text.contains("BREP_WITH_VOIDS('rail'"), "{text}");
+    }
+
+    #[test]
+    fn a_round_profile_at_a_mitred_corner_is_the_faceted_solid() {
+        let mut corner = on_lid("way");
+        corner
+            .add_polyline(&[(mm(0), mm(0)), (mm(50), mm(0)), (mm(50), mm(40))], false)
+            .unwrap();
+        let e = with_swept(rings("shape", &[3]), corner);
         let text = export_step(&e).unwrap();
-        assert!(count(&text, "ADVANCED_FACE") > 12 + 8, "{text}");
+        assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 0);
         assert_every_edge_once_each_way(&text);
     }
 

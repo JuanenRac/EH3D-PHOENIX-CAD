@@ -56,9 +56,13 @@ eh3d-openings FILE.eh3d [--apply]  eh3d-publish FILE.eh3d                eh3d-im
 eh3d-meta FILE.eh3d --title TEXT --lang CODE
 eh3d-keygen --out SECRET_KEY [--password-stdin]
 eh3d-sign FILE.eh3d --key SECRET_KEY [--branch NAMES] [--project] [--password-stdin] [--replace-signature]
+eh3d-encrypt FILE.eh3d --password-stdin [--branch cad|docs/cad] [--key-id NAME]
+eh3d-decrypt FILE.eh3d --password-stdin [--branch cad|docs/cad]
 ```
 
-The exit code is 0 when everything agrees, 2 when the verification did not pass (something out of date, a part without room, a post that could not follow, an export refused) and 1 when the command could not run. Run `eh3d-phoenix-cad help` for every option.
+**Encrypting a branch.** `eh3d-encrypt` puts the branch `cad` (or `docs/cad`) under the password of the first line of the standard input, at least 12 characters, with the encryption of the shared format (Argon2id and XChaCha20-Poly1305, the record `docs/adr/0005-eh3d-branch-encryption.md` of the shared repository); `--key-id` is a name to remember which password it was, `cad` when it is not given, never the password. The names, the sizes and the number of the files stay visible, the signature of the branch is removed (sign again) and a forgotten password cannot be recovered. While the branch is encrypted the commands and the window of this program refuse to read it (`PHOENIX-CAD-065`) and nothing writes over it in clear; `eh3d-decrypt` writes it in clear again. The other branches are not touched. Not reviewed independently.
+
+The exit code is 0 when everything agrees, 1 when the verification did not pass (something out of date, a part without room, a post that could not follow, an export refused) or the command could not run, and 2 for a wrong use. Run `eh3d-phoenix-cad help` for every option.
 
 ## The window
 

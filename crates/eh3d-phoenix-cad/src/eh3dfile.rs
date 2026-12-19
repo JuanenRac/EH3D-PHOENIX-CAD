@@ -62,7 +62,7 @@ pub fn is_eh3d(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
-fn suite(error: ContainerError) -> CadError {
+pub(crate) fn suite(error: ContainerError) -> CadError {
     match error {
         ContainerError::Rejected(v) => {
             CadError::SuiteFile(format!("{} {}", v.code.code(), v.detail))

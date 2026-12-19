@@ -333,7 +333,8 @@ pub struct MeshSettings {
     pub zip_max_entries: u32,
     /// The longest, in milliseconds, that the reading of one file may take (a STEP file stops when it passes it).
     pub read_max_ms: u32,
-    /// Whether a turned body of a full turn is written in the STEP file with its exact faces (a
+    /// Whether turned bodies, swept bodies and placed parts are written in the STEP file with their
+    /// exact faces (a
     /// plane, a cylinder, a cone, a sphere or a surface of revolution for each piece of its
     /// profile) instead of a flat face for each triangle.
     pub step_exact_turned: bool,

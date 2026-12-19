@@ -17,16 +17,18 @@
 //! bounded by two seam edges (the piece of the profile where the turn starts and where it ends)
 //! and two circular arcs, and a plane at each end of the turn that holds the profile with its holes.
 //!
+//! A full turn of a profile with a hole in it has that hole as a void of the solid.
+//!
 //! What is not written exactly is refused (`Err`) and the caller writes the faceted solid
-//! instead: a full turn of a profile with a hole in it (it would be a void inside the solid) and
-//! any profile that is a circle, a whole ball, and an arc that is not about a centre on the axis
-//! and ends on it.
+//! instead: any profile that is a circle, a whole ball, and an arc that is not about a centre on
+//! the axis and ends on it.
 
 use std::collections::BTreeMap;
 
 use super::{face_of, real2, real_f, step_name, Builder, P};
 use crate::profile::{Outline, Piece, Pt};
 use crate::revolve::Axis;
+use crate::sweep::reversed;
 use crate::turned::Turned;
 
 type V3 = (i8, i8, i8);
@@ -185,44 +187,72 @@ fn solids(b: &mut Builder, turned: &Turned) -> Result<Vec<usize>, String> {
             out.push(part.region(&region.outer, &region.holes, &name, mirrored, &at_of)?);
             continue;
         }
-        if !region.holes.is_empty() {
-            return Err("a profile with a hole in it".into());
-        }
         if region.outer.circle_of().is_some() || region.outer.pieces().is_empty() {
             return Err("a profile that is a circle".into());
         }
-        let mut faces: Vec<usize> = Vec::new();
-        for piece in region.outer.pieces() {
-            match *piece {
-                Piece::Line { from, to } => {
-                    let (s, e) = (at_of(from), at_of(to));
-                    if let Some(face) = line_face(&mut frame, s, e)? {
-                        faces.push(face);
-                    }
-                }
-                Piece::Arc {
-                    center,
-                    from,
-                    to,
-                    ccw,
-                } => {
-                    let (s, e, c) = (at_of(from), at_of(to), at_of(center));
-                    faces.push(arc_face(&mut frame, s, e, c, ccw != mirrored)?);
-                }
+        let shell = full_shell(&mut frame, region.outer.pieces(), &at_of, mirrored)?;
+        // a hole goes all round the axis, so it is a space inside the solid: its shell is built
+        // looking out of the space (the outline walked the other way) and turned round
+        let mut voids = Vec::new();
+        for hole in &region.holes {
+            if hole.circle_of().is_some() || hole.pieces().is_empty() {
+                return Err("a hole that is a circle".into());
             }
+            let back: Vec<Piece> = hole.pieces().iter().rev().map(reversed).collect();
+            let inner = full_shell(&mut frame, &back, &at_of, mirrored)?;
+            voids.push(
+                frame
+                    .b
+                    .add(format!("ORIENTED_CLOSED_SHELL('',*,#{inner},.F.)")),
+            );
         }
-        if faces.len() < 2 {
-            return Err("a profile with fewer than two faces".into());
-        }
-        let ids: Vec<String> = faces.iter().map(|f| format!("#{f}")).collect();
-        let shell = frame.b.add(format!("CLOSED_SHELL('',({}))", ids.join(",")));
-        out.push(
+        out.push(if voids.is_empty() {
             frame
                 .b
-                .add(format!("MANIFOLD_SOLID_BREP('{name}',#{shell})")),
-        );
+                .add(format!("MANIFOLD_SOLID_BREP('{name}',#{shell})"))
+        } else {
+            let ids: Vec<String> = voids.iter().map(|v| format!("#{v}")).collect();
+            frame.b.add(format!(
+                "BREP_WITH_VOIDS('{name}',#{shell},({}))",
+                ids.join(",")
+            ))
+        });
     }
     Ok(out)
+}
+
+/// The closed shell of the faces that the pieces of an outline sweep in a full turn.
+fn full_shell(
+    frame: &mut Frame,
+    pieces: &[Piece],
+    at_of: &dyn Fn(Pt) -> Pt,
+    mirrored: bool,
+) -> Result<usize, String> {
+    let mut faces: Vec<usize> = Vec::new();
+    for piece in pieces {
+        match *piece {
+            Piece::Line { from, to } => {
+                let (s, e) = (at_of(from), at_of(to));
+                if let Some(face) = line_face(frame, s, e)? {
+                    faces.push(face);
+                }
+            }
+            Piece::Arc {
+                center,
+                from,
+                to,
+                ccw,
+            } => {
+                let (s, e, c) = (at_of(from), at_of(to), at_of(center));
+                faces.push(arc_face(frame, s, e, c, ccw != mirrored)?);
+            }
+        }
+    }
+    if faces.len() < 2 {
+        return Err("a profile with fewer than two faces".into());
+    }
+    let ids: Vec<String> = faces.iter().map(|f| format!("#{f}")).collect();
+    Ok(frame.b.add(format!("CLOSED_SHELL('',({}))", ids.join(","))))
 }
 
 /// The face of a line of the profile from `s` to `e`, none for a line on the axis.

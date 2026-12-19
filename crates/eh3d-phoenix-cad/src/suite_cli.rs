@@ -8,6 +8,8 @@
 //!
 //! * `eh3d-info`, `eh3d-save`, `eh3d-open`, `eh3d-import`, `eh3d-meta`: the file and the branch
 //!   `cad`;
+//! * `eh3d-sign`, `eh3d-keygen`: the signature of the file;
+//! * `eh3d-encrypt`, `eh3d-decrypt`: a branch of this program under a password, and back in clear;
 //! * `eh3d-new`, `eh3d-board`, `eh3d-check`, `eh3d-openings`, `eh3d-publish`: the box made from
 //!   the board, kept up to date with it and handed back to the other programs;
 //! * `select`, `params`, `panels`: selectors over the stable names, the table of the parameters
@@ -25,7 +27,9 @@ use std::path::Path;
 use eh3d_project::keylock::MAX_PASSWORD_BYTES;
 use eh3d_project::meta::{LocalText, REPORT_FILE};
 use eh3d_project::suitetext::{fill as suite_fill, S};
-use eh3d_project::{Dependency, KeyProtection, Password, Project, Seal, SignatureStatus};
+use eh3d_project::{
+    Dependency, KeyProtection, Password, Project, SaveOptions, Seal, SignatureStatus,
+};
 
 use crate::boardart::{
     self, BoardArtifact, Change, ARTIFACT, ARTIFACT_VERSION, MOUNTS_ENTRY, SNAPSHOT_ENTRY,
@@ -33,7 +37,7 @@ use crate::boardart::{
 };
 use crate::boardfit::{self, BoxRequest, Outcome, Trouble};
 use crate::config::Settings;
-use crate::eh3dfile::{self, SaveSettings, BRANCH, PROJECT_ENTRY};
+use crate::eh3dfile::{self, SaveSettings, BRANCH, DOCS_BRANCH, PROJECT_ENTRY};
 use crate::export::{write_bytes, Format};
 use crate::flatpanels;
 use crate::lang::{fill, Lang, Msg};
@@ -54,7 +58,7 @@ use crate::window::{error_text, Window};
 use crate::{CadError, Length};
 
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 15] = [
+pub const COMMANDS: [&str; 17] = [
     "eh3d-info",
     "eh3d-save",
     "eh3d-open",
@@ -67,6 +71,8 @@ pub const COMMANDS: [&str; 15] = [
     "eh3d-meta",
     "eh3d-sign",
     "eh3d-keygen",
+    "eh3d-encrypt",
+    "eh3d-decrypt",
     "select",
     "params",
     "panels",
@@ -78,8 +84,9 @@ const MAX_BYTES: u64 = 256 << 20;
 /// What a command answers: the text it prints and whether the check passed.
 type Answer = Result<(String, bool), String>;
 
-/// The switch of `eh3d-sign` and `eh3d-keygen` that says the password of the key is the first line
-/// of the standard input: it is never taken from the command line, where others could read it.
+/// The switch of `eh3d-sign`, `eh3d-keygen`, `eh3d-encrypt` and `eh3d-decrypt` that says the
+/// password is the first line of the standard input: it is never taken from the command line, where
+/// others could read it.
 const PASSWORD_SWITCH: &str = "--password-stdin";
 
 /// Reads a password as one line, without the end of the line.
@@ -107,8 +114,10 @@ fn read_password(input: &mut dyn BufRead) -> Result<Password, String> {
 /// Runs one of the commands of [`COMMANDS`]. A command that wrote over what a signature of a
 /// project of the suite covered says that the signature was removed.
 pub fn run(command: &str, args: &[String]) -> Answer {
-    let asks =
-        matches!(command, "eh3d-sign" | "eh3d-keygen") && args.iter().any(|a| a == PASSWORD_SWITCH);
+    let asks = matches!(
+        command,
+        "eh3d-sign" | "eh3d-keygen" | "eh3d-encrypt" | "eh3d-decrypt"
+    ) && args.iter().any(|a| a == PASSWORD_SWITCH);
     let password = if asks {
         Some(read_password(&mut std::io::stdin().lock())?)
     } else {
@@ -127,6 +136,8 @@ fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answ
     let (mut out, ok) = match command {
         "eh3d-sign" => sign(args, password)?,
         "eh3d-keygen" => keygen(args, password)?,
+        "eh3d-encrypt" => encrypt(args, password)?,
+        "eh3d-decrypt" => decrypt(args, password)?,
         _ => dispatch(command, args)?,
     };
     if let Some(file) = file.filter(|f| signed.lost(signing::standing(f))) {
@@ -234,6 +245,52 @@ fn keygen(args: &[String], password: Option<&Password>) -> Answer {
         ],
     );
     warn_unprotected(&mut out, path, a.lang);
+    Ok((out, true))
+}
+
+/// The label of the key of an encrypted branch when none is given.
+const DEFAULT_KEY_ID: &str = "cad";
+
+/// The words of `eh3d-encrypt` and `eh3d-decrypt`: the file, the branch and the password. Only the
+/// branches this program writes are taken.
+fn branch_words<'a>(
+    command: &str,
+    a: &'a Args,
+    password: Option<&'a Password>,
+) -> Result<(&'a Path, &'a str, &'a Password), String> {
+    let file = suite_file(a)?;
+    let branch = a.value("--branch").unwrap_or(BRANCH);
+    if branch != BRANCH && branch != DOCS_BRANCH {
+        return Err(format!(
+            "{command}: {branch} is not a branch of this program ({BRANCH}, {DOCS_BRANCH})"
+        ));
+    }
+    let password = password.ok_or_else(|| format!("{command} needs {PASSWORD_SWITCH}"))?;
+    Ok((file, branch, password))
+}
+
+fn encrypt(args: &[String], password: Option<&Password>) -> Answer {
+    let a = parse(args, &["--branch", "--key-id"], &[PASSWORD_SWITCH])?;
+    let (file, branch, password) = branch_words("eh3d-encrypt", &a, password)?;
+    let key_id = a.value("--key-id").unwrap_or(DEFAULT_KEY_ID);
+    let project = eh3dfile::open_project(file).map_err(say(a.lang))?;
+    project
+        .encrypt_branch(branch, password, key_id, &SaveOptions::default())
+        .map_err(|e| say(a.lang)(eh3dfile::suite(e)))?;
+    let mut out = String::new();
+    line(&mut out, Msg::BranchEncrypted, a.lang, &[branch, key_id]);
+    Ok((out, true))
+}
+
+fn decrypt(args: &[String], password: Option<&Password>) -> Answer {
+    let a = parse(args, &["--branch"], &[PASSWORD_SWITCH])?;
+    let (file, branch, password) = branch_words("eh3d-decrypt", &a, password)?;
+    let project = eh3dfile::open_project(file).map_err(say(a.lang))?;
+    project
+        .decrypt_branch(branch, password, &SaveOptions::default())
+        .map_err(|e| say(a.lang)(eh3dfile::suite(e)))?;
+    let mut out = String::new();
+    line(&mut out, Msg::BranchDecrypted, a.lang, &[branch]);
     Ok((out, true))
 }
 
@@ -1089,6 +1146,43 @@ mod tests {
         assert!(read("").is_err());
         assert!(read("\n").is_err());
         assert!(read(&"x".repeat(MAX_PASSWORD_BYTES + 1)).is_err());
+    }
+    #[test]
+    fn a_branch_is_encrypted_refused_while_it_is_and_opened_again_with_its_password() {
+        let dir = Scratch::new("encrypt");
+        let file = dir.path("box.eh3d");
+        eh3dfile::save_cad_project(&file, b"the project of the box", &SaveSettings::default())
+            .unwrap();
+        let text = file.to_string_lossy().into_owned();
+        let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let password = Password::new("made up words 1".to_owned());
+        let other = Password::new("made up words 2".to_owned());
+        let args = words(&[&text, PASSWORD_SWITCH]);
+        // without a password, with a short one or for a branch of another program nothing is done
+        assert!(run_with("eh3d-encrypt", &words(&[&text]), None).is_err());
+        let short = Password::new("short".to_owned());
+        assert!(run_with("eh3d-encrypt", &args, Some(&short)).is_err());
+        let pcb = words(&[&text, "--branch", "pcb", PASSWORD_SWITCH]);
+        assert!(run_with("eh3d-encrypt", &pcb, Some(&password)).is_err());
+        assert!(run_with("eh3d-decrypt", &args, Some(&password)).is_err());
+
+        let (out, ok) = run_with("eh3d-encrypt", &args, Some(&password)).unwrap();
+        assert!(ok && out.contains("cad"), "{out}");
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(14).any(|w| w == b"the project of"));
+        let refused = eh3dfile::read_cad_project(&file, MAX_BYTES).unwrap_err();
+        assert_eq!(refused.code(), "PHOENIX-CAD-065");
+        let again = eh3dfile::save_cad_project(&file, b"in clear", &SaveSettings::default());
+        assert!(again.is_err());
+        assert!(run_with("eh3d-encrypt", &args, Some(&password)).is_err());
+        assert!(run_with("eh3d-decrypt", &args, Some(&other)).is_err());
+
+        let (out, ok) = run_with("eh3d-decrypt", &args, Some(&password)).unwrap();
+        assert!(ok && out.contains("cad"), "{out}");
+        assert_eq!(
+            eh3dfile::read_cad_project(&file, MAX_BYTES).unwrap(),
+            b"the project of the box"
+        );
     }
     use crate::boardart::tests::{mm, sample};
     use crate::eh3dfile::tests::{other_branch, Scratch, Seeded};
