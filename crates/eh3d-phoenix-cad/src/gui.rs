@@ -61,6 +61,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use zeroize::Zeroize;
 
 mod modelview;
 mod ribbon;
@@ -223,6 +224,8 @@ struct App {
     attachments: AttachPanel,
     /// The window of the branches of the suite file, while it is open: what was read of it.
     branches: Option<Result<Branches, String>>,
+    /// The password being typed for an encrypted branch. It is wiped when it is used or the question is cancelled.
+    unlock_text: String,
     /// The window that tells what an import or the board did.
     suite_note: Option<(Msg, Vec<String>)>,
     /// The window of the variants, while it is open.
@@ -297,6 +300,7 @@ impl App {
                 env!("CARGO_PKG_VERSION"),
             )),
             branches: None,
+            unlock_text: String::new(),
             suite_note: None,
             variants: None,
             texts: None,
@@ -564,6 +568,56 @@ impl App {
             self.confirm_write();
         } else if cancel || answer.should_close() {
             self.asking = None;
+        }
+    }
+
+    /// The question for the password of an encrypted branch of the file that is being opened. Escape, a click outside and Cancel open nothing; the
+    /// password is typed in a field that shows dots, goes to the library once and is wiped here at once.
+    fn unlock_window(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.win.pending_unlock else {
+            return;
+        };
+        let lang = self.win.lang;
+        let branch = pending.branches.first().cloned().unwrap_or_default();
+        let name = pending
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let error = pending.error.clone();
+        let (mut open, mut cancel) = (false, false);
+        let answer = egui::Modal::new(egui::Id::unique("unlock_branch")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.label(egui::RichText::new(Msg::UnlockTitle.tr(lang)).strong());
+            ui.separator();
+            ui.label(fill(Msg::UnlockAsk.tr(lang), &[&branch, &name]));
+            if let Some(why) = &error {
+                ui.colored_label(danger_ink(), why.as_str());
+            }
+            ui.horizontal(|ui| {
+                ui.label(Msg::UnlockPassword.tr(lang));
+                let field =
+                    ui.add(egui::TextEdit::singleline(&mut self.unlock_text).password(true));
+                field.request_focus();
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    open = true;
+                }
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                open |= ui.button(Msg::UnlockDo.tr(lang)).clicked();
+                cancel = ui.button(Msg::Cancel.tr(lang)).clicked();
+            });
+        });
+        if open {
+            let text = std::mem::take(&mut self.unlock_text);
+            if let Some(file) = suitewin::unlock_pending(&mut self.win, text) {
+                self.recent_added.push(file.display().to_string());
+                self.refresh_branches();
+            }
+        } else if cancel || answer.should_close() {
+            self.unlock_text.zeroize();
+            suitewin::cancel_unlock(&mut self.win);
         }
     }
 
@@ -3261,6 +3315,7 @@ impl App {
         self.signing_window(ctx);
         self.dialog_window(ctx);
         self.consent_window(ctx);
+        self.unlock_window(ctx);
         self.changed_window(ctx);
         self.shot_tick(ctx);
     }
@@ -4042,6 +4097,10 @@ impl Shell {
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // the passwords of encrypted branches live in memory only while the window is open
+        if ctx.input(|i| i.viewport().close_requested()) {
+            crate::eh3dfile::forget_all();
+        }
         let (lang, facts) = {
             let mut app = self.app.borrow_mut();
             app.begin_frame(&ctx);

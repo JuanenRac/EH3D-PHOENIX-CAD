@@ -593,6 +593,11 @@ pub struct Window {
     /// The project file of the suite a write was refused for because another program saved it
     /// since it was read here, until the person chooses what to do.
     pub changed: Option<PathBuf>,
+    /// The file of the suite with an encrypted branch that waits for its password: the window asks for it and opens the file when it is given.
+    pub pending_unlock: Option<crate::suitewin::Unlock>,
+    /// The file whose branches the person unlocked with a password in this window: the password lives in memory only while it is the open
+    /// project, and is wiped when another project takes its place.
+    pub(crate) unlocked_file: Option<PathBuf>,
     /// The project file of the suite the window read or saved, with its mark at that moment.
     seen: Option<(PathBuf, String)>,
     /// The recipe of the box.
@@ -816,6 +821,8 @@ impl Window {
             drag: None,
             history: History::new(settings.undo_depth),
             changed: None,
+            pending_unlock: None,
+            unlocked_file: None,
             seen: None,
             info: Info {
                 outer: [Length::ZERO; 3],
@@ -855,6 +862,13 @@ impl Window {
 
     /// Starts a new project with the box of the settings.
     pub fn new_project(&mut self) {
+        self.start_project();
+        if matches!(self.status, Status::Done(..)) {
+            self.release_passwords();
+        }
+    }
+
+    fn start_project(&mut self) {
         let fresh = Mechanical::new(
             match ParamModel::new(self.ui.new_box) {
                 Ok(model) => model,
@@ -4204,11 +4218,28 @@ impl Window {
     /// Opens a project. The answer is false (and the status says why) when it could not be read;
     /// the project that was open stays as it was.
     pub fn open(&mut self, path: &Path) -> bool {
-        match self.read_project(path) {
+        let opened = match self.read_project(path) {
             Ok(()) => true,
             Err(status) => {
                 self.status = status;
                 false
+            }
+        };
+        self.release_passwords();
+        opened
+    }
+
+    /// Forgets the passwords of encrypted branches that belong to a file that is not the open project any more.
+    pub(crate) fn release_passwords(&mut self) {
+        let current = self.path.clone();
+        if let Some(file) = self.unlocked_file.take() {
+            let same = current
+                .as_deref()
+                .is_some_and(|open| eh3dfile::same_file(open, &file));
+            if same {
+                self.unlocked_file = Some(file);
+            } else {
+                eh3dfile::forget_file(&file);
             }
         }
     }
@@ -4407,6 +4438,13 @@ impl Window {
         match written {
             Ok(()) => {
                 self.document = document;
+                // a project saved under another name takes the passwords of its branches along (in memory)
+                if let Some(old) = self.unlocked_file.take() {
+                    if !eh3dfile::same_file(&old, path) {
+                        eh3dfile::forget_file(&old);
+                    }
+                    self.unlocked_file = Some(path.to_path_buf());
+                }
                 self.path = Some(path.to_path_buf());
                 self.dirty = false;
                 self.changed = None;
@@ -4442,11 +4480,12 @@ impl Window {
     /// A new project that will be saved into a file of the suite which holds no project of this
     /// program yet: the file is named, nothing is written until it is saved.
     pub fn new_project_in(&mut self, path: &Path) {
-        self.new_project();
+        self.start_project();
         if matches!(self.status, Status::Done(..)) {
             self.path = Some(path.to_path_buf());
             self.seen = Self::mark_of(path);
             self.dirty = true;
+            self.release_passwords();
         }
     }
 

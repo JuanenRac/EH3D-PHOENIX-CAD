@@ -20,6 +20,7 @@ use eh3d_project::meta::{ConversionReport, LocalText};
 use eh3d_project::suitetext::S;
 use eh3d_project::suiteview;
 use eh3d_project::SignatureStatus;
+use zeroize::Zeroizing;
 
 use crate::config::MeshSettings;
 use crate::eh3dfile::{self, BranchLine, SaveSettings, Summary, BRANCH, EXTENSION};
@@ -64,6 +65,53 @@ pub fn current_file(win: &Window) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// An encrypted branch of a file of the suite that waits for its password. The password itself is never kept here: the window asks for
+/// it, hands it to [`unlock_pending`] and wipes what was typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlock {
+    /// The file that is being opened.
+    pub file: PathBuf,
+    /// The encrypted branches of this program that still have no password, the one that is asked for first.
+    pub branches: Vec<String>,
+    /// Why the last password was refused.
+    pub error: Option<String>,
+}
+
+/// Gives the password for the branch that is asked for (and, when it also opens the others, for those) and opens the file. The answer is the
+/// file when it was opened; when the password does not open the branch the question stays, with the reason in [`Unlock::error`]. What was
+/// typed is wiped as soon as it is not needed.
+pub fn unlock_pending(win: &mut Window, text: String) -> Option<PathBuf> {
+    let text = Zeroizing::new(text);
+    let mut pending = win.pending_unlock.take()?;
+    let mut first = true;
+    while let Some(branch) = pending.branches.first().cloned() {
+        match eh3dfile::unlock(&pending.file, &branch, text.as_str().to_owned()) {
+            Ok(()) => {
+                pending.branches.remove(0);
+                win.unlocked_file = Some(pending.file.clone());
+            }
+            Err(e) => {
+                // the first branch is the one that was typed for; another one that the same password does not open is asked for in its turn
+                pending.error = first.then(|| error_text(&e, win.lang));
+                win.pending_unlock = Some(pending);
+                return None;
+            }
+        }
+        first = false;
+    }
+    let file = pending.file;
+    let opened = open(win, &file) != Opened::Refused;
+    opened.then_some(file)
+}
+
+/// The person did not give a password: the file is not opened.
+pub fn cancel_unlock(win: &mut Window) {
+    if let Some(pending) = win.pending_unlock.take() {
+        win.status = Status::Problem(Msg::UnlockCancelled, vec![name_of(&pending.file)]);
+        win.release_passwords();
+    }
+}
+
 /// How a file of the suite was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opened {
@@ -78,6 +126,18 @@ pub enum Opened {
 /// Opens a file of the suite. A file that holds only the branches of other programs gives a new
 /// box that is saved into it, so that the box can then be made from its board.
 pub fn open(win: &mut Window, file: &Path) -> Opened {
+    // a branch that is encrypted is opened with its password, which is asked for first
+    if let Ok(locked) = eh3dfile::locked_branches(file) {
+        if let Some(branch) = locked.first() {
+            win.status = Status::Problem(Msg::UnlockNeeded, vec![name_of(file), branch.clone()]);
+            win.pending_unlock = Some(Unlock {
+                file: file.to_path_buf(),
+                branches: locked,
+                error: None,
+            });
+            return Opened::Refused;
+        }
+    }
     match eh3dfile::has_project(file) {
         Err(e) => {
             win.status = Status::Error(e);
@@ -1184,6 +1244,79 @@ mod tests {
         refused(&mut win);
         assert!(board_work(&mut win, BoardWork::HandBack).is_err());
         refused(&mut win);
+    }
+
+    #[test]
+    fn an_encrypted_branch_is_opened_with_its_password_and_saved_encrypted_again() {
+        let dir = Scratch::new("win-locked");
+        let file = dir.path("locked.eh3d");
+        let mut maker = window();
+        assert!(save_as(&mut maker, &file, false), "{:?}", maker.status);
+        let secret = "made up words 77";
+        eh3dfile::open_project(&file)
+            .unwrap()
+            .encrypt_branch(
+                BRANCH,
+                &eh3d_project::Password::new(secret.to_owned()),
+                "cad",
+                &eh3d_project::SaveOptions::default(),
+            )
+            .unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        // the window asks for the password instead of opening
+        let mut win = window();
+        assert_eq!(open(&mut win, &file), Opened::Refused);
+        assert_eq!(win.path, None);
+        let pending = win.pending_unlock.clone().expect("it asks");
+        assert_eq!(pending.branches, [BRANCH]);
+        assert!(win.status.text(Lang::En).contains("locked.eh3d"));
+
+        // a wrong password asks again and opens nothing
+        assert_eq!(
+            unlock_pending(&mut win, "another made up words".to_owned()),
+            None
+        );
+        assert!(win
+            .pending_unlock
+            .as_ref()
+            .is_some_and(|p| p.error.is_some()));
+        assert_eq!(win.path, None);
+        // cancelling opens nothing and keeps nothing
+        cancel_unlock(&mut win);
+        assert!(win.pending_unlock.is_none() && win.path.is_none());
+        assert!(win.status.text(Lang::En).contains("locked.eh3d"));
+        assert!(!eh3dfile::is_unlocked(&file, BRANCH));
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        // the right one opens it; saving writes the branch encrypted again
+        assert_eq!(open(&mut win, &file), Opened::Refused);
+        assert_eq!(
+            unlock_pending(&mut win, secret.to_owned()).as_deref(),
+            Some(file.as_path())
+        );
+        assert_eq!(win.path.as_deref(), Some(file.as_path()));
+        assert!(win.pending_unlock.is_none());
+        assert!(win.save(), "{:?}", win.status);
+        assert_eq!(eh3dfile::encrypted_branches(&file).unwrap(), [BRANCH]);
+        for entry in std::fs::read_dir(&dir.0).unwrap() {
+            let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
+        }
+
+        // a project saved under another name takes the password along, in memory
+        let copy = dir.path("copy.eh3d");
+        assert!(save_as(&mut win, &copy, false), "{:?}", win.status);
+        assert!(eh3dfile::is_unlocked(&copy, BRANCH));
+        assert!(!eh3dfile::is_unlocked(&file, BRANCH));
+        assert_eq!(eh3dfile::encrypted_branches(&copy).unwrap(), [BRANCH]);
+
+        // another project in the window wipes it
+        win.new_project();
+        assert!(!eh3dfile::is_unlocked(&copy, BRANCH));
+        let mut again = window();
+        assert_eq!(open(&mut again, &copy), Opened::Refused);
+        assert!(again.pending_unlock.is_some());
     }
 }
 

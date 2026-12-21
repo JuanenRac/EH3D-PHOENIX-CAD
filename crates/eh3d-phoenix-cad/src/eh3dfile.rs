@@ -15,7 +15,8 @@
 //! Nothing here reads the clock: times are given by the caller.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use eh3d_container::{sha256_hex, to_canonical_file_bytes, AtomicOptions, ContainerError, PkgCode};
 use eh3d_project::appbranch::{self, Conversion};
@@ -25,9 +26,10 @@ use eh3d_project::meta::{
 };
 use eh3d_project::suiteview;
 use eh3d_project::{
-    BranchUpdate, Checks, Dependency, Ed25519Keyring, Finding, NewProject, OpenOptions, Project,
-    SaveOptions, Seal, SignatureStatus, Verifier, Writer,
+    BranchUpdate, Checks, Dependency, Ed25519Keyring, Finding, NewProject, OpenOptions, Password,
+    Project, SaveOptions, Seal, SignatureStatus, Verifier, Writer,
 };
+use zeroize::Zeroizing;
 
 use crate::{store, CadError};
 
@@ -73,6 +75,112 @@ pub(crate) fn suite(error: ContainerError) -> CadError {
 
 fn branch_error(code: PkgCode, why: &str) -> CadError {
     CadError::SuiteBranch(format!("{} {why}", code.code()))
+}
+
+/// A password of an encrypted branch that the person typed for a file that is open. It lives in memory only: it is wiped when
+/// it is forgotten, never written anywhere and never put in a message.
+struct Unlocked {
+    file: PathBuf,
+    branch: String,
+    text: Zeroizing<String>,
+}
+
+static UNLOCKED: Mutex<Vec<Unlocked>> = Mutex::new(Vec::new());
+
+fn unlocked() -> MutexGuard<'static, Vec<Unlocked>> {
+    UNLOCKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn file_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The password the person gave for a branch of a file, when they did.
+fn remembered(file: &Path, branch: &str) -> Option<Password> {
+    let key = file_key(file);
+    unlocked()
+        .iter()
+        .find(|u| u.file == key && u.branch == branch)
+        .map(|u| Password::new(u.text.as_str().to_owned()))
+}
+
+/// The branches of this program (`cad`, `docs/cad`) that a file holds encrypted.
+pub fn encrypted_branches(path: &Path) -> Result<Vec<String>, CadError> {
+    let project = open_project(path)?;
+    let mut found = Vec::new();
+    for id in [BRANCH, DOCS_BRANCH] {
+        if project.branch(id).is_some_and(|b| b.is_encrypted()) {
+            found.push(id.to_owned());
+        }
+    }
+    Ok(found)
+}
+
+/// The encrypted branches of this program in a file that have no password yet in this session.
+pub fn locked_branches(path: &Path) -> Result<Vec<String>, CadError> {
+    let mut found = encrypted_branches(path)?;
+    found.retain(|id| remembered(path, id).is_none());
+    Ok(found)
+}
+
+/// Opens the encrypted branch `branch` of a file with the password `text` and keeps the password in memory (and only there) until it is forgotten, so
+/// that the branch can be read and written back encrypted again. A password that does not open it is refused and nothing is kept.
+pub fn unlock(path: &Path, branch: &str, text: String) -> Result<(), CadError> {
+    let text = Zeroizing::new(text);
+    if branch != BRANCH && branch != DOCS_BRANCH {
+        return Err(branch_error(
+            PkgCode::BranchRef,
+            &format!("{branch} is not a branch of this program"),
+        ));
+    }
+    let mut project = open_project(path)?;
+    let password = Password::new(text.as_str().to_owned());
+    let key = project.branch_key(branch, &password).map_err(suite)?;
+    // a wrong password shows when a file is opened
+    let first = project.branch(branch).and_then(|b| {
+        b.files
+            .keys()
+            .find(|name| name.as_str() != "branch.json")
+            .cloned()
+    });
+    if let Some(name) = first {
+        if project.read_entry_decrypted(&key, &name).is_err() {
+            return Err(branch_error(
+                PkgCode::EncryptedBranch,
+                &format!("the password does not open the branch {branch}"),
+            ));
+        }
+    }
+    let file = file_key(path);
+    let mut all = unlocked();
+    all.retain(|u| !(u.file == file && u.branch == branch));
+    all.push(Unlocked {
+        file,
+        branch: branch.to_owned(),
+        text,
+    });
+    Ok(())
+}
+
+/// Forgets (and wipes) the passwords of this session that belong to a file.
+pub fn forget_file(path: &Path) {
+    let file = file_key(path);
+    unlocked().retain(|u| u.file != file);
+}
+
+/// Forgets (and wipes) every password of this session.
+pub fn forget_all() {
+    unlocked().clear();
+}
+
+/// Whether two paths are the same file.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    file_key(a) == file_key(b)
+}
+
+/// Whether this session holds a password for a branch of a file.
+pub fn is_unlocked(path: &Path, branch: &str) -> bool {
+    remembered(path, branch).is_some()
 }
 
 /// How a branch is written.
@@ -123,7 +231,7 @@ fn usable(project: &Project, id: &str) -> Result<(), CadError> {
     let Some(branch) = project.branch(id) else {
         return Ok(());
     };
-    if branch.is_encrypted() {
+    if branch.is_encrypted() && remembered(project.path(), id).is_none() {
         return Err(branch_error(
             PkgCode::EncryptedBranch,
             &format!("the branch {id} is encrypted"),
@@ -170,6 +278,15 @@ pub fn read_file(
             "{branch}/{entry} has {size} bytes, more than the {max_bytes} allowed"
         )));
     }
+    if project.branch(branch).is_some_and(|b| b.is_encrypted()) {
+        if let Some(password) = remembered(project.path(), branch) {
+            let key = project.branch_key(branch, &password).map_err(suite)?;
+            return project
+                .read_entry_decrypted(&key, entry)
+                .map(Some)
+                .map_err(suite);
+        }
+    }
     project.read_entry(branch, entry).map(Some).map_err(suite)
 }
 
@@ -200,6 +317,12 @@ pub fn branch_files(
     id: &str,
 ) -> Result<BTreeMap<String, Vec<u8>>, CadError> {
     usable(project, id)?;
+    if project.branch(id).is_some_and(|b| b.is_encrypted()) {
+        if let Some(password) = remembered(project.path(), id) {
+            let key = project.branch_key(id, &password).map_err(suite)?;
+            return project.read_branch_decrypted(&key).map_err(suite);
+        }
+    }
     let names: Vec<String> = match project.branch(id) {
         Some(branch) => branch
             .files
@@ -241,6 +364,11 @@ pub fn write_branch(
         }
     }
     let old = project.branch(id).and_then(|b| b.record.clone());
+    // a branch that was encrypted is written encrypted again, under the same label of the key and the password of this session
+    let sealed_with = old
+        .as_ref()
+        .and_then(|r| r.encryption.as_ref())
+        .map(|e| e.key_id.clone());
     let format = old
         .as_ref()
         .map_or_else(|| FORMAT.to_owned(), |r| r.format.clone());
@@ -252,6 +380,15 @@ pub fn write_branch(
     });
     update.seal = settings.seal.clone();
     update.extra = old.map_or_else(BTreeMap::new, |record| record.extra);
+    if let Some(key_id) = sealed_with {
+        let password = remembered(path, id).ok_or_else(|| {
+            branch_error(
+                PkgCode::EncryptedBranch,
+                &format!("the branch {id} is encrypted and its password was not given"),
+            )
+        })?;
+        update = update.encrypted(&password, &key_id).map_err(suite)?;
+    }
     project
         .save_branch(&Writer::for_app(APP), update, &settings.options())
         .map_err(suite)?;
@@ -302,7 +439,22 @@ pub fn copy_project(from: &Path, to: &Path) -> Result<(), CadError> {
     }
     open_project(from)?;
     let bytes = store::load_limited(from, MAX_CARRIED)?;
-    store::save_atomic(to, &bytes, 0)
+    store::save_atomic(to, &bytes, 0)?;
+    // the passwords the person gave for the branches go along with them, in memory
+    let (source, target) = (file_key(from), file_key(to));
+    let mut all = unlocked();
+    let carried: Vec<Unlocked> = all
+        .iter()
+        .filter(|u| u.file == source)
+        .map(|u| Unlocked {
+            file: target.clone(),
+            branch: u.branch.clone(),
+            text: u.text.clone(),
+        })
+        .collect();
+    all.retain(|u| u.file != target);
+    all.extend(carried);
+    Ok(())
 }
 
 /// The report of the original that the branch `cad` keeps, when there is one.
@@ -874,5 +1026,105 @@ pub(crate) mod tests {
         assert!(cad.contains_key(PROJECT_ENTRY));
         let found = summary(&file).unwrap();
         assert!(found.findings.is_empty(), "{:?}", found.findings);
+    }
+
+    fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+        bytes.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn an_encrypted_branch_is_read_and_written_with_the_password_of_the_session_and_stays_encrypted(
+    ) {
+        let dir = Scratch::new("unlock");
+        let file = dir.path("u.eh3d");
+        let none = SaveSettings::default();
+        save_cad_project(&file, b"the first words of the box", &none).unwrap();
+        let secret = "made up words 31";
+        open_project(&file)
+            .unwrap()
+            .encrypt_branch(
+                BRANCH,
+                &Password::new(secret.to_owned()),
+                "cad",
+                &SaveOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(locked_branches(&file).unwrap(), [BRANCH]);
+        assert!(read_cad_project(&file, 1 << 20).is_err());
+        // a wrong password opens nothing and keeps nothing
+        assert!(unlock(&file, BRANCH, "another made up words".to_owned()).is_err());
+        assert!(!is_unlocked(&file, BRANCH));
+        // a branch of another program, or one that is not encrypted, is not unlocked
+        assert!(unlock(&file, "pcb", secret.to_owned()).is_err());
+        assert!(unlock(&file, DOCS_BRANCH, secret.to_owned()).is_err());
+        unlock(&file, BRANCH, secret.to_owned()).unwrap();
+        assert!(locked_branches(&file).unwrap().is_empty());
+        assert_eq!(
+            read_cad_project(&file, 1 << 20).unwrap(),
+            b"the first words of the box"
+        );
+        // saved again, the branch is still encrypted: the new text is nowhere in clear
+        save_cad_project(&file, b"the second words of the box", &none).unwrap();
+        assert_eq!(encrypted_branches(&file).unwrap(), [BRANCH]);
+        let on_disk = fs::read(&file).unwrap();
+        assert!(!holds(&on_disk, b"second words"));
+        assert!(!holds(&on_disk, secret.as_bytes()));
+        assert_eq!(
+            read_cad_project(&file, 1 << 20).unwrap(),
+            b"the second words of the box"
+        );
+        for entry in fs::read_dir(&dir.0).unwrap() {
+            let bytes = fs::read(entry.unwrap().path()).unwrap();
+            assert!(!holds(&bytes, secret.as_bytes()));
+        }
+        // forgotten, it asks again
+        forget_file(&file);
+        assert!(!is_unlocked(&file, BRANCH));
+        assert!(read_cad_project(&file, 1 << 20).is_err());
+        assert!(save_cad_project(&file, b"in clear", &none).is_err());
+        assert!(!holds(&fs::read(&file).unwrap(), b"in clear"));
+    }
+
+    #[test]
+    fn the_password_goes_along_when_the_project_is_copied_and_the_documents_branch_is_encrypted_too(
+    ) {
+        let dir = Scratch::new("unlock-docs");
+        let file = dir.path("a.eh3d");
+        let none = SaveSettings::default();
+        save_cad_project(&file, b"one", &none).unwrap();
+        let title: LocalText = BTreeMap::from([("en".to_owned(), "Bill".to_owned())]);
+        let document = |bytes: &[u8]| DocFile {
+            name: "bill.txt".to_owned(),
+            title: title.clone(),
+            bytes: bytes.to_vec(),
+        };
+        write_documents(&file, &[document(b"first bill")], &none).unwrap();
+        let secret = "made up words 32";
+        for id in [BRANCH, DOCS_BRANCH] {
+            let project = open_project(&file).unwrap();
+            project
+                .encrypt_branch(
+                    id,
+                    &Password::new(secret.to_owned()),
+                    "cad",
+                    &SaveOptions::default(),
+                )
+                .unwrap();
+        }
+        assert_eq!(locked_branches(&file).unwrap(), [BRANCH, DOCS_BRANCH]);
+        unlock(&file, BRANCH, secret.to_owned()).unwrap();
+        unlock(&file, DOCS_BRANCH, secret.to_owned()).unwrap();
+        write_documents(&file, &[document(b"second bill")], &none).unwrap();
+        assert_eq!(encrypted_branches(&file).unwrap(), [BRANCH, DOCS_BRANCH]);
+        assert!(!holds(&fs::read(&file).unwrap(), b"second bill"));
+        let copy = dir.path("b.eh3d");
+        copy_project(&file, &copy).unwrap();
+        assert!(locked_branches(&copy).unwrap().is_empty());
+        save_cad_project(&copy, b"two", &none).unwrap();
+        assert_eq!(read_cad_project(&copy, 1 << 20).unwrap(), b"two");
+        assert_eq!(encrypted_branches(&copy).unwrap(), [BRANCH, DOCS_BRANCH]);
+        forget_file(&file);
+        forget_file(&copy);
+        assert_eq!(locked_branches(&copy).unwrap(), [BRANCH, DOCS_BRANCH]);
     }
 }

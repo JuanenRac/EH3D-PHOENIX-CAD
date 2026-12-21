@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **The window opens and saves an encrypted branch (`cad`, `docs/cad`) asking for its password:** opening a `.eh3d` file whose branch is encrypted shows a box with a field that shows dots (wrong password: asked again; Cancel: nothing is opened; the same password is tried for the other encrypted branch of the file). The password is kept in memory only while the project is open (wiped when another project replaces it or the program closes), never written to a file, a temporary file, an autosave, a copy, a log or the settings, and saving writes the branch encrypted again; saving as another `.eh3d` file carries it along. `eh3d-encrypt` and `eh3d-decrypt` stay as they were. Texts in eight languages; `zeroize` is now a direct dependency (it already was one of the shared project crate). Written without a compiler here: checked by the tests of the CI.
 - The README now starts with the name and e-mail of the author.
 
 - **A branch of the project of the suite can be encrypted from this program (`eh3d-encrypt`, `eh3d-decrypt`, also in the window):** the branch `cad` or `docs/cad` of a `.eh3d` file is put under a password of at least 12 characters, read from the first line of the standard input with `--password-stdin`, and written in clear again, with the encryption of the shared format. While it is encrypted it is not read (`PHOENIX-CAD-065`) and nothing writes over it in clear. Messages and titles in the eight languages, written without a native review; tried with the tests only.
