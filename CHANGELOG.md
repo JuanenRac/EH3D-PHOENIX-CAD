@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- The README now starts with the name and e-mail of the author.
+
 - **A branch of the project of the suite can be encrypted from this program (`eh3d-encrypt`, `eh3d-decrypt`, also in the window):** the branch `cad` or `docs/cad` of a `.eh3d` file is put under a password of at least 12 characters, read from the first line of the standard input with `--password-stdin`, and written in clear again, with the encryption of the shared format. While it is encrypted it is not read (`PHOENIX-CAD-065`) and nothing writes over it in clear. Messages and titles in the eight languages, written without a native review; tried with the tests only.
 - **Swept bodies have their exact faces in the STEP file:** planes, cylinders, cones and surfaces of revolution for each piece of the profile and of the path, the holes of a closed path as voids, instead of a flat face for each triangle. A profile with arcs on a path with a mitred corner is still written as triangles. The files were read back by this program only.
 - **A full turn of a profile with a hole in it has its exact faces in the STEP file,** the hole being a void of the solid.
