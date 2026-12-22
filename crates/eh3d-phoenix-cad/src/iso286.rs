@@ -10,8 +10,9 @@
 //! The table is the file `phoenix-cad-iso286.default.cfg` (or another one given to the command):
 //! the width of the zone of tolerance of the grades IT5 to IT12 and the fundamental deviation of
 //! the letters d, e, f, g, h, k, m, n and p (and, for the holes, D, E, F, G, H) for each range of
-//! nominal sizes up to 500 mm. The shipped table says `verified = false` and every answer says so
-//! until a checked table replaces it. Deviations are kept in nanometres so that the sizes are whole
+//! nominal sizes up to 500 mm. The shipped table says `verified = true`: its cells agree with the
+//! published tables of manufacturers that its file names (not with the text of the standard). A table
+//! that says `verified = false` makes every answer carry a warning. Deviations are kept in nanometres so that the sizes are whole
 //! numbers; the symmetric classes `js` and `JS` are half the zone to each side.
 
 use crate::lang::{fill, Lang, Msg};
@@ -28,7 +29,7 @@ pub const MAX_SIZE_MM: f64 = 500.0;
 /// The table of widths and deviations.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
-    /// Whether the numbers were checked against the standard.
+    /// Whether the numbers were checked against published tables.
     pub verified: bool,
     /// For each range: over, up to and including (mm) and the widths of the grades (µm).
     ranges: Vec<(f64, f64, [i64; 8])>,
@@ -436,12 +437,55 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_table_parses_says_it_is_not_verified_and_covers_up_to_500_mm() {
+    fn the_shipped_table_parses_says_it_is_verified_and_covers_up_to_500_mm() {
         let t = Table::shipped();
-        assert!(!t.verified);
+        assert!(t.verified);
         assert_eq!(t.ranges.len(), 13);
         assert_eq!(t.ranges.last().unwrap().1, 500.0);
         assert_eq!(t.deviations.len(), 9);
+    }
+
+    #[test]
+    fn every_cell_of_the_shipped_table_is_the_one_of_the_published_tables() {
+        // written down from the tables of manufacturers named in the file of the table and in
+        // docs/EXPORT.md, not copied from it: range, then IT5 to IT12
+        #[rustfmt::skip]
+        let ranges: [(f64, f64, [i64; 8]); 13] = [
+            (0.0, 3.0, [4, 6, 10, 14, 25, 40, 60, 100]),
+            (3.0, 6.0, [5, 8, 12, 18, 30, 48, 75, 120]),
+            (6.0, 10.0, [6, 9, 15, 22, 36, 58, 90, 150]),
+            (10.0, 18.0, [8, 11, 18, 27, 43, 70, 110, 180]),
+            (18.0, 30.0, [9, 13, 21, 33, 52, 84, 130, 210]),
+            (30.0, 50.0, [11, 16, 25, 39, 62, 100, 160, 250]),
+            (50.0, 80.0, [13, 19, 30, 46, 74, 120, 190, 300]),
+            (80.0, 120.0, [15, 22, 35, 54, 87, 140, 220, 350]),
+            (120.0, 180.0, [18, 25, 40, 63, 100, 160, 250, 400]),
+            (180.0, 250.0, [20, 29, 46, 72, 115, 185, 290, 460]),
+            (250.0, 315.0, [23, 32, 52, 81, 130, 210, 320, 520]),
+            (315.0, 400.0, [25, 36, 57, 89, 140, 230, 360, 570]),
+            (400.0, 500.0, [27, 40, 63, 97, 155, 250, 400, 630]),
+        ];
+        // the upper deviation of d e f g h and the lower one of k m n p, range by range
+        #[rustfmt::skip]
+        let deviations: [(char, [i64; 13]); 9] = [
+            ('d', [-20, -30, -40, -50, -65, -80, -100, -120, -145, -170, -190, -210, -230]),
+            ('e', [-14, -20, -25, -32, -40, -50, -60, -72, -85, -100, -110, -125, -135]),
+            ('f', [-6, -10, -13, -16, -20, -25, -30, -36, -43, -50, -56, -62, -68]),
+            ('g', [-2, -4, -5, -6, -7, -9, -10, -12, -14, -15, -17, -18, -20]),
+            ('h', [0; 13]),
+            ('k', [0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5]),
+            ('m', [2, 4, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 23]),
+            ('n', [4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40]),
+            ('p', [6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68]),
+        ];
+        let t = Table::shipped();
+        assert!(t.verified);
+        assert_eq!(t.ranges, ranges.to_vec());
+        assert_eq!(t.deviations.len(), deviations.len());
+        for (letter, want) in deviations {
+            let got = t.deviations.iter().find(|(l, _)| *l == letter).unwrap();
+            assert_eq!(got.1, want.to_vec(), "{letter}");
+        }
     }
 
     #[test]
@@ -511,7 +555,7 @@ mod tests {
     fn a_table_with_a_mistake_is_refused_by_its_line() {
         let shipped = SHIPPED;
         let e = |text: String| Table::parse(&text).unwrap_err();
-        assert!(e(shipped.replace("verified = false", "verified = maybe")).contains("line 9"));
+        assert!(e(shipped.replace("verified = true", "verified = maybe")).contains("line 9"));
         assert!(e(shipped.replace("it 0 3 4 6", "it 0 3 4")).contains("needs 8 widths"));
         assert!(e(shipped.replace("it 3 6", "it 4 6")).contains("where the one before ends"));
         assert!(
@@ -528,7 +572,8 @@ mod tests {
 
     #[test]
     fn the_text_says_when_the_table_is_not_verified_in_every_language() {
-        let t = Table::shipped();
+        let mut t = Table::shipped();
+        t.verified = false;
         let f = fit(&t, 25.0, "H7/g6").unwrap();
         for lang in Lang::ALL {
             let text = fit_text(&t, 25.0, "H7/g6", &f, lang);

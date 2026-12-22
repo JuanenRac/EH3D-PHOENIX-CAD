@@ -191,11 +191,11 @@ fn a_section_that_does_not_close_exits_with_one() {
 }
 
 #[test]
-fn the_fits_say_that_the_table_is_not_verified() {
+fn the_fits_come_from_a_checked_table() {
     let (code, text, _) = run(&["iso-fit", "25", "H7/g6"]);
     assert_eq!(code, 0);
     assert!(text.contains("clearance from 7 to 41 um"), "{text}");
-    assert!(text.contains("not verified"), "{text}");
+    assert!(!text.contains("not verified"), "{text}");
     let (code, text, _) = run(&["iso-fit", "25", "H7/p6", "--lang", "pt"]);
     assert_eq!(code, 0);
     assert!(text.contains("ajuste com aperto"), "{text}");
