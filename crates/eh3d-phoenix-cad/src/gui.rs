@@ -3529,6 +3529,9 @@ impl App {
                             if ui.button(Msg::PlAddDims.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Dims);
                             }
+                            if ui.button(Msg::PlAddDimsAll.tr(lang)).clicked() {
+                                form_action = Some(FormAction::DimsAll);
+                            }
                         });
                         ui.horizontal_wrapped(|ui| {
                             let shown = kinds

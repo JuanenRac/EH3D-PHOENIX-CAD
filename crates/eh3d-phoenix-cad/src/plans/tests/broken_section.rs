@@ -318,7 +318,7 @@ fn the_drawn_outputs_carry_the_line_and_the_hatching() {
 #[test]
 fn the_new_words_of_the_panel_have_their_eight_texts() {
     use crate::lang::Msg;
-    for m in [Msg::PlAddBrokenSection, Msg::PlSteps] {
+    for m in [Msg::PlAddBrokenSection, Msg::PlSteps, Msg::PlAddDimsAll] {
         let en = m.tr(Lang::En);
         for l in Lang::ALL {
             assert!(!m.tr(l).trim().is_empty());
@@ -327,4 +327,26 @@ fn the_new_words_of_the_panel_have_their_eight_texts() {
         assert_ne!(m.tr(Lang::Zh), en);
         assert_ne!(m.tr(Lang::Es), en);
     }
+}
+
+#[test]
+fn the_whole_sheet_is_dimensioned_in_one_pass() {
+    let d = hollow("40 mm");
+    let mut st = PlanState::with_defaults();
+    st.load_bytes(&project_bytes(&d, None), None, Lang::En)
+        .unwrap();
+    st.create_sheet(Lang::En).unwrap();
+    // the front, top and right views get their two overall sizes; the isometric one gets none
+    let mut form = PlanForm::default();
+    let said = form.apply(&mut st, FormAction::DimsAll, Lang::En).unwrap();
+    assert!(said.text.contains('6'), "{}", said.text);
+    let plan = st.plan.as_ref().unwrap();
+    assert_eq!(plan.dims.len(), 6);
+    assert!(st.eval.as_ref().unwrap().is_clean());
+    // a second pass finds every view dimensioned already and adds nothing
+    assert_eq!(st.add_sheet_dims(Lang::En).unwrap(), 0);
+    assert_eq!(st.plan.as_ref().unwrap().dims.len(), 6);
+    // a sheet that does not exist is refused
+    let mut empty = PlanState::with_defaults();
+    assert!(empty.add_sheet_dims(Lang::En).is_err());
 }

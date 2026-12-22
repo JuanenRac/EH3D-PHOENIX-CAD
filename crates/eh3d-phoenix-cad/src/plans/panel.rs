@@ -311,6 +311,8 @@ pub enum FormAction {
     Revision,
     /// Dimension the chosen view with its two overall sizes.
     Dims,
+    /// Dimension every view of the sheet that has no dimension yet, in one pass.
+    DimsAll,
     /// Add a section cut from the chosen view.
     Section,
     /// Add a broken section (planes joined by steps) from the chosen view.
@@ -404,6 +406,10 @@ impl PlanForm {
             }
             FormAction::Dims => {
                 let n = st.add_overall_dims(view, lang)?;
+                done(format!("{} {n}", Msg::PlDims.tr(lang)))
+            }
+            FormAction::DimsAll => {
+                let n = st.add_sheet_dims(lang)?;
                 done(format!("{} {n}", Msg::PlDims.tr(lang)))
             }
             FormAction::Section | FormAction::BrokenSection => {
@@ -870,6 +876,33 @@ impl PlanState {
         self.plan = Some(next);
         self.dirty = true;
         self.evaluate(lang)?;
+        Ok(added)
+    }
+
+    /// Dimensions the whole sheet in one pass: every front, top and right view that looks at a
+    /// solid and has no dimension yet gets its two overall sizes (see
+    /// [`PlanState::add_overall_dims`]); the sections, the details and the views that already
+    /// carry a dimension are left as they are. Returns how many dimensions were added.
+    pub fn add_sheet_dims(&mut self, lang: Lang) -> Result<usize, CadError> {
+        let plan = self
+            .plan
+            .as_ref()
+            .ok_or_else(|| CadError::PlanDim("there is no sheet".to_string()))?;
+        let todo: Vec<Id> = plan
+            .views
+            .iter()
+            .filter(|v| {
+                !v.is_derived()
+                    && view_axes(v.kind).is_some()
+                    && !matches!(v.source, Source::Sketch(_))
+                    && !plan.dims.iter().any(|d| d.view == v.id)
+            })
+            .map(|v| v.id)
+            .collect();
+        let mut added = 0;
+        for id in todo {
+            added += self.add_overall_dims(id, lang)?;
+        }
         Ok(added)
     }
 
