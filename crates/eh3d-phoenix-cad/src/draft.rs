@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(a, again);
         let t = 3.0_f64.to_radians().tan();
         let (sy, sz) = (20.0 - 2.0 * 10.0 * t, 30.0 - 2.0 * 10.0 * t);
-        let want = frustum(10.0, 600.0, sy * sz);
+        let want = 10.0 / 6.0 * (20.0 * 30.0 + (20.0 + sy) * (30.0 + sz) + sy * sz);
         assert!((mm3(&a.mesh) - want).abs() < 1.0e-6 * want);
     }
 

@@ -293,7 +293,7 @@ words! {
     CENTREW = ["Centre of the circle X:Y:Z", "Centro del círculo X:Y:Z", "Centro del cerchio X:Y:Z", "Mittelpunkt des Kreises X:Y:Z", "Centre du cercle X:Y:Z", "Centro do círculo X:Y:Z", "圆心 X:Y:Z", "円の中心 X:Y:Z"];
     CIRCLEW = ["Radius of the circle", "Radio del círculo", "Raggio del cerchio", "Kreisradius", "Rayon du cercle", "Raio do círculo", "圆的半径", "円の半径"];
     RIMAXISW = ["Axis of the circle", "Eje del círculo", "Asse del cerchio", "Achse des Kreises", "Axe du cercle", "Eixo do círculo", "圆的轴", "円の軸"];
-    PULLAXISW = ["Pull axis", "Eje de desmoldeo", "Asse di estrazione", "Entformungsachse", "Axe de démoulage", "Eixo de desmoldagem", "脱模轴", "抜き方向の軸"];
+    PULLAXISW = ["Pull axis", "Eje de desmoldeo", "Asse di estrazione", "Entformungsachse", "Axe de démoulage", "Eixo de desmoldagem", "出模轴", "ドラフトの軸"];
     NEUTRALW = ["Neutral plane at", "Plano neutro en", "Piano neutro a", "Neutrale Ebene bei", "Plan neutre à", "Plano neutro em", "中性面位置", "中立面の位置"];
     DRAFTANGLEW = ["Angle in degrees", "Ángulo en grados", "Angolo in gradi", "Winkel in Grad", "Angle en degrés", "Ângulo em graus", "角度（度）", "角度（度）"];
     RADIUSW = ["Radius", "Radio", "Raggio", "Radius", "Rayon", "Raio", "半径", "半径"];
@@ -2529,8 +2529,8 @@ pub const COMMANDS: &[Command] = &[
             "Entformungsschräge an den Seitenflächen",
             "Dépouille des faces latérales",
             "Ângulo de saída nas faces laterais",
-            "给侧面加拔模斜度",
-            "側面に抜き勾配を付ける"
+            "给侧面加出模斜度",
+            "側面にドラフト角を付ける"
         ],
         [
             MESHIN,
