@@ -213,6 +213,42 @@ macro_rules! words {
 }
 
 words! {
+    MODULEW = ["Module", "Módulo", "Modulo", "Modul", "Module", "Módulo", "模数", "モジュール"];
+    TEETHW = ["Teeth", "Dientes", "Denti", "Zähne", "Dents", "Dentes", "齿数", "歯数"];
+    PRESSUREW = ["Pressure angle", "Ángulo de presión", "Angolo di pressione", "Eingriffswinkel", "Angle de pression", "Ângulo de pressão", "压力角", "圧力角"];
+    BOREW = ["Bore", "Taladro central", "Foro centrale", "Bohrung", "Alésage", "Furo central", "中心孔", "軸穴"];
+    MATEW = ["Teeth of the mating gear", "Dientes del engranaje conjugado", "Denti della ruota coniugata", "Zähne des Gegenrads", "Dents de la roue conjuguée", "Dentes da roda conjugada", "配对齿轮齿数", "相手歯車の歯数"];
+    SIDESW = ["Sides", "Lados", "Lati", "Seiten", "Côtés", "Lados", "边数", "辺の数"];
+    FLATSW = ["Across the flats", "Entre caras", "Tra le facce", "Schlüsselweite", "Sur plats", "Entre faces", "对边距离", "二面幅"];
+    CORNERSW = ["Across the corners", "Entre vértices", "Tra i vertici", "Eckenmaß", "Sur angles", "Entre vértices", "对角距离", "対角距離"];
+    LENGTHW2 = ["Length", "Longitud", "Lunghezza", "Länge", "Longueur", "Comprimento", "长度", "長さ"];
+    WIDTHW2 = ["Width", "Ancho", "Larghezza", "Breite", "Largeur", "Largura", "宽度", "幅"];
+    COLUMNSW = ["Columns", "Columnas", "Colonne", "Spalten", "Colonnes", "Colunas", "列数", "列数"];
+    ROWSW = ["Rows", "Filas", "Righe", "Zeilen", "Rangées", "Linhas", "行数", "行数"];
+    STEPXY = ["Step X:Y", "Paso X:Y", "Passo X:Y", "Schritt X:Y", "Pas X:Y", "Passo X:Y", "步距 X:Y", "ピッチ X:Y"];
+    STARTXY = ["First hole X:Y", "Primer taladro X:Y", "Primo foro X:Y", "Erste Bohrung X:Y", "Premier trou X:Y", "Primeiro furo X:Y", "首孔 X:Y", "最初の穴 X:Y"];
+    LEGSW = ["Legs and angles", "Alas y ángulos", "Ali e angoli", "Schenkel und Winkel", "Ailes et angles", "Abas e ângulos", "直边与角度", "辺と角度"];
+    THICKW = ["Thickness", "Espesor", "Spessore", "Dicke", "Épaisseur", "Espessura", "厚度", "板厚"];
+    KFACTORW = ["K factor", "Factor K", "Fattore K", "K-Faktor", "Facteur K", "Fator K", "K 系数", "K ファクター"];
+    ROUNDW = ["Round diameter", "Diámetro redondo", "Diametro tondo", "Runddurchmesser", "Diamètre rond", "Diâmetro redondo", "圆截面直径", "丸の直径"];
+    RECTW = ["Rectangle W:H", "Rectángulo A:H", "Rettangolo L:A", "Rechteck B:H", "Rectangle L:H", "Retângulo L:A", "矩形 宽:高", "角 幅:高さ"];
+    WALLW = ["Tube wall", "Pared del tubo", "Parete del tubo", "Wandstärke", "Paroi du tube", "Parede do tubo", "管壁厚", "肉厚"];
+    PRICEW = ["Price per kg", "Precio por kg", "Prezzo al kg", "Preis pro kg", "Prix au kg", "Preço por kg", "每公斤价格", "kg 単価"];
+    FILDIAW = ["Filament diameter", "Diámetro del filamento", "Diametro del filamento", "Filamentdurchmesser", "Diamètre du filament", "Diâmetro do filamento", "耗材直径", "フィラメント径"];
+    OVERHANGW = ["Overhang angle", "Ángulo de voladizo", "Angolo di sbalzo", "Überhangwinkel", "Angle de porte-à-faux", "Ângulo de saliência", "悬垂角", "オーバーハング角"];
+    WIREW = ["Wire diameter", "Diámetro del hilo", "Diametro del filo", "Drahtdurchmesser", "Diamètre du fil", "Diâmetro do fio", "线径", "線径"];
+    OUTERW = ["Outside diameter", "Diámetro exterior", "Diametro esterno", "Außendurchmesser", "Diamètre extérieur", "Diâmetro exterior", "外径", "外径"];
+    COILSW = ["Active coils", "Espiras activas", "Spire attive", "Federnde Windungen", "Spires actives", "Espiras ativas", "有效圈数", "有効巻数"];
+    MODULUSW = ["Modulus (GPa)", "Módulo (GPa)", "Modulo (GPa)", "Modul (GPa)", "Module (GPa)", "Módulo (GPa)", "模量 (GPa)", "弾性係数 (GPa)"];
+    TRAVELW = ["Travel", "Recorrido", "Corsa", "Federweg", "Course", "Curso", "行程", "たわみ量"];
+    SUPPORTW = ["Support", "Apoyo", "Vincolo", "Lagerung", "Appui", "Apoio", "支承方式", "支持方法"];
+    LOADW = ["Load (N)", "Carga (N)", "Carico (N)", "Last (N)", "Charge (N)", "Carga (N)", "载荷 (N)", "荷重 (N)"];
+    PITCHW2 = ["Pitch", "Paso", "Passo", "Steigung", "Pas", "Passo", "螺距", "ピッチ"];
+    DRILLW = ["Drill", "Broca", "Punta", "Bohrer", "Foret", "Broca", "钻头", "ドリル"];
+    BEDW = ["Rest on the bed", "Apoyar en la cama", "Appoggia sul piatto", "Aufs Druckbett setzen", "Poser sur le plateau", "Pousar na base", "放到热床上", "ベッドに置く"];
+    CENTREXYW = ["Centre in x and y", "Centrar en x e y", "Centra in x e y", "In x und y zentrieren", "Centrer en x et y", "Centrar em x e y", "在 x、y 方向居中", "x・y で中央へ"];
+    DXFW = ["Drawing to write", "Dibujo a escribir", "Disegno da scrivere", "Zeichnung schreiben", "Dessin à écrire", "Desenho a escrever", "要写出的图纸", "書き出す図面"];
+    HOLEW = ["Hole diameter", "Diámetro del taladro", "Diametro del foro", "Bohrungsdurchmesser", "Diamètre du trou", "Diâmetro do furo", "孔径", "穴の直径"];
     PROJECT = ["Project", "Proyecto", "Progetto", "Projekt", "Projet", "Projeto", "项目", "プロジェクト"];
     SKETCHF = ["Sketch or project", "Croquis o proyecto", "Schizzo o progetto", "Skizze oder Projekt", "Esquisse ou projet", "Esboço ou projeto", "草图或项目", "スケッチまたはプロジェクト"];
     FILEIN = ["File to read", "Fichero de entrada", "File da leggere", "Eingabedatei", "Fichier à lire", "Ficheiro a ler", "输入文件", "入力ファイル"];
@@ -1628,6 +1664,8 @@ pub const COMMANDS: &[Command] = &[
             arg("--mirror", AXIS, Kind::Text),
             arg("--move", MOVEBY, Kind::Text),
             arg("--colors", COLORSW, Kind::Flag(false)),
+            arg("--center-xy", CENTREXYW, Kind::Flag(false)),
+            arg("--on-bed", BEDW, Kind::Flag(false)),
             OVERW
         ]
     ),
@@ -2351,6 +2389,354 @@ pub const COMMANDS: &[Command] = &[
         [PROJ, arg("--name", NAME, Kind::Text)]
     ),
     command!(
+        "mesh-split",
+        "mesh-split",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Split into separate pieces",
+            "Separar en piezas sueltas",
+            "Dividi in pezzi separati",
+            "In Einzelteile zerlegen",
+            "Séparer en pièces",
+            "Separar em peças",
+            "拆分为独立零件",
+            "部品ごとに分割"
+        ],
+        [
+            MESHIN,
+            MESHOUT,
+            arg("--ascii", ASCIIW, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-merge",
+        "mesh-merge",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Merge files into one",
+            "Unir ficheros en uno",
+            "Unisci file in uno",
+            "Dateien zusammenführen",
+            "Fusionner des fichiers",
+            "Juntar ficheiros num só",
+            "合并为一个文件",
+            "ファイルを一つにまとめる"
+        ],
+        [
+            need("", FILEIN, Kind::Several),
+            need("--out", OUTF, Kind::Out),
+            arg("--ascii", ASCIIW, Kind::Flag(false)),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-overhang",
+        "mesh-overhang",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Overhang and contact area",
+            "Voladizos y área de apoyo",
+            "Sbalzi e area di appoggio",
+            "Überhang und Auflagefläche",
+            "Porte-à-faux et surface d'appui",
+            "Saliências e área de apoio",
+            "悬垂与接触面积",
+            "オーバーハングと接触面積"
+        ],
+        [MESHIN, arg("--angle", OVERHANGW, Kind::Text)]
+    ),
+    command!(
+        "mesh-orient",
+        "mesh-orient",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Best side to print on",
+            "Mejor cara para imprimir",
+            "Lato migliore per stampare",
+            "Beste Seite zum Drucken",
+            "Meilleure face d'impression",
+            "Melhor face para imprimir",
+            "最佳打印朝向",
+            "最適な造形面"
+        ],
+        [MESHIN, arg("--angle", OVERHANGW, Kind::Text), OUT, OVERW]
+    ),
+    command!(
+        "mesh-filament",
+        "mesh-filament",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Filament and cost",
+            "Filamento y coste",
+            "Filamento e costo",
+            "Filament und Kosten",
+            "Filament et coût",
+            "Filamento e custo",
+            "耗材与费用",
+            "フィラメントと費用"
+        ],
+        [
+            MESHIN,
+            arg("--material", MATERIAL, Kind::Text),
+            arg("--density", DENSITY, Kind::Text),
+            arg("--diameter", FILDIAW, Kind::Quantity("mm")),
+            arg("--price", PRICEW, Kind::Text)
+        ]
+    ),
+    command!(
+        "sketch-gear",
+        "sketch-gear",
+        [],
+        Sketch,
+        true,
+        false,
+        [
+            "Spur gear outline",
+            "Contorno de engranaje recto",
+            "Profilo di ruota dentata",
+            "Stirnrad-Umriss",
+            "Contour d'engrenage droit",
+            "Contorno de engrenagem reta",
+            "直齿轮轮廓",
+            "平歯車の輪郭"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            need("--module", MODULEW, Kind::Quantity("mm")),
+            need("--teeth", TEETHW, Kind::Count(5, 400)),
+            arg("--pressure", PRESSUREW, Kind::Text),
+            arg("--bore", BOREW, Kind::Quantity("mm")),
+            arg("--mate", MATEW, Kind::Count(5, 400)),
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-polygon",
+        "sketch-polygon",
+        [],
+        Sketch,
+        true,
+        false,
+        [
+            "Regular polygon",
+            "Polígono regular",
+            "Poligono regolare",
+            "Regelmäßiges Vieleck",
+            "Polygone régulier",
+            "Polígono regular",
+            "正多边形",
+            "正多角形"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            need("--sides", SIDESW, Kind::Count(3, 360)),
+            arg("--across-flats", FLATSW, Kind::Quantity("mm")),
+            arg("--across-corners", CORNERSW, Kind::Quantity("mm")),
+            arg("--center", CENTER, Kind::Text),
+            arg("--turn", ANGLE, Kind::Text),
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-slot",
+        "sketch-slot",
+        [],
+        Sketch,
+        true,
+        false,
+        [
+            "Slot with round ends",
+            "Ranura de extremos redondos",
+            "Asola con estremità tonde",
+            "Langloch",
+            "Rainure à bouts ronds",
+            "Rasgo de topos redondos",
+            "腰形槽",
+            "長穴"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            need("--length", LENGTHW2, Kind::Quantity("mm")),
+            need("--width", WIDTHW2, Kind::Quantity("mm")),
+            arg("--center", CENTER, Kind::Text),
+            arg("--turn", ANGLE, Kind::Text),
+            OVERW
+        ]
+    ),
+    command!(
+        "sketch-holes",
+        "sketch-holes",
+        [],
+        Sketch,
+        true,
+        false,
+        [
+            "Grid of holes",
+            "Rejilla de taladros",
+            "Griglia di fori",
+            "Lochraster",
+            "Grille de trous",
+            "Grelha de furos",
+            "孔阵列图",
+            "穴の格子"
+        ],
+        [
+            need("", OUTF, Kind::Out),
+            need("--columns", COLUMNSW, Kind::Count(1, 1000)),
+            need("--rows", ROWSW, Kind::Count(1, 1000)),
+            need("--step", STEPXY, Kind::Text),
+            need("--diameter", DIAMETER, Kind::Quantity("mm")),
+            arg("--start", STARTXY, Kind::Text),
+            OVERW
+        ]
+    ),
+    command!(
+        "flat-length",
+        "flat-length",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Flat length of a bent strip",
+            "Desarrollo de una chapa plegada",
+            "Sviluppo di una lamiera piegata",
+            "Gestreckte Länge eines Biegeteils",
+            "Développé d'une tôle pliée",
+            "Planificação de chapa dobrada",
+            "折弯件展开长度",
+            "曲げ板の展開長"
+        ],
+        [
+            need("", LEGSW, Kind::Several),
+            need("--thickness", THICKW, Kind::Quantity("mm")),
+            need("--radius", RADIUSW, Kind::Quantity("mm")),
+            arg("--k", KFACTORW, Kind::Text)
+        ]
+    ),
+    command!(
+        "stock-mass",
+        "stock-mass",
+        [],
+        Utilities,
+        true,
+        true,
+        [
+            "Mass of bar and tube",
+            "Masa de barra y tubo",
+            "Massa di barre e tubi",
+            "Masse von Stangen und Rohren",
+            "Masse de barres et tubes",
+            "Massa de barras e tubos",
+            "棒材与管材质量",
+            "棒材・管材の質量"
+        ],
+        [
+            arg("--round", ROUNDW, Kind::Quantity("mm")),
+            arg("--rect", RECTW, Kind::Text),
+            arg("--wall", WALLW, Kind::Quantity("mm")),
+            need("--length", LENGTHW2, Kind::Quantity("mm")),
+            arg("--material", MATERIAL, Kind::Text),
+            arg("--density", DENSITY, Kind::Text),
+            arg("--count", COUNT, Kind::Count(1, 100000))
+        ]
+    ),
+    command!(
+        "spring-rate",
+        "spring-rate",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Compression spring",
+            "Muelle de compresión",
+            "Molla di compressione",
+            "Druckfeder",
+            "Ressort de compression",
+            "Mola de compressão",
+            "压缩弹簧",
+            "圧縮ばね"
+        ],
+        [
+            need("--wire", WIREW, Kind::Quantity("mm")),
+            need("--outer", OUTERW, Kind::Quantity("mm")),
+            need("--coils", COILSW, Kind::Text),
+            need("--modulus", MODULUSW, Kind::Text),
+            arg("--travel", TRAVELW, Kind::Quantity("mm"))
+        ]
+    ),
+    command!(
+        "beam-deflection",
+        "beam-deflection",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Beam deflection",
+            "Flecha de una viga",
+            "Freccia di una trave",
+            "Durchbiegung eines Balkens",
+            "Flèche d'une poutre",
+            "Flecha de uma viga",
+            "梁的挠度",
+            "はりのたわみ"
+        ],
+        [
+            need(
+                "--support",
+                SUPPORTW,
+                Kind::Choice(&["cantilever", "simple"])
+            ),
+            arg("--round", ROUNDW, Kind::Quantity("mm")),
+            arg("--rect", RECTW, Kind::Text),
+            arg("--wall", WALLW, Kind::Quantity("mm")),
+            need("--length", LENGTHW2, Kind::Quantity("mm")),
+            need("--load", LOADW, Kind::Text),
+            need("--modulus", MODULUSW, Kind::Text)
+        ]
+    ),
+    command!(
+        "tap-drill",
+        "tap-drill",
+        [],
+        Utilities,
+        true,
+        false,
+        [
+            "Tap drill",
+            "Broca para roscar",
+            "Foro di maschiatura",
+            "Kernlochbohrer",
+            "Avant-trou de taraudage",
+            "Broca para roscar",
+            "攻丝底孔",
+            "ねじ下穴"
+        ],
+        [
+            need("", DIAMETER, Kind::Text),
+            need("", PITCHW2, Kind::Text),
+            arg("--drill", DRILLW, Kind::Quantity("mm"))
+        ]
+    ),
+    command!(
         "convert",
         "convert",
         [],
@@ -2404,7 +2790,10 @@ pub const COMMANDS: &[Command] = &[
             need("--diameter", DIAMETER, Kind::Quantity("mm")),
             arg("--start", ANGLE, Kind::Quantity("")),
             arg("--center", CENTER, Kind::Text),
-            TEXT_ON
+            arg("--dxf", DXFW, Kind::Out),
+            arg("--hole", HOLEW, Kind::Quantity("mm")),
+            TEXT_ON,
+            OVERW
         ]
     ),
     command!(

@@ -288,12 +288,21 @@ fn convert_command(args: &[String]) -> Result<(String, bool), String> {
     Ok((format!("{text}\n"), true))
 }
 
-/// `bolt-circle --count N --diameter LENGTH [--start DEGREES] [--center X:Y] [--text]`.
+/// `bolt-circle --count N --diameter LENGTH [--start DEGREES] [--center X:Y] [--text]
+/// [--dxf FILE --hole DIAMETER [--overwrite]]`.
 fn bolt_circle(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--count", "--diameter", "--start", "--center"],
-        &["--text"],
+        &[
+            "--config",
+            "--count",
+            "--diameter",
+            "--start",
+            "--center",
+            "--dxf",
+            "--hole",
+        ],
+        &["--text", "--overwrite"],
     )?;
     if !a.words.is_empty() {
         return Err("bolt-circle takes only options".to_owned());
@@ -328,11 +337,40 @@ fn bolt_circle(args: &[String]) -> Result<(String, bool), String> {
     };
     let circle =
         bolt::bolt_circle(count, diameter, start, center).map_err(|e| error_text(&e, a.lang))?;
-    let out = if a.has("--text") {
+    let mut out = if a.has("--text") {
         bolt::text_in(&circle, a.lang)
     } else {
         bolt::csv(&circle)
     };
+    match (a.value("--dxf"), a.value("--hole")) {
+        (Some(target), Some(hole)) => {
+            let hole = measurecmd::length_or_mm(hole).map_err(|e| error_text(&e, a.lang))?;
+            if hole.get() <= 0 {
+                return Err("--hole must be more than 0".to_owned());
+            }
+            let radius = hole.get() as f64 / 2.0e6;
+            let circles: Vec<((f64, f64), f64)> = circle
+                .holes
+                .iter()
+                .map(|h| {
+                    let at = (h.x.get() as f64 / 1.0e6, h.y.get() as f64 / 1.0e6);
+                    (at, radius)
+                })
+                .collect();
+            let (_, ui) = load_settings(a.value("--config"))?;
+            write_bytes(
+                Path::new(target),
+                crate::shapes::dxf(&[], &circles).as_bytes(),
+                a.has("--overwrite"),
+                None,
+                ui.export.max_kib,
+            )
+            .map_err(|e| error_text(&e, a.lang))?;
+            out.push_str(&format!("{}\n", fill(Msg::Saved.tr(a.lang), &[target])));
+        }
+        (None, None) if !a.has("--overwrite") => {}
+        _ => return Err("--dxf FILE and --hole DIAMETER go together".to_owned()),
+    }
     Ok((out, true))
 }
 
@@ -745,5 +783,39 @@ mod tests {
         for p in [good, bad, fixed] {
             let _ = fs::remove_file(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod bolt_drawing_tests {
+    #[test]
+    fn a_bolt_circle_is_drawn_once_with_its_holes() {
+        let dir = std::env::temp_dir().join(format!("cad_boltdxf_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("circle.dxf");
+        let _ = std::fs::remove_file(&out);
+        let line: Vec<String> = [
+            "--count",
+            "4",
+            "--diameter",
+            "40",
+            "--hole",
+            "4",
+            "--dxf",
+            &out.to_string_lossy(),
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let (text, ok) = super::run("bolt-circle", &line).unwrap();
+        assert!(ok && text.contains("circle.dxf"), "{text}");
+        let drawing = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(drawing.matches("CIRCLE").count(), 4);
+        assert!(drawing.contains("10\n20\n20\n0\n40\n2\n"), "{drawing}");
+        assert!(super::run("bolt-circle", &line).is_err(), "it wrote over");
+        assert!(
+            super::run("bolt-circle", &line[..6]).is_err(),
+            "--hole without --dxf"
+        );
     }
 }

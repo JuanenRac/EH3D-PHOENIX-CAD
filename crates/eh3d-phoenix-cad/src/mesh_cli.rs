@@ -243,14 +243,20 @@ fn convert(args: &[String]) -> Result<(String, bool), String> {
 }
 
 /// `mesh-transform IN OUT [--scale F|FX:FY:FZ] [--rotate AXIS:DEGREES] [--about X:Y:Z]
-/// [--mirror AXIS[:POSITION]] [--move X:Y:Z]`, applied in this order.
+/// [--mirror AXIS[:POSITION]] [--move X:Y:Z] [--center-xy] [--on-bed]`, applied in this order.
 fn transform(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
         &[
             "--config", "--scale", "--rotate", "--about", "--mirror", "--move",
         ],
-        &["--ascii", "--overwrite", "--colors"],
+        &[
+            "--ascii",
+            "--overwrite",
+            "--colors",
+            "--center-xy",
+            "--on-bed",
+        ],
     )?;
     let (input, output) = two_files(&a)?;
     check_colours(&a, &output)?;
@@ -263,8 +269,13 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
         && a.value("--rotate").is_none()
         && a.value("--mirror").is_none()
         && a.value("--move").is_none()
+        && !a.has("--center-xy")
+        && !a.has("--on-bed")
     {
-        return Err("give at least one of --scale, --rotate, --mirror and --move".to_owned());
+        return Err(
+            "give at least one of --scale, --rotate, --mirror, --move, --center-xy and --on-bed"
+                .to_owned(),
+        );
     }
     for Body { mesh, .. } in &mut bodies {
         if let Some(t) = a.value("--scale") {
@@ -301,8 +312,42 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
             *mesh = meshops::translate(mesh, point_nm(t, a.lang)?)?;
         }
     }
+    if a.has("--center-xy") || a.has("--on-bed") {
+        place(&mut bodies, a.has("--center-xy"), a.has("--on-bed"))?;
+    }
     text.push_str(&write_out(&output, &bodies, &a, &ui, schema_of(&a)?)?);
     Ok((text, true))
+}
+
+/// Moves all the solids together: the middle of their box over the origin in x and y, and their
+/// lowest point on z = 0.
+fn place(bodies: &mut [Body], centre: bool, bed: bool) -> Result<(), String> {
+    let boxes: Vec<(P3, P3)> = bodies
+        .iter()
+        .filter_map(|b| crate::meshprint::bounds(&b.mesh))
+        .collect();
+    let Some(&first) = boxes.first() else {
+        return Ok(());
+    };
+    let (low, high) = boxes.iter().fold(first, |(mut lo, mut hi), b| {
+        for k in 0..3 {
+            lo[k] = lo[k].min(b.0[k]);
+            hi[k] = hi[k].max(b.1[k]);
+        }
+        (lo, hi)
+    });
+    let mut by = [0.0; 3];
+    if centre {
+        by[0] = (-(low[0] + high[0]) / 2.0).round();
+        by[1] = (-(low[1] + high[1]) / 2.0).round();
+    }
+    if bed {
+        by[2] = -low[2];
+    }
+    for body in bodies {
+        body.mesh = meshops::translate(&body.mesh, by)?;
+    }
+    Ok(())
 }
 
 /// `mesh-pattern IN OUT --linear COUNT --step X:Y:Z` or `--circular COUNT --axis A [--center X:Y:Z]
@@ -611,6 +656,33 @@ mod tests {
 
     fn s(p: &Path) -> String {
         p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_solid_is_centred_and_laid_on_the_bed() {
+        let dir = folder();
+        let start = cube_file(&dir, "a.stl");
+        let moved = dir.join("moved.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&moved), "--move", "7:-3:12"]),
+        )
+        .unwrap();
+        let placed = dir.join("placed.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&moved), &s(&placed), "--center-xy", "--on-bed"]),
+        )
+        .unwrap();
+        let read = interchange::read_file_checked(
+            &s(&placed),
+            &fs::read(&placed).unwrap(),
+            &ReadLimits::shipped(),
+        )
+        .unwrap();
+        let (low, high) = crate::meshprint::bounds(&read.bodies[0].mesh).unwrap();
+        assert_eq!(low, [-5.0e6, -5.0e6, 0.0]);
+        assert_eq!(high, [5.0e6, 5.0e6, 10.0e6]);
     }
 
     #[test]
