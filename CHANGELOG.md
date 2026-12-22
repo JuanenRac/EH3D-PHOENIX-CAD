@@ -7,6 +7,7 @@ All notable changes to this project are documented here.
 ### Fixed
 
 - **A STEP face with an enormous loop no longer holds the reader (tested with a hostile file, nothing was tried in the window):** a loop of more than 20,000 corners is refused with its entity, and cutting a region into triangles stops (the region is refused) when its work passes 32 steps of the containment test for the square of its corners, never more than 500 million; before, one face of tens of thousands of nearly straight edges ran past the time limit of the settings, which is only looked at between faces. One new test.
+- **A command run from the window is bounded:** it is stopped after 10 minutes and said so in the eight languages, and at most 800,000 bytes of each of its outputs are kept in memory; before, a command that never ended stayed for ever and one that printed gigabytes filled the memory. The window has not been opened on a screen.
 
 ### Added
 
