@@ -19,5 +19,5 @@ The sheets of records 0016 and 0017 draw a long part at its full length, have no
 ## Consequences
 
 * A program that knows records 0016 and 0017 only refuses a sheet that uses the new lines; the other sheets are the same bytes.
-* The table of ISO 286 is still marked as not verified: the standard itself has not been at hand, and the sheets that use it say so.
+* The table of ISO 286 is still marked as not verified: the standard itself has not been at hand, and the sheets that use it say so. Later the shipped table was compared with published tables of manufacturers and marked as verified (see `docs/EXPORT.md`); the warning remains for a table that says `verified = false`.
 * Nothing has been compared with a drawing program: the state stays `prototype` and `evidence=simulator`.
