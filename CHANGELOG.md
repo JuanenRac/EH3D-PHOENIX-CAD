@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed (commands run from the window of the tools)
+
+- **A command run from the window is bounded:** it is stopped after 10 minutes and said so in the eight languages, and at most 800,000 bytes of each of its outputs are kept in memory; before, a command that never ended stayed for ever and one that printed gigabytes filled the memory. The window has not been opened on a screen.
+
 ### Added
 
 - **The whole drawing sheet can be dimensioned in one pass (button "Dimension the sheet" of the drawing panel in the eight languages, `PlanState::add_sheet_dims`):** every front, top and right view of a solid that has no dimension yet gets its two overall sizes, tied to the faces of its node as with "Dimension the view"; the sections, the details, the sketch views and the views that already carry a dimension are left as they are, so a second pass adds nothing. The window has not been opened on a screen.

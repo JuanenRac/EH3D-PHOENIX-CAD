@@ -3335,3 +3335,150 @@ mod tests {
         assert!(!made.args.iter().any(|a| a.contains("secret")));
     }
 }
+
+/// The most bytes kept of each output (standard and error) of a command that the window runs; the
+/// rest is read and dropped, so that the command does not stop on a full pipe.
+pub const ANSWER_BYTES: usize = 800_000;
+/// The longest a command that the window runs may take before it is stopped (10 minutes: a large
+/// export or a transfer to a slow server fits well inside it).
+pub const RUN_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long the output is waited for once the command has ended: a program that it started may
+/// keep the pipe open.
+const OUTPUT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// How often a running command is looked at.
+const POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// How a bounded run ended.
+pub struct Ran {
+    /// The exit code; `None` when the command was stopped or ended with no code.
+    pub code: Option<i32>,
+    /// Whether it was stopped for taking longer than the limit.
+    pub timed_out: bool,
+    /// The standard output, then the error output, each cut at the byte limit.
+    pub output: Vec<u8>,
+}
+
+/// Reads a pipe to its end, keeping at most `keep` bytes, and sends what was kept.
+fn drain(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+    keep: usize,
+) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let mut buffer = [0u8; 8192];
+            loop {
+                match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let room = keep.saturating_sub(kept.len());
+                        kept.extend_from_slice(&buffer[..n.min(room)]);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        // the caller may have stopped waiting
+        drop(send.send(kept));
+    });
+    receive
+}
+
+/// Runs a command with `input` on its standard input, keeping at most `keep` bytes of each of its
+/// outputs and stopping it after `limit`.
+pub fn run_bounded(
+    command: &mut std::process::Command,
+    input: Option<&str>,
+    keep: usize,
+    limit: std::time::Duration,
+) -> std::io::Result<Ran> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let started = std::time::Instant::now();
+    let mut child = command.spawn()?;
+    let stdout = drain(child.stdout.take(), keep);
+    let stderr = drain(child.stderr.take(), keep);
+    if let Some(mut pipe) = child.stdin.take() {
+        if let Some(line) = input {
+            // a command that ends without reading it is not an error of the run
+            drop(writeln!(pipe, "{line}"));
+        }
+    }
+    let (status, timed_out) = loop {
+        if let Some(status) = child.try_wait()? {
+            break (status, false);
+        }
+        if started.elapsed() >= limit {
+            // it may have just ended: then there is nothing to stop
+            drop(child.kill());
+            break (child.wait()?, true);
+        }
+        std::thread::sleep(POLL);
+    };
+    let mut output = stdout.recv_timeout(OUTPUT_GRACE).unwrap_or_default();
+    output.extend(stderr.recv_timeout(OUTPUT_GRACE).unwrap_or_default());
+    Ok(Ran {
+        code: status.code().filter(|_| !timed_out),
+        timed_out,
+        output,
+    })
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    const ROLE: &str = "EH3D_CAD_RUN_TEST_ROLE";
+
+    /// The program the tests below start: this test program, told by a variable what to do.
+    #[test]
+    fn helper_of_the_bounded_run() {
+        match std::env::var(ROLE).as_deref() {
+            Ok("loud") => {
+                for _ in 0..2000 {
+                    println!("{}", "x".repeat(1000));
+                }
+            }
+            Ok("slow") => std::thread::sleep(Duration::from_secs(120)),
+            _ => {}
+        }
+    }
+
+    fn helper(role: &str) -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["helper_of_the_bounded_run", "--nocapture"])
+            .env(ROLE, role);
+        command
+    }
+
+    #[test]
+    fn only_the_first_bytes_of_a_loud_command_are_kept() {
+        let ran = run_bounded(&mut helper("loud"), None, 1000, Duration::from_secs(60)).unwrap();
+        assert!(!ran.timed_out);
+        assert_eq!(ran.code, Some(0));
+        assert!(ran.output.len() >= 1000 && ran.output.len() <= 2000);
+    }
+
+    #[test]
+    fn a_command_over_its_time_is_stopped() {
+        let started = Instant::now();
+        let ran = run_bounded(
+            &mut helper("slow"),
+            Some("unused"),
+            1000,
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        assert!(ran.timed_out);
+        assert_eq!(ran.code, None);
+        assert!(started.elapsed() < Duration::from_secs(60));
+    }
+}

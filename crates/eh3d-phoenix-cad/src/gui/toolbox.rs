@@ -13,8 +13,6 @@ use crate::settingsedit::{self, Key};
 use crate::sketch::settings::SketchSettings;
 use crate::toolbox::{self, say, Command, Group, Kind, Words};
 use eh3d_dock::controls::{self, NOT_AVAILABLE};
-use std::io::Write as _;
-use std::process::Stdio;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 const TITLE: Words = [
@@ -97,6 +95,18 @@ const MISSING: Words = [
     "请填写",
     "未入力",
 ];
+const TIMED_OUT: Words = [
+    "Stopped: it took longer than the time limit",
+    "Detenido: tardó más que el plazo",
+    "Interrotto: ha superato il tempo limite",
+    "Abgebrochen: die Zeitgrenze wurde überschritten",
+    "Arrêté : le délai maximal a été dépassé",
+    "Interrompido: demorou mais do que o tempo limite",
+    "已停止：超过了时间限制",
+    "停止しました：制限時間を超えました",
+];
+/// The mark, in place of the exit code, of a command stopped for taking too long.
+const STOPPED: &str = "!";
 const EXIT: Words = [
     "Exit code",
     "Código de salida",
@@ -278,11 +288,7 @@ fn run_line(line: toolbox::Line, folder: Option<PathBuf>) -> Receiver<String> {
 
 fn answer_of(line: toolbox::Line, folder: Option<PathBuf>) -> std::io::Result<String> {
     let mut program = std::process::Command::new(std::env::current_exe()?);
-    program
-        .args(&line.args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    program.args(&line.args);
     if let Some(folder) = folder {
         program.current_dir(folder);
     }
@@ -295,23 +301,22 @@ fn answer_of(line: toolbox::Line, folder: Option<PathBuf>) -> std::io::Result<St
         // no console window of its own
         program.creation_flags(0x0800_0000);
     }
-    let mut child = program.spawn()?;
-    if let Some(mut input) = child.stdin.take() {
-        if let Some(password) = &line.key_password {
-            writeln!(input, "{password}")?;
-        }
-    }
-    let output = child.wait_with_output()?;
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    let ran = toolbox::run_bounded(
+        &mut program,
+        line.key_password.as_deref(),
+        toolbox::ANSWER_BYTES,
+        toolbox::RUN_TIME_LIMIT,
+    )?;
+    let mut text = String::from_utf8_lossy(&ran.output).into_owned();
     if text.chars().count() > MAX_ANSWER {
         text = text.chars().take(MAX_ANSWER).collect();
         text.push_str("\n...");
     }
-    let code = output
-        .status
-        .code()
-        .map_or_else(|| "-".to_string(), |c| c.to_string());
+    let code = if ran.timed_out {
+        STOPPED.to_string()
+    } else {
+        ran.code.map_or_else(|| "-".to_string(), |c| c.to_string())
+    };
     Ok(format!("{code}\n{text}"))
 }
 
@@ -351,7 +356,12 @@ impl App {
             match receive.try_recv() {
                 Ok(text) => {
                     let (code, rest) = text.split_once('\n').unwrap_or(("", &text));
-                    form.answer = format!("{}: {code}\n{rest}", say(&EXIT, lang));
+                    let head = if code == STOPPED {
+                        say(&TIMED_OUT, lang).to_string()
+                    } else {
+                        format!("{}: {code}", say(&EXIT, lang))
+                    };
+                    form.answer = format!("{head}\n{rest}");
                     form.running = None;
                 }
                 Err(TryRecvError::Empty) => {
