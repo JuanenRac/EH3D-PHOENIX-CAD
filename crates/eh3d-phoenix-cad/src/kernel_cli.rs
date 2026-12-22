@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use crate::assembly::Dim;
 use crate::brokensection;
 use crate::curves;
+use crate::draft;
 use crate::export::write_bytes;
 use crate::interchange::Body;
 use crate::iso286;
@@ -38,10 +39,11 @@ use crate::tools_cli::{load_settings, Args};
 use crate::window::error_text;
 
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 9] = [
+pub const COMMANDS: [&str; 10] = [
     "mesh-bool",
     "mesh-round",
     "mesh-round-rim",
+    "mesh-draft",
     "mesh-thread",
     "sketch-ellipse",
     "sketch-spline",
@@ -56,6 +58,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(String, bool), String> {
         "mesh-bool" => boolean(args),
         "mesh-round" => round(args),
         "mesh-round-rim" => round_rim(args),
+        "mesh-draft" => draft_cmd(args),
         "mesh-thread" => thread_rod(args),
         "sketch-ellipse" => ellipse(args),
         "sketch-spline" => spline(args),
@@ -236,6 +239,85 @@ fn round_rim(args: &[String]) -> Result<(String, bool), String> {
     }
     if done == 0 {
         text.push_str(Msg::MeshRimNone.tr(a.lang));
+        text.push('\n');
+        if let Some(e) = first_error {
+            return Err(format!("{text}{e}"));
+        }
+        return Ok((text, false));
+    }
+    text.push_str(&write_out(
+        &PathBuf::from(output),
+        &out,
+        &a,
+        &ui,
+        schema_of(&a)?,
+    )?);
+    Ok((text, ok))
+}
+
+/// `mesh-draft FILE OUT --axis x|y|z --neutral LENGTH --angle DEGREES`.
+fn draft_cmd(args: &[String]) -> Result<(String, bool), String> {
+    let a = Args::parse(
+        args,
+        &["--config", "--axis", "--neutral", "--angle", "--schema"],
+        &["--ascii", "--overwrite"],
+    )?;
+    let [input, output] = a.words.as_slice() else {
+        return Err("mesh-draft needs the file to read and the file to write".to_owned());
+    };
+    let axis = match a
+        .value("--axis")
+        .ok_or("mesh-draft needs --axis x, y or z")?
+    {
+        "x" => 0,
+        "y" => 1,
+        "z" => 2,
+        other => return Err(format!("{other}: the axis is x, y or z")),
+    };
+    let neutral = mm_of(
+        a.value("--neutral")
+            .ok_or("mesh-draft needs --neutral LENGTH (where the neutral plane cuts the axis)")?,
+        &a,
+    )?;
+    let angle_text = a
+        .value("--angle")
+        .ok_or("mesh-draft needs --angle DEGREES")?;
+    let angle = angle_text
+        .parse::<f64>()
+        .map_err(|_| format!("{angle_text}: --angle must be a number of degrees"))?;
+    let (bodies, mut text, _, ui) = read_input(&PathBuf::from(input), a.value("--config"), a.lang)?;
+    let mut out: Vec<Body> = Vec::new();
+    let mut done = 0;
+    let mut first_error = None;
+    let mut ok = true;
+    for body in &bodies {
+        match draft::draft(&body.mesh, axis, neutral, angle) {
+            Ok(r) => {
+                done += 1;
+                text.push_str(&fill(
+                    Msg::MeshDraftDone.tr(a.lang),
+                    &[
+                        &body.name,
+                        &format!("{:.6}", r.mesh.volume_nm3() / 1.0e18),
+                        &r.moved.to_string(),
+                    ],
+                ));
+                text.push('\n');
+                if !r.closed {
+                    text.push_str(&fill(Msg::MeshBoolOpen.tr(a.lang), &[&body.name]));
+                    text.push('\n');
+                    ok = false;
+                }
+                out.push(Body::new(body.name.clone(), r.mesh));
+            }
+            Err(e) => {
+                first_error.get_or_insert(e);
+                out.push(Body::new(body.name.clone(), body.mesh.clone()));
+            }
+        }
+    }
+    if done == 0 {
+        text.push_str(Msg::MeshDraftNone.tr(a.lang));
         text.push('\n');
         if let Some(e) = first_error {
             return Err(format!("{text}{e}"));
@@ -926,6 +1008,65 @@ mod tests {
             &args(&[&s(&a), &s(&mid), "--edge", "10:10:0", "--radius", "1"])
         )
         .is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_draft_is_written_and_a_bad_one_is_refused() {
+        let dir = folder();
+        let a = cube_file(&dir, "a.stl", 0.0, 10.0);
+        let out = dir.join("drafted.stl");
+        let (text, ok) = run(
+            "mesh-draft",
+            &args(&[
+                &s(&a),
+                &s(&out),
+                "--axis",
+                "z",
+                "--neutral",
+                "0",
+                "--angle",
+                "5",
+            ]),
+        )
+        .unwrap();
+        assert!(ok, "{text}");
+        assert!(out.exists());
+        let side = 10.0 - 2.0 * 10.0 * 5.0_f64.to_radians().tan();
+        let want = 10.0 / 3.0 * (100.0 + side * side + 10.0 * side);
+        let got = volume_in(&text, "draft applied, ");
+        assert!((got - want).abs() < 1.0e-3, "{got} {want}");
+        // it never writes over a file without --overwrite
+        assert!(run(
+            "mesh-draft",
+            &args(&[
+                &s(&a),
+                &s(&out),
+                "--axis",
+                "z",
+                "--neutral",
+                "0",
+                "--angle",
+                "5"
+            ])
+        )
+        .is_err());
+        // wrong or missing values
+        let bad = dir.join("bad.stl");
+        for extra in [
+            vec!["--axis", "z", "--neutral", "0"],
+            vec!["--axis", "z", "--neutral", "0", "--angle", "ten"],
+            vec!["--axis", "z", "--neutral", "0", "--angle", "60"],
+            vec!["--axis", "z", "--neutral", "5", "--angle", "5"],
+            vec!["--axis", "w", "--neutral", "0", "--angle", "5"],
+            vec!["--neutral", "0", "--angle", "5"],
+        ] {
+            let mut v = vec![s(&a), s(&bad)];
+            v.extend(extra.iter().map(|t| (*t).to_owned()));
+            assert!(run("mesh-draft", &v).is_err(), "{extra:?}");
+        }
+        assert!(!bad.exists());
+        assert!(COMMANDS.contains(&"mesh-draft"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

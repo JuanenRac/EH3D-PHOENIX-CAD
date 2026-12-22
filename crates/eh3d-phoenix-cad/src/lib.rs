@@ -117,6 +117,7 @@ pub mod coordentry;
 pub mod curves;
 pub mod datum;
 pub mod dockui;
+pub mod draft;
 pub mod drag;
 pub mod drawing;
 pub mod dxf_import;

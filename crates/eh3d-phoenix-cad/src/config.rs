@@ -39,6 +39,9 @@ pub const MAX_BACKUPS: u32 = 99;
 /// The most transactions that the history may keep.
 pub const MAX_UNDO_DEPTH: usize = 10_000;
 
+/// The most the states of the history may cost together, in KiB (1 TiB).
+pub const MAX_UNDO_BUDGET_KIB: usize = 1 << 30;
+
 /// The limits of the domain, read from the settings file (`[mechanical]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MechanicalLimits {
@@ -1149,6 +1152,8 @@ pub struct Settings {
     pub backups: u32,
     /// Transactions that can be undone.
     pub undo_depth: usize,
+    /// The most the states that can be undone may cost together, in bytes (0 bounds only the depth).
+    pub undo_budget: usize,
     /// The unit in which lengths are shown.
     pub unit: Unit,
     /// The decimals shown.
@@ -1359,6 +1364,12 @@ impl Settings {
         if undo_depth > MAX_UNDO_DEPTH {
             return Err(CadError::Config("undo.depth is too large".into()));
         }
+        let undo_budget_kib = usize::try_from(c.number("undo.budget_kib")?)
+            .map_err(|_| CadError::Config("undo.budget_kib is too large".into()))?;
+        if undo_budget_kib > MAX_UNDO_BUDGET_KIB {
+            return Err(CadError::Config("undo.budget_kib is too large".into()));
+        }
+        let undo_budget = undo_budget_kib.saturating_mul(1024);
         let unit = Unit::from_suffix(c.need("units.display")?)
             .ok_or_else(|| CadError::Config("units.display is not a unit".into()))?;
         let decimals = c.number("units.decimals")?;
@@ -1515,6 +1526,7 @@ impl Settings {
         Ok(Settings {
             backups,
             undo_depth,
+            undo_budget,
             unit,
             decimals,
             printer,
@@ -1552,6 +1564,7 @@ mod tests {
         let s = Settings::defaults();
         assert_eq!(s.backups, 3);
         assert_eq!(s.undo_depth, 100);
+        assert_eq!(s.undo_budget, 65536 * 1024);
         assert_eq!(s.unit, Unit::Millimetre);
         assert_eq!(s.decimals, 3);
         assert_eq!(s.printer.hole_compensation.get(), 150_000);
@@ -1716,6 +1729,7 @@ markup_percent = 1000
         assert_eq!(s.backups, 5);
         assert_eq!(s.printer.hole_compensation.get(), 200_000);
         assert_eq!(s.undo_depth, 100);
+        assert_eq!(s.undo_budget, 65536 * 1024);
         assert_eq!(s.printer.fit_clearance.get(), 200_000);
         // the user may add a screw of their own
         let own = "[screw.M3.5]\nnominal = 3.5 mm\nclearance = 3.9 mm\nhead_diameter = 6 mm\nhead_height = 3.5 mm\ncountersink_diameter = 7.3 mm\n";
@@ -1746,6 +1760,7 @@ markup_percent = 1000
             "[save]\nbackups = 100\n",
             "[save]\nbackups = many\n",
             "[undo]\ndepth = 100000\n",
+            "[undo]\nbudget_kib = 2000000000\n",
             "[units]\ndisplay = furlong\n",
             "[units]\ndecimals = 13\n",
             "[printer]\nfit_clearance = 0.2\n",

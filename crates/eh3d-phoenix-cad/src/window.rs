@@ -642,6 +642,12 @@ pub struct Window {
     built: Built,
 }
 
+/// What a state kept for undo costs: the length of its text form, which grows with the steps,
+/// the sketches and the variants it holds.
+fn mechanical_cost(state: &Mechanical) -> usize {
+    format!("{state:?}").len()
+}
+
 fn param_msg(param: Param) -> Msg {
     match param {
         Param::InnerLength => Msg::FieldInnerLength,
@@ -819,7 +825,8 @@ impl Window {
             measurements: Vec::new(),
             pending: Vec::new(),
             drag: None,
-            history: History::new(settings.undo_depth),
+            history: History::new(settings.undo_depth)
+                .with_budget(settings.undo_budget, mechanical_cost),
             changed: None,
             pending_unlock: None,
             unlocked_file: None,

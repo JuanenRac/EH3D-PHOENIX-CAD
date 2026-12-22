@@ -189,6 +189,17 @@ fn damaged_files_never_panic_a_reader_nor_pass_its_limits() {
     let ply_b = ply::write_binary(&named);
     let mf = interchange::three_mf(&named);
     let glb_bytes = glb::solid_to_glb(&solid(), "fuzz", 10_000).unwrap();
+    let scene_mesh = cube();
+    let scene_bytes = crate::glbscene::scene_to_glb(
+        &[crate::glbscene::SceneBody {
+            name: "fuzz",
+            material: "PLA",
+            mesh: &scene_mesh,
+        }],
+        40,
+        10_000,
+    )
+    .unwrap();
     let project = project_bytes();
     let history = Document::from_bytes(&project, 1 << 20)
         .unwrap()
@@ -223,6 +234,8 @@ fn damaged_files_never_panic_a_reader_nor_pass_its_limits() {
         let _ = interchange::read_stored_zip(&bad);
         let bad = damage(&glb_bytes, &mut seed);
         let _ = glb::check_glb(&bad);
+        let bad = damage(&scene_bytes, &mut seed);
+        let _ = crate::glbscene::read_scene(&bad);
         let bad = damage(&project, &mut seed);
         if let Ok(doc) = Document::from_bytes(&bad, 1 << 20) {
             if let Ok(Some(mut dag)) = doc.history(HistorySettings::defaults(), &c) {

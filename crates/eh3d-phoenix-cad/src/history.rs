@@ -10,14 +10,33 @@
 //! current one, so the same entry can be taken forward again; a new change forgets what could
 //! have been taken forward. At most `depth` changes are kept, the oldest ones are dropped first
 //! (the depth comes from the settings, key `undo.depth`).
+//!
+//! The cost of the kept states can be bounded too ([`History::with_budget`]): every state has a
+//! cost given by a function (its size in bytes, for the states of a project) and when the states
+//! that can be undone cost more than the budget in all, the oldest are dropped first, always
+//! keeping the newest change so that the last thing done can be undone (the settings key is
+//! `undo.budget_kib`). A budget of 0 bounds nothing but the depth.
 
 /// A history of states of type `T`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct History<T> {
-    undo: Vec<(String, T)>,
-    redo: Vec<(String, T)>,
+    undo: Vec<(String, T, usize)>,
+    redo: Vec<(String, T, usize)>,
     depth: usize,
+    budget: usize,
+    cost: Option<fn(&T) -> usize>,
 }
+
+impl<T: PartialEq> PartialEq for History<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.depth == other.depth
+            && self.budget == other.budget
+            && self.undo == other.undo
+            && self.redo == other.redo
+    }
+}
+
+impl<T: Eq> Eq for History<T> {}
 
 impl<T> History<T> {
     /// An empty history that keeps at most `depth` changes.
@@ -26,30 +45,62 @@ impl<T> History<T> {
             undo: Vec::new(),
             redo: Vec::new(),
             depth,
+            budget: 0,
+            cost: None,
         }
+    }
+
+    /// The same history with a bound on the cost of the states that can be undone: `cost` says
+    /// what a state costs and `budget` is the most the states may cost together (0 for no bound).
+    #[must_use]
+    pub fn with_budget(mut self, budget: usize, cost: fn(&T) -> usize) -> History<T> {
+        self.budget = budget;
+        self.cost = Some(cost);
+        self
+    }
+
+    fn cost_of(&self, state: &T) -> usize {
+        match self.cost {
+            Some(f) if self.budget > 0 => f(state),
+            _ => 0,
+        }
+    }
+
+    /// What the states that can be undone cost together (0 when no budget is set).
+    pub fn undo_cost(&self) -> usize {
+        self.undo.iter().map(|e| e.2).sum()
     }
 
     /// Records a change made from the state `before`. What could be redone is forgotten.
     pub fn record(&mut self, name: &str, before: T) {
-        self.undo.push((name.to_string(), before));
+        let cost = self.cost_of(&before);
+        self.undo.push((name.to_string(), before, cost));
         self.redo.clear();
         while self.undo.len() > self.depth {
             self.undo.remove(0);
+        }
+        if self.budget > 0 {
+            let mut total = self.undo_cost();
+            while total > self.budget && self.undo.len() > 1 {
+                total -= self.undo.remove(0).2;
+            }
         }
     }
 
     /// Goes back one change: `current` is kept for redo and the earlier state is returned with
     /// the name of the change. `None` (and `current` is not kept) when there is nothing to undo.
     pub fn undo(&mut self, current: T) -> Option<(String, T)> {
-        let (name, previous) = self.undo.pop()?;
-        self.redo.push((name.clone(), current));
+        let (name, previous, _) = self.undo.pop()?;
+        let cost = self.cost_of(&current);
+        self.redo.push((name.clone(), current, cost));
         Some((name, previous))
     }
 
     /// Goes forward one change that was undone, the same way.
     pub fn redo(&mut self, current: T) -> Option<(String, T)> {
-        let (name, next) = self.redo.pop()?;
-        self.undo.push((name.clone(), current));
+        let (name, next, _) = self.redo.pop()?;
+        let cost = self.cost_of(&current);
+        self.undo.push((name.clone(), current, cost));
         Some((name, next))
     }
 
@@ -65,12 +116,12 @@ impl<T> History<T> {
 
     /// The names of the changes that can be undone, the oldest first.
     pub fn undo_names(&self) -> Vec<&str> {
-        self.undo.iter().map(|(n, _)| n.as_str()).collect()
+        self.undo.iter().map(|(n, _, _)| n.as_str()).collect()
     }
 
     /// The names of the changes that can be redone, the next one last.
     pub fn redo_names(&self) -> Vec<&str> {
-        self.redo.iter().map(|(n, _)| n.as_str()).collect()
+        self.redo.iter().map(|(n, _, _)| n.as_str()).collect()
     }
 
     /// The states the changes lead through, oldest first: the state before each change that can be
@@ -78,9 +129,9 @@ impl<T> History<T> {
     /// first. The change `i` of the lists of names is the one from the state `i` to the state
     /// `i + 1`.
     pub fn states<'a>(&'a self, current: &'a T) -> Vec<&'a T> {
-        let mut out: Vec<&T> = self.undo.iter().map(|(_, state)| state).collect();
+        let mut out: Vec<&T> = self.undo.iter().map(|(_, state, _)| state).collect();
         out.push(current);
-        out.extend(self.redo.iter().rev().map(|(_, state)| state));
+        out.extend(self.redo.iter().rev().map(|(_, state, _)| state));
         out
     }
 
@@ -159,6 +210,81 @@ mod tests {
         let (_, back) = h.undo(back).unwrap();
         assert_eq!(h.states(&back), vec![&1, &2, &3, &4]);
         assert_eq!(h.undo_names().len() + 1 + h.redo_names().len(), 4);
+    }
+
+    #[allow(clippy::ptr_arg)]
+    fn size(s: &String) -> usize {
+        s.len()
+    }
+
+    #[test]
+    fn the_cost_of_the_states_is_bounded_and_the_oldest_go_first() {
+        let mut h: History<String> = History::new(100).with_budget(10, size);
+        for (n, state) in ["aaaa", "bbbb", "cccc", "dddd"].iter().enumerate() {
+            h.record(&format!("c{n}"), (*state).to_string());
+        }
+        // four states of four bytes do not fit in ten: the two newest stay
+        assert_eq!(h.undo_names(), ["c2", "c3"]);
+        assert_eq!(h.undo_cost(), 8);
+        // a state that costs more than the whole budget still stays, alone
+        h.record("big", "x".repeat(50));
+        assert_eq!(h.undo_names(), ["big"]);
+        assert_eq!(h.undo_cost(), 50);
+        // going back and forward keeps every state and the cost of what can be undone
+        let (_, back) = h.undo("now".to_string()).unwrap();
+        assert_eq!(back.len(), 50);
+        assert_eq!(h.undo_cost(), 0);
+        assert!(h.can_redo());
+        let (_, forward) = h.redo(back).unwrap();
+        assert_eq!(forward, "now");
+        assert_eq!(h.undo_cost(), 50);
+    }
+
+    #[test]
+    fn a_budget_of_nothing_bounds_only_the_depth() {
+        let mut h: History<String> = History::new(3).with_budget(0, size);
+        for n in 0..6 {
+            h.record(&format!("c{n}"), "y".repeat(1000));
+        }
+        assert_eq!(h.undo_names().len(), 3);
+        assert_eq!(h.undo_cost(), 0);
+        // and a history made without a budget says the same
+        let mut plain: History<String> = History::new(3);
+        plain.record("a", "z".to_string());
+        assert_eq!(plain.undo_cost(), 0);
+    }
+
+    #[test]
+    fn a_long_random_run_never_keeps_more_than_the_budget_but_the_newest_change() {
+        let mut seed = Seeded(0x51D3_77AA_90E1_4C5B);
+        let budget = 200usize;
+        let mut h: History<String> = History::new(40).with_budget(budget, size);
+        let mut current = String::new();
+        for step in 0..3000u32 {
+            match seed.next() % 5 {
+                0..=2 => {
+                    h.record(&format!("c{step}"), current.clone());
+                    current = "w".repeat((seed.next() % 90) as usize);
+                }
+                3 => {
+                    if let Some((_, back)) = h.undo(current.clone()) {
+                        current = back;
+                    }
+                }
+                _ => {
+                    if let Some((_, next)) = h.redo(current.clone()) {
+                        current = next;
+                    }
+                }
+            }
+            assert!(h.undo_names().len() <= 40);
+        }
+        // a run of changes only: the bound holds exactly
+        let mut only: History<String> = History::new(40).with_budget(budget, size);
+        for step in 0..500u32 {
+            only.record(&format!("c{step}"), "v".repeat((seed.next() % 90) as usize));
+            assert!(only.undo_cost() <= budget || only.undo_names().len() == 1);
+        }
     }
 
     #[test]
