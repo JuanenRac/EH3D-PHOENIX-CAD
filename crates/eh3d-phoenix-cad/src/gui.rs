@@ -3568,6 +3568,25 @@ impl App {
                             }
                         });
                         ui.horizontal_wrapped(|ui| {
+                            // the signs are drawings, so they need no words
+                            for (i, glyph) in ["V", "\u{25BD}", "V\u{25CB}"].into_iter().enumerate()
+                            {
+                                ui.selectable_value(&mut form.machining, i, glyph);
+                            }
+                            if ui.button(Msg::PlAddRoughness.tr(lang)).clicked() {
+                                form_action = Some(FormAction::Roughness);
+                            }
+                            for (i, glyph) in ["\u{25E3}", "||", "V", "U"].into_iter().enumerate() {
+                                ui.selectable_value(&mut form.weld, i, glyph);
+                            }
+                            ui.checkbox(&mut form.other_side, "\u{21C5}");
+                            ui.checkbox(&mut form.all_around, "\u{25CB}");
+                            ui.checkbox(&mut form.field, "\u{2691}");
+                            if ui.button(Msg::PlAddWeld.tr(lang)).clicked() {
+                                form_action = Some(FormAction::Weld);
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
                             ui.checkbox(&mut form.along_u, "u");
                             ui.add(
                                 egui::TextEdit::singleline(&mut form.from)

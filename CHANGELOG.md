@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **A note of the sheet can be a symbol of roughness or of welding (`symbol` line of a note in the domain `drawing`, `SheetSymbol`, the buttons "Add roughness symbol" and "Add weld symbol" of the drawing panel):** the text of the note is what the symbol says (`Ra 1.6`, the size of the weld); the roughness V stands where the note is with a leader to the surface, and the arrow of a weld ends at the joint with its reference line starting where the note is. They are drawn on the layer of the note, so the PDF, SVG and DXF files of the sheet carry them, they are dragged like a note, and a sheet written with them is read back byte for byte (a word that is not the written one is refused, and a symbol cannot also have a centre mark). The shapes are the ones of `drawing-symbol`, which have not been compared with the standard or opened in another drawing program.
+- **The table of ISO 286 says what has been compared:** the widths of the grades IT5 to IT12 agree with a published table in every cell; the fundamental deviations are still not compared, so the table stays marked as not verified.
+
 ### Changed
 
 - **The window opens and saves an encrypted branch (`cad`, `docs/cad`) asking for its password:** opening a `.eh3d` file whose branch is encrypted shows a box with a field that shows dots (wrong password: asked again; Cancel: nothing is opened; the same password is tried for the other encrypted branch of the file). The password is kept in memory only while the project is open (wiped when another project replaces it or the program closes), never written to a file, a temporary file, an autosave, a copy, a log or the settings, and saving writes the branch encrypted again; saving as another `.eh3d` file carries it along. `eh3d-encrypt` and `eh3d-decrypt` stay as they were. Texts in eight languages; `zeroize` is now a direct dependency (it already was one of the shared project crate). Written without a compiler here: checked by the tests of the CI.

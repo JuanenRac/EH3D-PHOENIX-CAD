@@ -60,6 +60,9 @@
 //! anchor face <view id> <node id> <x|y|z> <min|max>
 //! at <x um> <y um>
 //! centre 1                           (only when the note marks a centre)
+//! symbol roughness <any|required|prohibited>
+//! symbol weld <fillet|square|v|u> <arrow|other> <0|1 all round> <0|1 on site>
+//!                                    (only when the note is a symbol; never with a centre)
 //! layer <NAME>
 //! ```
 //!
@@ -226,8 +229,27 @@ pub enum NoteAnchor {
     },
 }
 
+/// The symbol that a note carries instead of a plain text: the roughness of a surface or a weld.
+/// The text of the note is what the symbol says (`Ra 1.6`, the size of the weld).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetSymbol {
+    /// The roughness of the surface where the leader ends; the V stands where the note is.
+    Roughness(crate::symbols::Machining),
+    /// A weld at the joint where the arrow ends; the reference line starts where the note is.
+    Weld {
+        /// The sign of the weld.
+        kind: crate::symbols::Weld,
+        /// Whether the sign is on the other side of the reference line from the arrow.
+        other_side: bool,
+        /// Whether the weld goes all round.
+        all_around: bool,
+        /// Whether it is made on the site.
+        field: bool,
+    },
+}
+
 /// A note: a free text on the sheet with a leader to a view or to a face, and when the person
-/// wants it the mark of a centre where the leader ends. There is no roughness or welding symbol.
+/// wants it the mark of a centre where the leader ends, or a symbol of roughness or of welding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     /// Its identity.
@@ -240,6 +262,8 @@ pub struct Note {
     pub at: (i64, i64),
     /// Whether the end of the leader has the cross of a centre mark.
     pub centre: bool,
+    /// The symbol it carries, when it is not a plain note (never with a centre mark).
+    pub symbol: Option<SheetSymbol>,
     /// The layer it is drawn on.
     pub layer: String,
     /// The lines of a newer program that the record keeps.
@@ -1420,6 +1444,9 @@ impl Plan {
             if s.layer(&n.layer).is_none() {
                 return Err(bad(format!("the layer {} is not in the settings", n.layer)));
             }
+            if n.symbol.is_some() && n.centre {
+                return Err(note("a note has a centre mark or a symbol, not both"));
+            }
             if n.at.0.abs() > 100_000_000 || n.at.1.abs() > 100_000_000 {
                 return Err(note("a note is within a hundred metres of the origin"));
             }
@@ -1875,6 +1902,22 @@ impl Plan {
             line(format!("at {} {}", n.at.0, n.at.1));
             if n.centre {
                 line("centre 1".to_string());
+            }
+            match n.symbol {
+                None => {}
+                Some(SheetSymbol::Roughness(m)) => line(format!("symbol roughness {}", m.name())),
+                Some(SheetSymbol::Weld {
+                    kind,
+                    other_side,
+                    all_around,
+                    field,
+                }) => line(format!(
+                    "symbol weld {} {} {} {}",
+                    kind.name(),
+                    if other_side { "other" } else { "arrow" },
+                    u8::from(all_around),
+                    u8::from(field)
+                )),
             }
             line(format!("layer {}", n.layer));
             for x in &n.extra {
@@ -2418,10 +2461,48 @@ impl Plan {
                         },
                         at: (0, 0),
                         centre: false,
+                        symbol: None,
                         layer: "NOTE".to_string(),
                         extra: Vec::new(),
                     });
                     cur = Cur::Note;
+                }
+                (Cur::Note, "symbol") => {
+                    use crate::symbols::{Machining, Weld};
+                    let f: Vec<&str> = rest.split(' ').collect();
+                    let flag = |w: &str| match w {
+                        "0" => Ok(false),
+                        "1" => Ok(true),
+                        _ => Err(bad(format!("line {at}: 0 or 1"))),
+                    };
+                    let sym =
+                        match f.as_slice() {
+                            ["roughness", m] => SheetSymbol::Roughness(
+                                Machining::parse(m).filter(|k| k.name() == *m).ok_or_else(
+                                    || bad(format!("line {at}: any, required or prohibited")),
+                                )?,
+                            ),
+                            ["weld", k, side, all, field] => SheetSymbol::Weld {
+                                kind: Weld::parse(k).filter(|w| w.name() == *k).ok_or_else(
+                                    || bad(format!("line {at}: fillet, square, v or u")),
+                                )?,
+                                other_side: match *side {
+                                    "arrow" => false,
+                                    "other" => true,
+                                    _ => return Err(bad(format!("line {at}: arrow or other"))),
+                                },
+                                all_around: flag(all)?,
+                                field: flag(field)?,
+                            },
+                            _ => {
+                                return Err(bad(format!(
+                            "line {at}: a symbol is `roughness KIND` or `weld KIND SIDE ALL FIELD`"
+                        )))
+                            }
+                        };
+                    if let Some(n) = p.notes.last_mut() {
+                        n.symbol = Some(sym);
+                    }
                 }
                 (Cur::Note, "anchor") => {
                     let f: Vec<&str> = rest.split(' ').collect();

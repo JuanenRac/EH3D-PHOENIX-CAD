@@ -1380,6 +1380,17 @@ pub fn evaluate(
             }
         };
         let h = s.note.text_height_um;
+        if let Some(sym) = n.symbol {
+            match symbol_prims(&n.layer, sym, &n.text, n.at, tip, h) {
+                Ok(p) => prims.extend(p),
+                Err(detail) => issues.push(Issue {
+                    code: BAD_NOTE,
+                    subject,
+                    detail,
+                }),
+            }
+            continue;
+        }
         prims.push(Prim::text(&n.layer, n.at, h, &n.text, Anchor::Start));
         let from = (n.at.0 - h / 3, n.at.1 + h / 3);
         let (dx, dy) = ((tip.0 - from.0) as f64, (tip.1 - from.1) as f64);
@@ -1433,6 +1444,66 @@ pub fn evaluate(
         issues,
         unverified_table: table.is_some_and(|t| !t.verified),
     })
+}
+
+/// The shapes of a roughness or a welding symbol of a note, in micrometres. A roughness symbol
+/// stands at `at` with a leader to `tip` (the surface); a weld has its arrow from `tip` (the
+/// joint) to `at`, where its reference line starts. `h` is the height of the text.
+fn symbol_prims(
+    layer: &str,
+    symbol: super::model::SheetSymbol,
+    text: &str,
+    at: (i64, i64),
+    tip: (i64, i64),
+    h: i64,
+) -> Result<Vec<Prim>, String> {
+    use super::model::SheetSymbol;
+    const MM: f64 = 1000.0;
+    let mut d = crate::symbols::blank();
+    let hm = h as f64 / MM;
+    let (a, t) = (
+        (at.0 as f64 / MM, at.1 as f64 / MM),
+        (tip.0 as f64 / MM, tip.1 as f64 / MM),
+    );
+    let mut prims = Vec::new();
+    match symbol {
+        SheetSymbol::Roughness(m) => {
+            d.add_roughness_symbol(a, m, text, hm)?;
+            prims.push(Prim::line(layer, at, tip));
+        }
+        SheetSymbol::Weld {
+            kind,
+            other_side,
+            all_around,
+            field,
+        } => d.add_weld_symbol(t, a, kind, other_side, text, all_around, field, hm)?,
+    }
+    let um = |p: (f64, f64)| super::prim::pt(p.0 * MM, p.1 * MM);
+    for (_, e) in &d.entities {
+        prims.push(match *e {
+            crate::drawing::Entity::Line(p, q) => Prim::line(layer, um(p), um(q)),
+            crate::drawing::Entity::Circle(c, r) => Prim {
+                layer: layer.to_string(),
+                shape: Shape::Circle {
+                    c: um(c),
+                    r: (r * MM).round() as i64,
+                },
+            },
+            crate::drawing::Entity::Arc(c, r, a0, a1) => Prim {
+                layer: layer.to_string(),
+                shape: Shape::Arc {
+                    c: um(c),
+                    r: (r * MM).round() as i64,
+                    a0,
+                    a1,
+                },
+            },
+        });
+    }
+    for n in &d.notes {
+        prims.push(Prim::text(layer, um(n.at), h, &n.text, Anchor::Start));
+    }
+    Ok(prims)
 }
 
 /// Writes the tolerance next to every value of a measured dimension.

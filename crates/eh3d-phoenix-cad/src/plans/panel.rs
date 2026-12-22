@@ -18,7 +18,7 @@ use super::drag::{pick_balloon, pick_note, snap, BalloonPart};
 use super::measure::{view_axes, Issue, Model};
 use super::model::{
     next_label, revision_label, BreakCut, Dim, DimKind, Note, NoteAnchor, Plan, Ref, SectionCut,
-    Side, Source, View, ViewKind,
+    SheetSymbol, Side, Source, View, ViewKind,
 };
 use super::out;
 use super::scene::{evaluate, Evaluation};
@@ -295,6 +295,10 @@ pub enum FormAction {
     Section,
     /// Add a note to the chosen view.
     Note,
+    /// Add a roughness symbol to the chosen view.
+    Roughness,
+    /// Add a weld symbol to the chosen view.
+    Weld,
     /// Break the chosen view over a range.
     Break,
     /// Make the chosen view whole again.
@@ -326,6 +330,16 @@ pub struct PlanForm {
     pub kind: usize,
     /// Whether the break is along the axis across the picture.
     pub along_u: bool,
+    /// The kind of roughness symbol: 0 any process, 1 removal required, 2 removal prohibited.
+    pub machining: usize,
+    /// The sign of a weld: 0 fillet, 1 square, 2 V, 3 U.
+    pub weld: usize,
+    /// Whether the sign of the weld is on the other side of the reference line.
+    pub other_side: bool,
+    /// Whether the weld goes all round.
+    pub all_around: bool,
+    /// Whether the weld is made on the site.
+    pub field: bool,
 }
 
 impl PlanForm {
@@ -383,6 +397,32 @@ impl PlanForm {
                 st.add_note(&self.text, view, lang)?;
                 self.text.clear();
                 done(Msg::PlNotes.tr(lang).to_string())
+            }
+            FormAction::Roughness => {
+                use crate::symbols::Machining;
+                let m = [Machining::Any, Machining::Required, Machining::Prohibited]
+                    .get(self.machining)
+                    .copied()
+                    .unwrap_or(Machining::Any);
+                st.add_symbol_note(&self.text, view, Some(SheetSymbol::Roughness(m)), lang)?;
+                self.text.clear();
+                done(Msg::PlAddRoughness.tr(lang).to_string())
+            }
+            FormAction::Weld => {
+                use crate::symbols::Weld;
+                let kind = [Weld::Fillet, Weld::Square, Weld::V, Weld::U]
+                    .get(self.weld)
+                    .copied()
+                    .unwrap_or(Weld::Fillet);
+                let symbol = SheetSymbol::Weld {
+                    kind,
+                    other_side: self.other_side,
+                    all_around: self.all_around,
+                    field: self.field,
+                };
+                st.add_symbol_note(&self.text, view, Some(symbol), lang)?;
+                self.text.clear();
+                done(Msg::PlAddWeld.tr(lang).to_string())
             }
             FormAction::Break => {
                 st.add_break(view, self.along_u, &self.from, &self.to, lang)?;
@@ -817,6 +857,18 @@ impl PlanState {
     /// Adds a note with a leader to the middle of the picture of a view. The text starts to the
     /// right of the view and above it, inside the frame of the sheet; it is dragged from there.
     pub fn add_note(&mut self, text: &str, view: Id, lang: Lang) -> Result<Id, CadError> {
+        self.add_symbol_note(text, view, None, lang)
+    }
+
+    /// Adds a note that carries a symbol of roughness or of welding (or none, a plain note). The
+    /// text is what the symbol says; the symbol is placed like a note and dragged like one.
+    pub fn add_symbol_note(
+        &mut self,
+        text: &str,
+        view: Id,
+        symbol: Option<SheetSymbol>,
+        lang: Lang,
+    ) -> Result<Id, CadError> {
         let eval = self
             .eval
             .as_ref()
@@ -833,7 +885,10 @@ impl PlanState {
             v_nm: lo.1 + (hi.1 - lo.1) / 2,
         };
         let h = self.sheet.note.text_height_um;
-        let width = text.chars().count() as i64 * h * 6 / 10;
+        let mut width = text.chars().count() as i64 * h * 6 / 10;
+        if matches!(symbol, Some(SheetSymbol::Weld { .. })) {
+            width += 10 * h;
+        }
         let max_x = eval.scene.width_um - self.sheet.margin_um - width;
         let max_y = eval.scene.height_um - self.sheet.margin_um - h;
         let at = (
@@ -854,6 +909,7 @@ impl PlanState {
                 anchor,
                 at,
                 centre: false,
+                symbol,
                 layer: "NOTE".to_string(),
                 extra: Vec::new(),
             },

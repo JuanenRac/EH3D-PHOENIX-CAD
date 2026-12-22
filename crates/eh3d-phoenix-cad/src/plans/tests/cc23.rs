@@ -376,9 +376,103 @@ fn note(n: u16, text: &str, anchor: NoteAnchor) -> Note {
         anchor,
         at: (150_000, 120_000),
         centre: false,
+        symbol: None,
         layer: "NOTE".to_string(),
         extra: Vec::new(),
     }
+}
+
+#[test]
+fn symbol_notes_are_written_read_and_drawn_on_the_sheet() {
+    use crate::plans::model::SheetSymbol;
+    use crate::symbols::{Machining, Weld};
+    let (s, d) = (sheet(), hollow("40 mm"));
+    let mut p = Plan::new(&s);
+    four_views(&mut p);
+    let at_view = |u: i64| NoteAnchor::View {
+        view: id(100),
+        u_nm: u,
+        v_nm: 5_000_000,
+    };
+    let mut rough = note(1, "Ra 1.6", at_view(20_000_000));
+    rough.symbol = Some(SheetSymbol::Roughness(Machining::Required));
+    p.add_note(rough, &s).unwrap();
+    let mut weld = note(2, "a4", at_view(10_000_000));
+    weld.symbol = Some(SheetSymbol::Weld {
+        kind: Weld::Fillet,
+        other_side: true,
+        all_around: true,
+        field: true,
+    });
+    p.add_note(weld, &s).unwrap();
+    let e = eval_of(&p, &d);
+    assert!(e.is_clean(), "{:?}", e.issues);
+    // the texts of the symbols are drawn and the shapes are lines, a circle for the weld all round
+    let on_note: Vec<&Shape> = e
+        .scene
+        .prims
+        .iter()
+        .filter(|q| q.layer == "NOTE")
+        .map(|q| &q.shape)
+        .collect();
+    let texts = texts_on(&e, "NOTE");
+    assert!(texts.contains(&"Ra 1.6".to_string()) && texts.contains(&"a4".to_string()));
+    assert!(on_note.iter().any(|q| matches!(q, Shape::Circle { .. })));
+    assert!(
+        on_note
+            .iter()
+            .filter(|q| matches!(q, Shape::Line { .. }))
+            .count()
+            > 10
+    );
+    // the file keeps the symbols and reads them back
+    let bytes = p.to_bytes();
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(text.contains("\nsymbol roughness required\n"));
+    assert!(text.contains("\nsymbol weld fillet other 1 1\n"));
+    assert_eq!(Plan::from_bytes(&bytes, &s).unwrap(), p);
+    // a word that is not the written one is refused, and so is a symbol with a centre mark
+    for wrong in [
+        "symbol roughness removal",
+        "symbol weld fillet other 2 1",
+        "symbol weld fillet side 1 1",
+        "symbol weld bevel arrow 0 0",
+        "symbol bevel",
+    ] {
+        let t = text.replacen("symbol roughness required", wrong, 1);
+        assert!(Plan::from_bytes(t.as_bytes(), &s).is_err(), "{wrong}");
+    }
+    let mut both = note(3, "x", at_view(1_000_000));
+    both.centre = true;
+    both.symbol = Some(SheetSymbol::Roughness(Machining::Any));
+    assert!(p.add_note(both, &s).is_err());
+    // the arrow of a weld shorter than the text is reported and not drawn
+    let mut q = Plan::new(&s);
+    four_views(&mut q);
+    let mut tiny = note(4, "a4", at_view(20_000_000));
+    tiny.symbol = Some(SheetSymbol::Weld {
+        kind: Weld::V,
+        other_side: false,
+        all_around: false,
+        field: false,
+    });
+    let tip = eval_of(
+        &{
+            let mut r = Plan::new(&s);
+            four_views(&mut r);
+            r.add_note(note(5, "t", at_view(20_000_000)), &s).unwrap();
+            r
+        },
+        &d,
+    )
+    .notes[0]
+        .tip
+        .unwrap();
+    tiny.at = tip;
+    q.add_note(tiny, &s).unwrap();
+    let e = eval_of(&q, &d);
+    assert_eq!(e.issues.len(), 1);
+    assert_eq!(e.issues[0].code, "PHOENIX-CAD-062");
 }
 
 #[test]
@@ -1096,6 +1190,8 @@ fn texts_x8() {
         Msg::PlAddDims,
         Msg::PlAddSection,
         Msg::PlAddNote,
+        Msg::PlAddRoughness,
+        Msg::PlAddWeld,
         Msg::PlAddBreak,
         Msg::PlPosition,
         Msg::PlFrom,

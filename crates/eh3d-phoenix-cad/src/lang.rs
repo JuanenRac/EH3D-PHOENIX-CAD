@@ -971,6 +971,8 @@ messages! {
     PlAddDims => ["Dimension the view", "Acotar la vista", "Ansicht bemaßen", "Coter la vue", "Quota la vista", "ビューに寸法を入れる", "为视图标注尺寸", "Cotar a vista"],
     PlAddSection => ["Add section", "Añadir sección", "Schnitt hinzufügen", "Ajouter une coupe", "Aggiungi sezione", "断面を追加", "添加剖视", "Adicionar corte"],
     PlAddNote => ["Add note", "Añadir nota", "Notiz hinzufügen", "Ajouter une note", "Aggiungi nota", "注記を追加", "添加注释", "Adicionar nota"],
+    PlAddRoughness => ["Add roughness symbol", "Añadir símbolo de rugosidad", "Rauheitssymbol hinzufügen", "Ajouter un symbole de rugosité", "Aggiungi simbolo di rugosità", "表面粗さ記号を追加", "添加粗糙度符号", "Adicionar símbolo de rugosidade"],
+    PlAddWeld => ["Add weld symbol", "Añadir símbolo de soldadura", "Schweißsymbol hinzufügen", "Ajouter un symbole de soudure", "Aggiungi simbolo di saldatura", "溶接記号を追加", "添加焊接符号", "Adicionar símbolo de soldadura"],
     PlAddBreak => ["Break the view", "Romper la vista", "Ansicht unterbrechen", "Interrompre la vue", "Interrompi la vista", "ビューを破断", "断开视图", "Interromper a vista"],
     PlPosition => ["Position (mm)", "Posición (mm)", "Position (mm)", "Position (mm)", "Posizione (mm)", "位置 (mm)", "位置 (mm)", "Posição (mm)"],
     PlFrom => ["From (mm)", "Desde (mm)", "Von (mm)", "De (mm)", "Da (mm)", "開始 (mm)", "起点 (mm)", "De (mm)"],

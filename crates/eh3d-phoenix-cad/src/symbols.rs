@@ -39,6 +39,15 @@ pub enum Machining {
 }
 
 impl Machining {
+    /// The word a sheet file writes for the kind.
+    pub fn name(self) -> &'static str {
+        match self {
+            Machining::Any => "any",
+            Machining::Required => "required",
+            Machining::Prohibited => "prohibited",
+        }
+    }
+
     /// The kind named `any`, `required` or `prohibited`.
     pub fn parse(word: &str) -> Option<Machining> {
         match word.to_ascii_lowercase().as_str() {
@@ -64,6 +73,16 @@ pub enum Weld {
 }
 
 impl Weld {
+    /// The word a sheet file writes for the sign.
+    pub fn name(self) -> &'static str {
+        match self {
+            Weld::Fillet => "fillet",
+            Weld::Square => "square",
+            Weld::V => "v",
+            Weld::U => "u",
+        }
+    }
+
     /// The weld named `fillet`, `square`, `v` or `u`.
     pub fn parse(word: &str) -> Option<Weld> {
         match word.to_ascii_lowercase().as_str() {
