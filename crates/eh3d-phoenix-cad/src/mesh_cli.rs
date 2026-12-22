@@ -944,7 +944,7 @@ mod tests {
             text.contains("Fit H7/g6: clearance fit; clearance from 7 to 41 um"),
             "{text}"
         );
-        assert!(text.contains("not verified"));
+        assert!(!text.contains("not verified"), "{text}");
         let (text, _) = run("iso-fit", &args(&["25 mm", "H7/g6", "--csv"])).unwrap();
         assert!(
             text.ends_with("H7/g6,25,25000000,25021000,24980000,24993000,7000,41000,clearance\n"),
@@ -965,14 +965,14 @@ mod tests {
     }
 
     #[test]
-    fn a_table_of_the_person_replaces_the_shipped_one_and_loses_the_warning() {
+    fn a_table_of_the_person_replaces_the_shipped_one_and_its_warning() {
         let dir = folder();
         let table = dir.join("t.cfg");
         let text = include_str!("../phoenix-cad-iso286.default.cfg")
-            .replace("verified = false", "verified = true");
+            .replace("verified = true", "verified = false");
         fs::write(&table, text).unwrap();
         let (out, _) = run("iso-fit", &args(&["25", "H7/g6", "--table", &s(&table)])).unwrap();
-        assert!(!out.contains("not verified"), "{out}");
+        assert!(out.contains("not verified"), "{out}");
         fs::write(&table, "verified = true\nwhat\n").unwrap();
         assert!(
             run("iso-fit", &args(&["25", "H7/g6", "--table", &s(&table)]))
