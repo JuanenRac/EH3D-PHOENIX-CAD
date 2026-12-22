@@ -253,7 +253,7 @@ fn a_face_of_a_hundred_thousand_corners_is_refused_at_once() {
     let limits = StepLimits::from_settings(&Settings::defaults().mesh);
     let corners = 100_000usize;
     let mut s = String::from(
-        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#9000=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n",
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#900000=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n",
     );
     let mut refs = Vec::new();
     for i in 0..corners {
