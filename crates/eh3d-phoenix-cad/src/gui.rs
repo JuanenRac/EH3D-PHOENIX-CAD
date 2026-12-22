@@ -3566,6 +3566,9 @@ impl App {
                             if ui.button(Msg::PlAddNote.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Note);
                             }
+                            if ui.button(Msg::PlAddChain.tr(lang)).clicked() {
+                                form_action = Some(FormAction::Chain);
+                            }
                         });
                         ui.horizontal_wrapped(|ui| {
                             // the signs are drawings, so they need no words

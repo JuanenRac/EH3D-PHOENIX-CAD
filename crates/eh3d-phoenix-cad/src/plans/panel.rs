@@ -299,6 +299,9 @@ pub enum FormAction {
     Roughness,
     /// Add a weld symbol to the chosen view.
     Weld,
+    /// Add a note with the result of a chain of tolerances (the links typed in the text, apart
+    /// by semicolons).
+    Chain,
     /// Break the chosen view over a range.
     Break,
     /// Make the chosen view whole again.
@@ -424,6 +427,12 @@ impl PlanForm {
                 self.text.clear();
                 done(Msg::PlAddWeld.tr(lang).to_string())
             }
+            FormAction::Chain => {
+                let text = chain_text(&self.text, lang)?;
+                st.add_note(&text, view, lang)?;
+                self.text.clear();
+                done(Msg::PlAddChain.tr(lang).to_string())
+            }
             FormAction::Break => {
                 st.add_break(view, self.along_u, &self.from, &self.to, lang)?;
                 done(Msg::PlAddBreak.tr(lang).to_string())
@@ -435,6 +444,32 @@ impl PlanForm {
         };
         Ok(out)
     }
+}
+
+/// The text of a note that gives the result of a chain of tolerances: the links are typed as for
+/// `tolerance-stack` (`[NAME=][+|-]NOMINAL[:TOL | :UPPER:LOWER | :CLASS]`, in millimetres), apart
+/// by semicolons. The numbers are the ones of the moment: the note is not tied to the model.
+pub fn chain_text(links: &str, lang: Lang) -> Result<String, CadError> {
+    let table = crate::iso286::Table::shipped();
+    let parsed: Result<Vec<_>, String> = links
+        .split(';')
+        .map(|l| crate::tolstack::parse_link(l.trim(), &table))
+        .collect();
+    let bad = |why: String| CadError::PlanNote(why);
+    let parsed = parsed.map_err(bad)?;
+    let s = crate::tolstack::stack(&parsed).map_err(bad)?;
+    let f = |v: f64| format!("{v:.3}");
+    Ok(fill(
+        Msg::PlChainNote.tr(lang),
+        &[
+            &parsed.len().to_string(),
+            &f(s.nominal),
+            &f(s.worst_min),
+            &f(s.worst_max),
+            &f(s.rss_mean),
+            &f(s.rss_half),
+        ],
+    ))
 }
 
 /// What the panel keeps: the settings, the project it is on and the sheet.

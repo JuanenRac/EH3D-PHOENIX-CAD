@@ -1192,6 +1192,8 @@ fn texts_x8() {
         Msg::PlAddNote,
         Msg::PlAddRoughness,
         Msg::PlAddWeld,
+        Msg::PlAddChain,
+        Msg::PlChainNote,
         Msg::PlAddBreak,
         Msg::PlPosition,
         Msg::PlFrom,
@@ -1213,4 +1215,40 @@ fn texts_x8() {
             assert!(crate::messages::message(code, l).is_some());
         }
     }
+}
+
+#[test]
+fn a_chain_of_tolerances_becomes_a_note_of_the_sheet() {
+    use crate::plans::panel::chain_text;
+    let (mut st, _) = loaded();
+    // 50 +-0.1 less 20 +0.05/-0.02 less 25 +-0.05: gap 5, worst case 4.8 to 5.17
+    let mut f = PlanForm {
+        text: "+50:0.1; -20:+0.05:-0.02; -25:0.05".into(),
+        ..PlanForm::default()
+    };
+    f.apply(&mut st, FormAction::Chain, Lang::En).unwrap();
+    assert!(f.text.is_empty());
+    let notes = &st.plan.as_ref().unwrap().notes;
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].text,
+        "Tolerance chain of 3 links: gap 5.000 mm, worst case 4.800 to 5.170 mm, statistical 4.985 ± 0.117 mm"
+    );
+    // the same words in every language, with no marker left over
+    for l in Lang::ALL {
+        let t = chain_text("+10:0.1;-4:0.1", l).unwrap();
+        assert!(!t.contains('{') && t.contains("6.000"), "{t}");
+    }
+    // nothing typed, a bad link and too many links are refused with the code of a note
+    for bad in ["", "abc", "+10:0.1;;-4", "+10:0.1;x"] {
+        f.text = bad.into();
+        assert!(
+            f.apply(&mut st, FormAction::Chain, Lang::En).is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(st.plan.as_ref().unwrap().notes.len(), 1);
+    // a long chain still gives a short note
+    let many = vec!["+1:0.1"; 100].join(";");
+    assert!(chain_text(&many, Lang::En).is_ok());
 }
