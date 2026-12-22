@@ -38,6 +38,8 @@
 //! scale <n:d>
 //! hidden <0|1>
 //! section <parent view id> <label> <position nm>        (a section view; the kind says the axis)
+//! cutstep <from nm> <position nm>                        (one more plane of a broken section, after its `section` line;
+//!                                                         a program from before the broken section does not read it and refuses the sheet)
 //! detail <parent view id> <label> circle <u nm> <v nm> <radius nm>
 //! detail <parent view id> <label> rect <u nm> <v nm> <width nm> <height nm>
 //! hatch <material>
@@ -72,6 +74,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::measure::view_axes;
 use super::settings::{is_word, parse_scale, RevisionNumbering, SheetSettings};
 pub use super::tol::Tol;
 use crate::enclosure::Id;
@@ -310,6 +313,37 @@ pub struct SectionCut {
     pub at_nm: i64,
     /// The letters of the cut (one to three capitals or digits), as in `A-A`.
     pub label: String,
+    /// The planes after the first one of a broken section (empty: one plane, `at_nm`). The cut
+    /// runs along the first axis of the picture of the section view; the first plane holds up to
+    /// the first step, each step holds from its coordinate to the next one.
+    pub steps: Vec<CutStep>,
+}
+
+/// The most planes after the first one of a broken section.
+pub const MAX_CUT_STEPS: usize = 15;
+
+/// One plane of a broken section after the first: where it begins along the cut and where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CutStep {
+    /// The coordinate, along the cut, where this plane begins, in nanometres.
+    pub from_nm: i64,
+    /// Where the plane is along the axis the view looks along, in nanometres.
+    pub at_nm: i64,
+}
+
+impl SectionCut {
+    /// Whether the cut is made of more than one plane.
+    pub fn is_broken(&self) -> bool {
+        !self.steps.is_empty()
+    }
+
+    /// Every plane of the cut as `(where it begins along the cut, where it is)`: the first begins
+    /// at `i64::MIN`.
+    pub fn planes(&self) -> Vec<(i64, i64)> {
+        let mut v = vec![(i64::MIN, self.at_nm)];
+        v.extend(self.steps.iter().map(|s| (s.from_nm, s.at_nm)));
+        v
+    }
 }
 
 /// The shape of the part of a view that a detail enlarges.
@@ -1280,7 +1314,12 @@ impl Plan {
             .ok_or_else(|| CadError::UnknownName(view.to_string()))?;
         let mut next = self.clone();
         if let Some(c) = next.views[i].section.as_mut() {
+            // a broken section moves whole: every plane by the same distance
+            let delta = at_nm.saturating_sub(c.at_nm);
             c.at_nm = at_nm;
+            for st in &mut c.steps {
+                st.at_nm = st.at_nm.saturating_add(delta);
+            }
         }
         next.validate(s)?;
         *self = next;
@@ -1655,6 +1694,41 @@ impl Plan {
             if c.at_nm.abs() > 1_000_000_000_000 {
                 return Err(sec("the cut is within a kilometre of the origin".into()));
             }
+            if !c.steps.is_empty() {
+                if c.steps.len() > MAX_CUT_STEPS {
+                    return Err(sec(format!(
+                        "a broken section has at most {MAX_CUT_STEPS} planes after the first"
+                    )));
+                }
+                let mut last = i64::MIN;
+                for st in &c.steps {
+                    if st.from_nm.abs() > 1_000_000_000_000 || st.at_nm.abs() > 1_000_000_000_000 {
+                        return Err(sec("the cut is within a kilometre of the origin".into()));
+                    }
+                    if st.from_nm <= last {
+                        return Err(sec(
+                            "the planes of a cut begin at growing coordinates".into()
+                        ));
+                    }
+                    last = st.from_nm;
+                }
+                // the planes follow each other along the first axis of the picture of the section,
+                // so the view of the line must show that axis and the axis of the cut
+                let along = view_axes(v.kind).map(|(u, _)| u);
+                let shown = self.view(c.parent).and_then(|p| view_axes(p.kind));
+                let fits = match (along, v.kind.depth_axis(), shown) {
+                    (Some(u), Some(depth), Some((pu, pv))) => {
+                        (pu == u && pv == depth) || (pv == u && pu == depth)
+                    }
+                    _ => false,
+                };
+                if !fits {
+                    return Err(sec(
+                        "the view of the line of a broken cut must show the axis of the cut and the one along which its planes follow each other"
+                            .into(),
+                    ));
+                }
+            }
             if used(&c.label) > 1 {
                 return Err(sec(format!("the letters {} are used twice", c.label)));
             }
@@ -1811,6 +1885,9 @@ impl Plan {
             line(format!("hidden {}", u8::from(v.hidden)));
             if let Some(c) = &v.section {
                 line(format!("section {} {} {}", c.parent, c.label, c.at_nm));
+                for st in &c.steps {
+                    line(format!("cutstep {} {}", st.from_nm, st.at_nm));
+                }
             }
             if let Some(d) = &v.detail {
                 match d.shape {
@@ -2260,10 +2337,31 @@ impl Plan {
                         parent: id_of(parent)?,
                         label: (*label).to_string(),
                         at_nm: int(pos)?,
+                        steps: Vec::new(),
                     };
                     if let Some(v) = p.views.last_mut() {
                         if v.section.replace(cut).is_some() {
                             return Err(bad(format!("line {at}: section twice")));
+                        }
+                    }
+                }
+                (Cur::View, "cutstep") => {
+                    let f: Vec<&str> = rest.split(' ').collect();
+                    let [from, pos] = f.as_slice() else {
+                        return Err(bad(format!(
+                            "line {at}: cutstep needs a coordinate and a position"
+                        )));
+                    };
+                    let step = CutStep {
+                        from_nm: int(from)?,
+                        at_nm: int(pos)?,
+                    };
+                    match p.views.last_mut().and_then(|v| v.section.as_mut()) {
+                        Some(c) => c.steps.push(step),
+                        None => {
+                            return Err(bad(format!(
+                                "line {at}: cutstep comes after the section line of its view"
+                            )))
                         }
                     }
                 }

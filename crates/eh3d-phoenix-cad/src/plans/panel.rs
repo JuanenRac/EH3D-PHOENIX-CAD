@@ -17,8 +17,8 @@ use eh3d_container::IdGenerator;
 use super::drag::{pick_balloon, pick_note, snap, BalloonPart};
 use super::measure::{view_axes, Issue, Model};
 use super::model::{
-    next_label, revision_label, BreakCut, Dim, DimKind, Note, NoteAnchor, Plan, Ref, SectionCut,
-    SheetSymbol, Side, Source, View, ViewKind,
+    next_label, revision_label, BreakCut, CutStep, Dim, DimKind, Note, NoteAnchor, Plan, Ref,
+    SectionCut, SheetSymbol, Side, Source, View, ViewKind,
 };
 use super::out;
 use super::scene::{evaluate, Evaluation};
@@ -271,6 +271,26 @@ pub fn parse_mm(text: &str) -> Result<i64, CadError> {
     Ok(l.get())
 }
 
+/// The planes after the first of a broken section, typed as `FROM:POSITION` in millimetres, apart
+/// by semicolons. At least one is needed.
+pub fn parse_cut_steps(text: &str) -> Result<Vec<CutStep>, CadError> {
+    let bad = |why: &str| CadError::PlanSection(why.to_string());
+    let mut steps = Vec::new();
+    for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let (from, at) = part
+            .split_once(':')
+            .ok_or_else(|| bad("a step of a broken section is FROM:POSITION"))?;
+        steps.push(CutStep {
+            from_nm: parse_mm(from)?,
+            at_nm: parse_mm(at)?,
+        });
+    }
+    if steps.is_empty() {
+        return Err(bad("a broken section needs at least one step"));
+    }
+    Ok(steps)
+}
+
 /// The kinds of section a view can be the line of the cut of: the views that look along an axis
 /// other than the one the parent shows across it (a top view shows `x` and `y`, so it can carry the
 /// cut of a front view, across `y`, or of a right view, across `x`).
@@ -293,6 +313,8 @@ pub enum FormAction {
     Dims,
     /// Add a section cut from the chosen view.
     Section,
+    /// Add a broken section (planes joined by steps) from the chosen view.
+    BrokenSection,
     /// Add a note to the chosen view.
     Note,
     /// Add a roughness symbol to the chosen view.
@@ -323,6 +345,8 @@ pub struct PlanForm {
     pub text: String,
     /// The position of a cut, in millimetres.
     pub position: String,
+    /// The steps of a broken section: `FROM:POSITION` in millimetres, apart by semicolons.
+    pub steps: String,
     /// Where the range of a break starts, in millimetres.
     pub from: String,
     /// Where it ends, in millimetres.
@@ -382,7 +406,7 @@ impl PlanForm {
                 let n = st.add_overall_dims(view, lang)?;
                 done(format!("{} {n}", Msg::PlDims.tr(lang)))
             }
-            FormAction::Section => {
+            FormAction::Section | FormAction::BrokenSection => {
                 let kinds = self.kinds(st);
                 let kind = kinds
                     .get(self.kind)
@@ -393,7 +417,11 @@ impl PlanForm {
                             "the view shows no axis across which a cut can be made".to_string(),
                         )
                     })?;
-                let label = st.add_section(view, kind, &self.position, lang)?;
+                let label = if action == FormAction::BrokenSection {
+                    st.add_broken_section(view, kind, &self.position, &self.steps, lang)?
+                } else {
+                    st.add_section(view, kind, &self.position, lang)?
+                };
                 done(format!("{label}-{label}"))
             }
             FormAction::Note => {
@@ -855,6 +883,33 @@ impl PlanState {
         position: &str,
         lang: Lang,
     ) -> Result<String, CadError> {
+        self.add_cut(parent, kind, position, Vec::new(), lang)
+    }
+
+    /// Adds a broken section: the plane at `position` holds up to the first of the `steps` (typed
+    /// as `FROM:POSITION` in millimetres, apart by semicolons), and each step holds from its
+    /// `FROM`, along the first axis of the picture of the section, to the next one. The line of
+    /// the cut is drawn in `parent` with a thick step between two planes. Returns the letters.
+    pub fn add_broken_section(
+        &mut self,
+        parent: Id,
+        kind: ViewKind,
+        position: &str,
+        steps: &str,
+        lang: Lang,
+    ) -> Result<String, CadError> {
+        let steps = parse_cut_steps(steps)?;
+        self.add_cut(parent, kind, position, steps, lang)
+    }
+
+    fn add_cut(
+        &mut self,
+        parent: Id,
+        kind: ViewKind,
+        position: &str,
+        steps: Vec<CutStep>,
+        lang: Lang,
+    ) -> Result<String, CadError> {
         let at_nm = parse_mm(position)?;
         let plan = self
             .plan
@@ -878,6 +933,7 @@ impl PlanState {
             parent,
             at_nm,
             label: label.clone(),
+            steps,
         });
         let plan = self
             .plan

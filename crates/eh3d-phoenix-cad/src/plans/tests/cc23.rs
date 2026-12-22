@@ -356,6 +356,7 @@ fn brk_cut_line() {
         parent: id(100),
         at_nm: 10_000_000,
         label: "A".into(),
+        steps: Vec::new(),
     });
     p.add_view(sec, &s).unwrap();
     let e = eval_of(&p, &d);
@@ -1195,6 +1196,8 @@ fn texts_x8() {
         Msg::PlAddChain,
         Msg::PlChainNote,
         Msg::PlAddBreak,
+        Msg::PlAddBrokenSection,
+        Msg::PlSteps,
         Msg::PlPosition,
         Msg::PlFrom,
         Msg::PlTo,

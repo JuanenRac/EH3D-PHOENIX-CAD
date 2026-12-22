@@ -25,7 +25,7 @@ use super::model::{
 };
 use super::prim::{mm_text, nm_text, Anchor, Prim, Shape};
 use super::sectioning::{
-    clip_detail, clip_solid, cut_face, cut_marks, detail_box, hatch_lines, CutLayers, Rect,
+    broken_cut_marks, clip_cut, clip_detail, cut_marks, detail_box, hatch_lines, CutLayers, Rect,
 };
 use super::settings::{DashPattern, DimStyle, SheetSettings};
 use super::tol::annotate;
@@ -317,15 +317,16 @@ fn build_view(
             max_cells: s.max_cells,
             max_prisms: 100_000,
         };
-        clipped = clip_solid(solid, v.kind, c.at_nm, &limits)
-            .map_err(|e| (BAD_SECTION, e.to_string()))?;
+        let (kept, faces) =
+            clip_cut(solid, v.kind, c, &limits).map_err(|e| (BAD_SECTION, e.to_string()))?;
+        clipped = kept;
         if clipped.is_empty() {
             return Err((
                 BAD_SECTION,
                 "the cut leaves nothing of the solid".to_string(),
             ));
         }
-        cut = cut_face(&clipped, v.kind, c.at_nm);
+        cut = faces;
         if cut.is_empty() {
             return Err((
                 BAD_SECTION,
@@ -951,9 +952,11 @@ pub fn evaluate(
     for (_, v, _) in &built {
         if let Some(c) = &v.section {
             if let Some(pf) = frames.get(&c.parent) {
-                if let (Some(a), Some((u, _))) =
-                    (v.kind.depth_axis().map(Axis::index), view_axes(pf.kind))
-                {
+                if let (Some(a), Some((u, _)), false) = (
+                    v.kind.depth_axis().map(Axis::index),
+                    view_axes(pf.kind),
+                    c.is_broken(),
+                ) {
                     let size = pf.size();
                     let vertical = a == u.index();
                     let (at_um, span, lo_nm, origin_um) = if vertical {
@@ -990,16 +993,28 @@ pub fn evaluate(
                 text: "TEXT".to_string(),
             };
             let drawn = frames.get(&c.parent).map(|pf| {
-                cut_marks(
-                    pf,
-                    v.kind,
-                    c.at_nm,
-                    &c.label,
-                    &s.section,
-                    s.dim.arrow_length_um,
-                    s.dim.arrow_width_um,
-                    &layers,
-                )
+                if c.is_broken() {
+                    broken_cut_marks(
+                        pf,
+                        v.kind,
+                        c,
+                        &s.section,
+                        s.dim.arrow_length_um,
+                        s.dim.arrow_width_um,
+                        &layers,
+                    )
+                } else {
+                    cut_marks(
+                        pf,
+                        v.kind,
+                        c.at_nm,
+                        &c.label,
+                        &s.section,
+                        s.dim.arrow_length_um,
+                        s.dim.arrow_width_um,
+                        &layers,
+                    )
+                }
             });
             match drawn {
                 Some(Some(ps)) => prims.extend(ps),

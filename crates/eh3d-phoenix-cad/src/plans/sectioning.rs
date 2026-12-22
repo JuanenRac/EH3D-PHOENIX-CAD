@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use super::measure::view_axes;
-use super::model::{Axis, DetailShape, ViewKind};
+use super::model::{Axis, DetailShape, SectionCut, ViewKind};
 use super::prim::{arrow, pt, Anchor, Prim};
 use super::settings::{HatchStyle, SectionStyle};
 use crate::prism::{Limits, Prism, Solid};
@@ -51,9 +51,22 @@ pub fn clip_solid(
     at_nm: i64,
     limits: &Limits,
 ) -> Result<Solid, CadError> {
+    clip_strip(solid, kind, at_nm, (i64::MIN, i64::MAX), limits)
+}
+
+/// The half that a plane keeps, cut to the strip `from <= u <= to` of the first axis of the
+/// picture of the view (one plane of a broken section).
+fn clip_strip(
+    solid: &Solid,
+    kind: ViewKind,
+    at_nm: i64,
+    strip: (i64, i64),
+    limits: &Limits,
+) -> Result<Solid, CadError> {
     let a = axis_of(kind).ok_or_else(|| {
         CadError::PlanSection("a section is made for the front, top or right view".into())
     })?;
+    let along = picture_axes(kind).map_or(a, |(u, _)| u);
     let high = keeps_high(kind);
     let mut kept = Vec::new();
     for p in solid.prisms() {
@@ -63,7 +76,9 @@ pub fn clip_solid(
         } else {
             hi[a] = hi[a].min(at_nm);
         }
-        if lo[a] >= hi[a] {
+        lo[along] = lo[along].max(strip.0);
+        hi[along] = hi[along].min(strip.1);
+        if lo[a] >= hi[a] || lo[along] >= hi[along] {
             continue;
         }
         let corner = [
@@ -103,6 +118,35 @@ pub fn cut_face(kept: &Solid, kind: ViewKind, at_nm: i64) -> Vec<Rect> {
         .collect();
     out.sort_unstable();
     out
+}
+
+/// The half of a solid that a section keeps and the faces that its plane, or its planes, leave
+/// open. A broken section (see [`SectionCut::steps`]) is the ordinary section at each of its
+/// planes, cut to the stretch of the first axis of the picture that the plane holds; the step
+/// between two planes is not material, so it is not a face.
+pub fn clip_cut(
+    solid: &Solid,
+    kind: ViewKind,
+    cut: &SectionCut,
+    limits: &Limits,
+) -> Result<(Solid, Vec<Rect>), CadError> {
+    if !cut.is_broken() {
+        let kept = clip_solid(solid, kind, cut.at_nm, limits)?;
+        let faces = cut_face(&kept, kind, cut.at_nm);
+        return Ok((kept, faces));
+    }
+    let planes = cut.planes();
+    let mut prisms: Vec<Prism> = Vec::new();
+    let mut faces: Vec<Rect> = Vec::new();
+    for (i, (from, at)) in planes.iter().enumerate() {
+        let to = planes.get(i + 1).map_or(i64::MAX, |next| next.0);
+        let stage = clip_strip(solid, kind, *at, (*from, to), limits)?;
+        faces.extend(cut_face(&stage, kind, *at));
+        prisms.extend_from_slice(stage.prisms());
+    }
+    faces.sort_unstable();
+    faces.dedup();
+    Ok((Solid::from_prisms(&prisms, limits)?, faces))
 }
 
 /// The unit vector of an angle in degrees, exact for the right angles.
@@ -256,6 +300,107 @@ pub fn cut_marks(
             (centre.0, centre.1 - h / 3),
             h,
             label,
+            Anchor::Middle,
+        ));
+    }
+    Some(out)
+}
+
+/// The marks of the line of a broken cut in the view it is drawn in: a chain line along each
+/// plane, a thick line for each step from one plane to the next, and at both ends the thick
+/// mark, the stem with the arrow and the letters of [`cut_marks`]. `None` when the view does not
+/// show both the axis of the cut and the axis along which the planes follow each other.
+#[allow(clippy::too_many_arguments)]
+pub fn broken_cut_marks(
+    parent: &super::measure::Frame,
+    cut_kind: ViewKind,
+    cut: &SectionCut,
+    style: &SectionStyle,
+    arrow_len: i64,
+    arrow_width: i64,
+    layers: &CutLayers,
+) -> Option<Vec<Prim>> {
+    let a = axis_of(cut_kind)?;
+    let along = picture_axes(cut_kind)?.0;
+    let (u, v) = view_axes(parent.kind)?;
+    let vertical = if a == u.index() && along == v.index() {
+        true
+    } else if a == v.index() && along == u.index() {
+        false
+    } else {
+        return None;
+    };
+    let sign: i64 = if keeps_high(cut_kind) { 1 } else { -1 };
+    let size = parent.size();
+    let (x0, y0) = parent.origin;
+    let (x1, y1) = (x0 + size.0, y0 + size.1);
+    let over = style.overshoot_um;
+    let (s_lo, s_hi) = if vertical {
+        (y0 - over, y1 + over)
+    } else {
+        (x0 - over, x1 + over)
+    };
+    let across_um = |p: i64| {
+        if vertical {
+            parent.map((p, 0)).0
+        } else {
+            parent.map((0, p)).1
+        }
+    };
+    let along_um = |s: i64| {
+        if vertical {
+            parent.map((0, s)).1
+        } else {
+            parent.map((s, 0)).0
+        }
+    };
+    let at = |p: i64, s: i64| if vertical { (p, s) } else { (s, p) };
+    let mut out: Vec<Prim> = Vec::new();
+    let mut begin = s_lo;
+    let mut here = across_um(cut.at_nm);
+    let first = here;
+    for step in &cut.steps {
+        let s = along_um(step.from_nm);
+        let next = across_um(step.at_nm);
+        out.push(Prim::line(&layers.line, at(here, begin), at(here, s)));
+        out.push(Prim::line(&layers.mark, at(here, s), at(next, s)));
+        begin = s;
+        here = next;
+    }
+    out.push(Prim::line(&layers.line, at(here, begin), at(here, s_hi)));
+    let (along_dir, dir): ((i64, i64), (i64, i64)) = if vertical {
+        ((0, 1), (sign, 0))
+    } else {
+        ((1, 0), (0, sign))
+    };
+    let h = style.text_height_um;
+    for (end, inward) in [
+        (at(first, s_lo), along_dir),
+        (at(here, s_hi), (-along_dir.0, -along_dir.1)),
+    ] {
+        let mark = (
+            end.0 + inward.0 * style.end_length_um,
+            end.1 + inward.1 * style.end_length_um,
+        );
+        out.push(Prim::line(&layers.mark, end, mark));
+        let tip = (
+            end.0 + dir.0 * style.arrow_length_um,
+            end.1 + dir.1 * style.arrow_length_um,
+        );
+        out.push(Prim::line(&layers.mark, end, tip));
+        out.extend(arrow(
+            &layers.mark,
+            tip,
+            (-(dir.0 as f64), -(dir.1 as f64)),
+            arrow_len,
+            arrow_width,
+        ));
+        let centre = (tip.0 + dir.0 * h, tip.1 + dir.1 * h);
+        out.push(Prim::text(
+            &layers.text,
+            (centre.0, centre.1 - h / 3),
+            h,
+            &cut.label,
             Anchor::Middle,
         ));
     }

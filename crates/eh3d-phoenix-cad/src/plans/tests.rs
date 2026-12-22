@@ -1780,6 +1780,7 @@ fn section_of(n: u16, kind: ViewKind, parent: u16, at_mm: i64, label: &str) -> V
         parent: id(parent),
         at_nm: at_mm * 1_000_000,
         label: label.to_string(),
+        steps: Vec::new(),
     });
     v
 }
@@ -2951,4 +2952,5 @@ fn fuzz_second() {
 }
 
 mod attrs_history;
+mod broken_section;
 mod cc23;

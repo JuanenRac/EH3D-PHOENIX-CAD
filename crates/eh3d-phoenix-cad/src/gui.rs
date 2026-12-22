@@ -3559,6 +3559,22 @@ impl App {
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.add(
+                                egui::TextEdit::singleline(&mut form.steps)
+                                    .hint_text(Msg::PlSteps.tr(lang))
+                                    .desired_width(160.0),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !kinds.is_empty(),
+                                    egui::Button::new(Msg::PlAddBrokenSection.tr(lang)),
+                                )
+                                .clicked()
+                            {
+                                form_action = Some(FormAction::BrokenSection);
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
                                 egui::TextEdit::singleline(&mut form.text)
                                     .hint_text(Msg::PlText.tr(lang))
                                     .desired_width(200.0),
