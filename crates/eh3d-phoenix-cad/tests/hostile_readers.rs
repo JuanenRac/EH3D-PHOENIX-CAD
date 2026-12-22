@@ -249,6 +249,42 @@ fn a_time_limit_of_nothing_stops_the_reading_of_a_step_file_with_its_own_message
 }
 
 #[test]
+fn a_face_of_a_hundred_thousand_corners_is_refused_at_once() {
+    let limits = StepLimits::from_settings(&Settings::defaults().mesh);
+    let corners = 100_000usize;
+    let mut s = String::from(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#900000=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n",
+    );
+    let mut refs = Vec::new();
+    for i in 0..corners {
+        let a = i as f64 * std::f64::consts::TAU / corners as f64;
+        s.push_str(&format!(
+            "#{}=CARTESIAN_POINT('',({:.6},{:.6},0.0));\n",
+            i + 1,
+            100.0 * a.cos(),
+            100.0 * a.sin()
+        ));
+        refs.push(format!("#{}", i + 1));
+    }
+    let n = corners + 1;
+    s.push_str(&format!(
+        "#{n}=POLY_LOOP('',({}));\n#{}=FACE_OUTER_BOUND('',#{n},.T.);\n#{}=FACE('',(#{}));\n#{}=CLOSED_SHELL('',(#{}));\n#{}=FACETED_BREP('big',#{});\nENDSEC;\nEND-ISO-10303-21;\n",
+        refs.join(","),
+        n + 1,
+        n + 2,
+        n + 1,
+        n + 3,
+        n + 2,
+        n + 4,
+        n + 3
+    ));
+    let start = Instant::now();
+    let why = read_step(&s, &limits).expect_err("a face with so many corners is refused");
+    assert!(why.contains("corners"), "{why}");
+    assert!(start.elapsed() < LIMIT);
+}
+
+#[test]
 fn the_time_limit_is_a_setting_with_a_range_and_a_default() {
     let defaults = Settings::defaults();
     assert_eq!(defaults.mesh.read_max_ms, 20_000);

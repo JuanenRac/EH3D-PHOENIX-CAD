@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A STEP face with an enormous loop no longer holds the reader (tested with a hostile file, nothing was tried in the window):** a loop of more than 20,000 corners is refused with its entity, and cutting a region into triangles stops (the region is refused) when its work passes 32 steps of the containment test for the square of its corners, never more than 500 million; before, one face of tens of thousands of nearly straight edges ran past the time limit of the settings, which is only looked at between faces. One new test.
+
 ### Added
 
 - **The whole drawing sheet can be dimensioned in one pass (button "Dimension the sheet" of the drawing panel in the eight languages, `PlanState::add_sheet_dims`):** every front, top and right view of a solid that has no dimension yet gets its two overall sizes, tied to the faces of its node as with "Dimension the view"; the sections, the details, the sketch views and the views that already carry a dimension are left as they are, so a second pass adds nothing. The window has not been opened on a screen.
