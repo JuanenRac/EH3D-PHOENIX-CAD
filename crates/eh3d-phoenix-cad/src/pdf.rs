@@ -79,6 +79,29 @@ fn pdf_string(text: &str) -> String {
     out
 }
 
+/// A text string of the document (not of a page): between parentheses when it is printable ASCII,
+/// else as UTF-16 with the byte order mark, written in hexadecimal.
+fn document_string(text: &str) -> String {
+    if text.chars().all(|c| (' '..='~').contains(&c)) {
+        let mut out = String::from("(");
+        for c in text.chars() {
+            if matches!(c, '(' | ')' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push(')');
+        out
+    } else {
+        let mut out = String::from("<FEFF");
+        for u in text.encode_utf16() {
+            let _ = write!(out, "{u:04X}");
+        }
+        out.push('>');
+        out
+    }
+}
+
 /// A number as short text: up to three decimals, no trailing zeros and never `-0`.
 fn num(v: f64) -> String {
     let t = format!("{v:.3}");
@@ -110,6 +133,8 @@ pub struct Canvas {
     face: Option<(Face, Font<'static>)>,
     /// The glyphs the page uses of that face, with the character each one stands for.
     used: BTreeMap<u16, char>,
+    /// The layers of the page that a viewer can switch off, in the order they were first opened.
+    layers: Vec<String>,
 }
 
 impl Canvas {
@@ -122,6 +147,7 @@ impl Canvas {
             ops: String::new(),
             face: None,
             used: BTreeMap::new(),
+            layers: Vec::new(),
         }
     }
 
@@ -178,6 +204,24 @@ impl Canvas {
     pub fn dash_pattern(&mut self, pattern: &[f64]) {
         let lengths: Vec<String> = pattern.iter().map(|v| num(v * self.factor)).collect();
         let _ = writeln!(self.ops, "[{}] 0 d", lengths.join(" "));
+    }
+
+    /// Starts what is drawn on the layer `name` (an optional content group of the file, which a
+    /// viewer lists and can hide). It lasts until [`Canvas::end_layer`].
+    pub fn begin_layer(&mut self, name: &str) {
+        let k = match self.layers.iter().position(|l| l == name) {
+            Some(k) => k,
+            None => {
+                self.layers.push(name.to_owned());
+                self.layers.len() - 1
+            }
+        };
+        let _ = writeln!(self.ops, "/OC /L{k} BDC");
+    }
+
+    /// Ends what [`Canvas::begin_layer`] started.
+    pub fn end_layer(&mut self) {
+        self.ops.push_str("EMC\n");
     }
 
     /// A straight line.
@@ -341,31 +385,40 @@ impl Canvas {
         ]
     }
 
-    /// The file: the page with what was drawn on it and the title of the document (ASCII only, anything else becomes a question mark).
+    /// The file: the page with what was drawn on it and the title of the document (written as
+    /// UTF-16 when it has a character outside printable ASCII, so the file stays ASCII).
     pub fn finish(&self, title: &str) -> Vec<u8> {
         let content = self.ops.as_bytes();
-        let mut title_text = String::from("(");
-        for c in title.chars() {
-            match c {
-                '(' | ')' | '\\' => {
-                    title_text.push('\\');
-                    title_text.push(c);
-                }
-                ' '..='~' => title_text.push(c),
-                _ => title_text.push('?'),
-            }
-        }
-        title_text.push(')');
+        let title_text = document_string(title);
         let fonts = if self.used.is_empty() {
             "/F1 5 0 R".to_owned()
         } else {
             "/F1 5 0 R /F2 7 0 R".to_owned()
         };
+        // the layers come after the font objects of the face
+        let first_layer = if self.used.is_empty() { 7 } else { 12 };
+        let layer_ids: Vec<String> = (0..self.layers.len())
+            .map(|k| format!("{} 0 R", first_layer + k))
+            .collect();
+        let (catalog, properties) = if layer_ids.is_empty() {
+            ("<< /Type /Catalog /Pages 2 0 R >>".to_owned(), String::new())
+        } else {
+            let all = layer_ids.join(" ");
+            let names: Vec<String> = layer_ids
+                .iter()
+                .enumerate()
+                .map(|(k, id)| format!("/L{k} {id}"))
+                .collect();
+            (
+                format!("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [{all}] /D << /Order [{all}] >> >> >>"),
+                format!(" /Properties << {} >>", names.join(" ")),
+            )
+        };
         let mut objects: Vec<Vec<u8>> = vec![
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            catalog.into_bytes(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << {fonts} >> >> /Contents 4 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << {fonts} >>{properties} >> /Contents 4 0 R >>",
                 num(self.px(self.width)),
                 num(self.py(0.0))
             )
@@ -385,7 +438,17 @@ impl Canvas {
                 objects.extend(self.cjk_objects(*face, font));
             }
         }
-        let mut out = b"%PDF-1.4\n".to_vec();
+        for name in &self.layers {
+            objects.push(
+                format!("<< /Type /OCG /Name {} >>", document_string(name)).into_bytes(),
+            );
+        }
+        // optional content needs version 1.5 of the format
+        let mut out = if self.layers.is_empty() {
+            b"%PDF-1.4\n".to_vec()
+        } else {
+            b"%PDF-1.5\n".to_vec()
+        };
         let mut offsets = Vec::new();
         for (i, body) in objects.iter().enumerate() {
             offsets.push(out.len());
@@ -424,7 +487,8 @@ fn rgb(hex: &str) -> (f64, f64, f64) {
 /// references points at every object: what a test needs to say that the file is well formed. `None` when the file is not one of ours.
 pub fn check(file: &[u8]) -> Option<(f64, f64, usize)> {
     let text = String::from_utf8(file.to_vec()).ok()?;
-    if !text.starts_with("%PDF-1.4\n") || !text.ends_with("%%EOF\n") {
+    let version = text.starts_with("%PDF-1.4\n") || text.starts_with("%PDF-1.5\n");
+    if !version || !text.ends_with("%%EOF\n") {
         return None;
     }
     let start = text.rfind("startxref\n")?;
