@@ -794,14 +794,41 @@ fn drawing_symbol(args: &[String]) -> Result<(String, bool), String> {
             "--kind",
             "--size",
             "--height",
+            "--contour",
+            "--tail",
+            "--lay",
+            "--allowance",
         ],
-        &["--other-side", "--all-around", "--field", "--overwrite"],
+        &[
+            "--other-side",
+            "--both-sides",
+            "--all-around",
+            "--field",
+            "--overwrite",
+        ],
     )?;
     let output = PathBuf::from(a.only_word("file to write")?);
     let h = match a.value("--height") {
         Some(t) => mm_of(t, &a)?,
         None => 2.5,
     };
+    let mut marks = symbols::Marks {
+        both: a.has("--both-sides"),
+        tail: a.value("--tail").unwrap_or("").to_owned(),
+        allowance: a.value("--allowance").unwrap_or("").to_owned(),
+        ..symbols::Marks::default()
+    };
+    if let Some(w) = a.value("--contour") {
+        marks.contour = Some(
+            symbols::Contour::parse(w)
+                .ok_or_else(|| format!("{w}: --contour is flush, convex or concave"))?,
+        );
+    }
+    if let Some(w) = a.value("--lay") {
+        marks.lay = Some(symbols::Lay::parse(w).ok_or_else(|| {
+            format!("{w}: --lay is parallel, perpendicular, crossed, multi, circular, radial or particulate")
+        })?);
+    }
     let mut sheet = symbols::blank();
     match (a.value("--roughness"), a.value("--weld")) {
         (Some(at), None) => {
@@ -810,10 +837,12 @@ fn drawing_symbol(args: &[String]) -> Result<(String, bool), String> {
                 Some(w) => symbols::Machining::parse(w)
                     .ok_or_else(|| format!("{w}: --machining is any, required or prohibited"))?,
             };
-            sheet.add_roughness_symbol(
+            marks.around = a.has("--all-around");
+            sheet.add_roughness_symbol_with(
                 point2(at, &a)?,
                 machining,
                 a.value("--text").unwrap_or("Ra 1.6"),
+                &marks,
                 h,
             )?;
         }
@@ -824,7 +853,7 @@ fn drawing_symbol(args: &[String]) -> Result<(String, bool), String> {
                     .ok_or_else(|| format!("{w}: --kind is fillet, square, v, u, bevel, j, spot, seam, plug or back"))?,
             };
             let start = point2(a.value("--from").ok_or("--weld needs --from X:Y")?, &a)?;
-            sheet.add_weld_symbol(
+            sheet.add_weld_symbol_with(
                 point2(tip, &a)?,
                 start,
                 kind,
@@ -832,6 +861,7 @@ fn drawing_symbol(args: &[String]) -> Result<(String, bool), String> {
                 a.value("--size").unwrap_or(""),
                 a.has("--all-around"),
                 a.has("--field"),
+                &marks,
                 h,
             )?;
         }

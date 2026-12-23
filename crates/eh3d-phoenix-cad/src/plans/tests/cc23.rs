@@ -378,6 +378,7 @@ fn note(n: u16, text: &str, anchor: NoteAnchor) -> Note {
         at: (150_000, 120_000),
         centre: false,
         symbol: None,
+        marks: crate::symbols::Marks::default(),
         layer: "NOTE".to_string(),
         extra: Vec::new(),
     }

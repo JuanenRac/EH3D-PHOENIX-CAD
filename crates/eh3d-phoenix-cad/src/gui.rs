@@ -3595,6 +3595,24 @@ impl App {
                             {
                                 ui.selectable_value(&mut form.machining, i, glyph);
                             }
+                            egui::ComboBox::from_id_salt("plans_lay")
+                                .selected_text(form.marks.lay.map_or("-", |l| l.name()))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut form.marks.lay, None, "-");
+                                    for l in crate::symbols::Lay::ALL {
+                                        ui.selectable_value(
+                                            &mut form.marks.lay,
+                                            Some(l),
+                                            l.name(),
+                                        );
+                                    }
+                                });
+                            ui.checkbox(&mut form.marks.around, "\u{25CE}");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut form.marks.allowance)
+                                    .hint_text(Msg::PlAllowance.tr(lang))
+                                    .desired_width(60.0),
+                            );
                             if ui.button(Msg::PlAddRoughness.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Roughness);
                             }
@@ -3612,6 +3630,24 @@ impl App {
                             ui.checkbox(&mut form.other_side, "\u{21C5}");
                             ui.checkbox(&mut form.all_around, "\u{25CB}");
                             ui.checkbox(&mut form.field, "\u{2691}");
+                            ui.checkbox(&mut form.marks.both, "\u{2195}");
+                            egui::ComboBox::from_id_salt("plans_contour")
+                                .selected_text(form.marks.contour.map_or("-", |c| c.name()))
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut form.marks.contour, None, "-");
+                                    for c in crate::symbols::Contour::ALL {
+                                        ui.selectable_value(
+                                            &mut form.marks.contour,
+                                            Some(c),
+                                            c.name(),
+                                        );
+                                    }
+                                });
+                            ui.add(
+                                egui::TextEdit::singleline(&mut form.marks.tail)
+                                    .hint_text(Msg::PlTail.tr(lang))
+                                    .desired_width(70.0),
+                            );
                             if ui.button(Msg::PlAddWeld.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Weld);
                             }

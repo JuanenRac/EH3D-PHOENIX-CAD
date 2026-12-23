@@ -63,7 +63,13 @@
 //! at <x um> <y um>
 //! centre 1                           (only when the note marks a centre)
 //! symbol roughness <any|required|prohibited>
-//! symbol weld <fillet|square|v|u> <arrow|other> <0|1 all round> <0|1 on site>
+//! symbol weld <fillet|square|v|u|bevel|j|spot|seam|plug|back> <arrow|other> <0|1 all round> <0|1 on site>
+//! both 1                             (of a weld: the sign on both sides)
+//! contour <flush|convex|concave>     (of a weld)
+//! tail <text>                        (of a weld)
+//! lay <parallel|perpendicular|crossed|multi|circular|radial|particulate>   (of a roughness)
+//! around 1                           (of a roughness: all round)
+//! allowance <text>                   (of a roughness)
 //!                                    (only when the note is a symbol; never with a centre)
 //! layer <NAME>
 //! ```
@@ -267,6 +273,8 @@ pub struct Note {
     pub centre: bool,
     /// The symbol it carries, when it is not a plain note (never with a centre mark).
     pub symbol: Option<SheetSymbol>,
+    /// The supplementary marks of the symbol (empty without one).
+    pub marks: crate::symbols::Marks,
     /// The layer it is drawn on.
     pub layer: String,
     /// The lines of a newer program that the record keeps.
@@ -1483,6 +1491,16 @@ impl Plan {
             if s.layer(&n.layer).is_none() {
                 return Err(bad(format!("the layer {} is not in the settings", n.layer)));
             }
+            let weld = matches!(n.symbol, Some(SheetSymbol::Weld { .. }));
+            let rough = matches!(n.symbol, Some(SheetSymbol::Roughness(_)));
+            if (n.marks.of_weld() && !weld) || (n.marks.of_roughness() && !rough) {
+                return Err(note("a mark of a symbol needs a symbol of its kind"));
+            }
+            for text in [&n.marks.tail, &n.marks.allowance] {
+                if !text.is_empty() && !valid_text(text, s.note.max_chars) {
+                    return Err(note("a text of a symbol is one line within the limit of a note"));
+                }
+            }
             if n.symbol.is_some() && n.centre {
                 return Err(note("a note has a centre mark or a symbol, not both"));
             }
@@ -1995,6 +2013,25 @@ impl Plan {
                     u8::from(all_around),
                     u8::from(field)
                 )),
+            }
+            let marks = &n.marks;
+            if marks.both {
+                line("both 1".to_string());
+            }
+            if let Some(c) = marks.contour {
+                line(format!("contour {}", c.name()));
+            }
+            if !marks.tail.is_empty() {
+                line(format!("tail {}", marks.tail));
+            }
+            if let Some(l) = marks.lay {
+                line(format!("lay {}", l.name()));
+            }
+            if marks.around {
+                line("around 1".to_string());
+            }
+            if !marks.allowance.is_empty() {
+                line(format!("allowance {}", marks.allowance));
             }
             line(format!("layer {}", n.layer));
             for x in &n.extra {
@@ -2560,6 +2597,7 @@ impl Plan {
                         at: (0, 0),
                         centre: false,
                         symbol: None,
+                        marks: crate::symbols::Marks::default(),
                         layer: "NOTE".to_string(),
                         extra: Vec::new(),
                     });
@@ -2600,6 +2638,31 @@ impl Plan {
                         };
                     if let Some(n) = p.notes.last_mut() {
                         n.symbol = Some(sym);
+                    }
+                }
+                (Cur::Note, "both" | "around" | "contour" | "lay" | "tail" | "allowance") => {
+                    use crate::symbols::{Contour, Lay};
+                    let Some(n) = p.notes.last_mut() else {
+                        continue;
+                    };
+                    let what = || bad(format!("line {at}: {word} is not understood"));
+                    match word {
+                        "both" | "around" => {
+                            if rest != "1" {
+                                return Err(what());
+                            }
+                            if word == "both" {
+                                n.marks.both = true;
+                            } else {
+                                n.marks.around = true;
+                            }
+                        }
+                        "contour" => {
+                            n.marks.contour = Some(Contour::parse(rest).ok_or_else(what)?)
+                        }
+                        "lay" => n.marks.lay = Some(Lay::parse(rest).ok_or_else(what)?),
+                        "tail" => n.marks.tail = rest.to_string(),
+                        _ => n.marks.allowance = rest.to_string(),
                     }
                 }
                 (Cur::Note, "anchor") => {
