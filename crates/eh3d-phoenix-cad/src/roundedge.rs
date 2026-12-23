@@ -305,8 +305,8 @@ pub fn round_edge_any(
     ];
     let [_, t1_out, x, t2_out, _] = edge.wedge(contact, 0.5 * r);
     let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
-    // beyond the ends of the edge to take off, up to them to add
-    let beyond = if edge.concave { 0.0 } else { r };
+    // beyond the ends of the edge to take off, just short of them to add
+    let beyond = if edge.concave { -INTO * r } else { r };
     let bar = prism_over(&[c, t1_out, x, t2_out], axis, lo - beyond, hi + beyond);
     let cylinder = placed(
         polygon_prism(c, r, segments as usize, lo - 2.0 * r, hi + 2.0 * r),
@@ -342,7 +342,7 @@ pub fn chamfer_edge(
     let edge = Edge::find(solid, a, b, (0.25 * d).max(1.0e3))?;
     edge.fits(d, "distance")?;
     let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
-    let beyond = if edge.concave { 0.0 } else { d };
+    let beyond = if edge.concave { -INTO * d } else { d };
     let tool = prism_over(&edge.wedge(d, 0.5 * d), axis, lo - beyond, hi + beyond);
     let tool = sunk(&edge, tool, d);
     let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
