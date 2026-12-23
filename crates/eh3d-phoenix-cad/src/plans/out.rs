@@ -50,6 +50,15 @@ fn dash_of(scene: &Scene, t: LineType, width_um: i64) -> Option<(f64, f64, f64, 
     }
 }
 
+/// The lengths of the pattern of a type of line as a PDF takes them (none for a continuous line).
+fn pattern_of(scene: &Scene, t: LineType, width_um: i64) -> Vec<f64> {
+    match dash_of(scene, t, width_um) {
+        None => Vec::new(),
+        Some((a, b, c, _)) if c == 0.0 => vec![a, b],
+        Some((a, b, c, d)) => vec![a, b, c, d],
+    }
+}
+
 fn flip(h: i64, p: (i64, i64)) -> (i64, i64) {
     (p.0, h - p.1)
 }
@@ -240,6 +249,28 @@ fn aci(hex: &str) -> u32 {
         .map_or(7, |(n, _)| *n)
 }
 
+/// The pattern of a type of line for the table of a DXF file, in millimetres: a length drawn is
+/// positive and a gap negative. The table has one pattern for each type, so the thinnest line that
+/// uses the type gives its width.
+fn dxf_pattern(scene: &Scene, t: LineType) -> Vec<f64> {
+    let width = scene
+        .layers
+        .values()
+        .filter(|(_, _, line)| *line == t)
+        .map(|(_, w, _)| *w)
+        .min()
+        .unwrap_or(250);
+    match dash_of(scene, t, width) {
+        None => Vec::new(),
+        Some((a, b, c, _)) if c == 0.0 => vec![a, -b],
+        Some((a, b, c, d)) => vec![a, -b, c, -d],
+    }
+}
+
+fn dxf_mm(v: f64) -> String {
+    format!("{v:.4}")
+}
+
 /// The sheet as a DXF file (R12 text) in millimetres.
 pub fn to_dxf(scene: &Scene) -> String {
     let mut o = String::new();
@@ -254,39 +285,38 @@ pub fn to_dxf(scene: &Scene) -> String {
     put(70, "1");
     put(9, "$INSUNITS");
     put(70, "4");
+    // the sheet as the extents and the limits, so that a viewer opens the file on it
+    for (name, x, y) in [
+        ("$EXTMIN", 0, 0),
+        ("$EXTMAX", scene.width_um, scene.height_um),
+        ("$LIMMIN", 0, 0),
+        ("$LIMMAX", scene.width_um, scene.height_um),
+    ] {
+        put(9, name);
+        put(10, &mm3(x));
+        put(20, &mm3(y));
+    }
     put(0, "ENDSEC");
     put(0, "SECTION");
     put(2, "TABLES");
     put(0, "TABLE");
     put(2, "LTYPE");
     put(70, "3");
-    for (name, desc, items) in [
-        ("CONTINUOUS", "Solid line", Vec::new()),
-        ("DASHED", "Dashed line", vec!["3.0", "-1.5"]),
-        (
-            "DASHDOT",
-            "Dash dot line",
-            vec!["6.0", "-1.5", "0.0", "-1.5"],
-        ),
+    for (name, desc, kind) in [
+        ("CONTINUOUS", "Solid line", LineType::Continuous),
+        ("DASHED", "Dashed line", LineType::Dashed),
+        ("DASHDOT", "Dash dot line", LineType::DashDot),
     ] {
+        let items = dxf_pattern(scene, kind);
         put(0, "LTYPE");
         put(2, name);
         put(70, "0");
         put(3, desc);
         put(72, "65");
         put(73, &items.len().to_string());
-        put(
-            40,
-            if items.is_empty() {
-                "0.0"
-            } else if items.len() == 2 {
-                "4.5"
-            } else {
-                "9.0"
-            },
-        );
+        put(40, &dxf_mm(items.iter().map(|v| v.abs()).sum()));
         for i in items {
-            put(49, i);
+            put(49, &dxf_mm(i));
         }
     }
     put(0, "ENDTAB");
@@ -395,7 +425,7 @@ pub fn to_pdf(scene: &Scene, title: &str) -> Vec<u8> {
         c.stroke(&hex_unit(color));
         c.fill(&hex_unit(color));
         c.width(*width as f64 / 1000.0);
-        c.dash(dash_of(scene, *line, *width).map(|(a, b, _, _)| (a, b)));
+        c.dash_pattern(&pattern_of(scene, *line, *width));
         for p in scene.prims.iter().filter(|p| &p.layer == name) {
             match &p.shape {
                 Shape::Line { a, b } => c.line(page(*a), page(*b)),
@@ -420,7 +450,7 @@ pub fn to_pdf(scene: &Scene, title: &str) -> Vec<u8> {
                         },
                         *turn,
                     );
-                    c.dash(dash_of(scene, *line, *width).map(|(a, b, _, _)| (a, b)));
+                    c.dash_pattern(&pattern_of(scene, *line, *width));
                 }
             }
         }
