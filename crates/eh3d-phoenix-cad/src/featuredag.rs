@@ -1602,6 +1602,8 @@ fn compute(
                     pitch_mm: mm(length("pitch")?),
                     length_mm: mm(length("length")?),
                     segments: 32,
+                    starts: 1,
+                    left: false,
                 })
                 .map_err(CadError::FeatureFailed)?;
                 let from = nm_f(vector(["x", "y", "z"])?);

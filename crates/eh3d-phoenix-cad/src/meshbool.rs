@@ -11,8 +11,10 @@
 //!
 //! 1. the second solid is moved by a fraction of a nanometre (the same fraction every time), so
 //!    that two surfaces that lie in one plane, which is what a box put against another one gives,
-//!    never touch exactly; the result is the true one to within that fraction, and two solids
-//!    that only touch stay two shells;
+//!    never touch exactly; the result is the true one to within that fraction. For a union of two
+//!    solids that touch along a face the second one is moved into the first across that face, so
+//!    that the two become one solid; solids that only touch along an edge or at a point stay two
+//!    shells;
 //! 2. every triangle is cut by the plane of each triangle of the other solid that crosses it, so
 //!    that no piece is crossed by the other surface;
 //! 3. every piece is inside or outside the other solid, told by rays from its centre along the
@@ -772,6 +774,61 @@ fn split_sides(points: &[P3], triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>,
     Ok(done)
 }
 
+/// Whether two triangles of one plane share some area: no side of either one has the other
+/// wholly beyond it.
+fn overlap_in_plane(a: &[P3; 3], b: &[P3; 3], normal: P3) -> bool {
+    for (t, other) in [(a, b), (b, a)] {
+        for k in 0..3 {
+            let side = cross(normal, sub(t[(k + 1) % 3], t[k]));
+            let len = length(side);
+            if len <= 0.0 {
+                return false;
+            }
+            let reach = |p: &P3| dot(sub(*p, t[k]), side) / len;
+            let span = |tri: &[P3; 3]| {
+                tri.iter()
+                    .map(reach)
+                    .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+            };
+            let ((a_lo, a_hi), (b_lo, b_hi)) = (span(t), span(other));
+            if b_hi <= a_lo + WELD_NM || a_hi <= b_lo + WELD_NM {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The move of the second solid of a union: along every axis across a face where the two solids
+/// touch it goes into the first one, so that they share a sliver and become one.
+fn union_shift(a: &[[P3; 3]], b: &[[P3; 3]]) -> P3 {
+    let mut shift = SHIFT_NM;
+    if a.is_empty() || b.is_empty() {
+        return shift;
+    }
+    let grid = BoxGrid::new(b);
+    for ta in a {
+        let Some(na) = unit_normal(ta) else { continue };
+        let (lo, hi) = bounds(ta);
+        for j in grid.near(lo, hi) {
+            let tb = &b[j as usize];
+            let Some(nb) = unit_normal(tb) else { continue };
+            if dot(na, nb) > -1.0 + 1.0e-9
+                || dot(sub(tb[0], ta[0]), na).abs() > WELD_NM
+                || !overlap_in_plane(ta, tb, na)
+            {
+                continue;
+            }
+            for k in 0..3 {
+                if nb[k].abs() > 1.0e-6 {
+                    shift[k] = -SHIFT_NM[k] * nb[k].signum();
+                }
+            }
+        }
+    }
+    shift
+}
+
 /// The union, the difference or the intersection of two closed solids of triangles.
 ///
 /// Both surfaces must be closed and turned outwards. The result has at most `max_triangles`
@@ -780,9 +837,15 @@ pub fn boolean(a: &Mesh, b: &Mesh, op: Op, max_triangles: usize) -> Result<Outco
     check_input(a, "first")?;
     check_input(b, "second")?;
     let ta = corners(a);
-    let tb: Vec<[P3; 3]> = corners(b)
+    let unmoved = corners(b);
+    let shift = if op == Op::Union {
+        union_shift(&ta, &unmoved)
+    } else {
+        SHIFT_NM
+    };
+    let tb: Vec<[P3; 3]> = unmoved
         .into_iter()
-        .map(|t| t.map(|p| add(p, SHIFT_NM)))
+        .map(|t| t.map(|p| add(p, shift)))
         .collect();
     let (of_a, of_b) = crossings(&ta, &tb);
     let in_b = Inside::new(&tb);

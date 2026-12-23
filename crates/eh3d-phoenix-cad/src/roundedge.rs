@@ -260,12 +260,13 @@ pub fn prism_over(points: &[[f64; 2]], axis: usize, k0: f64, k1: f64) -> Mesh {
 }
 
 /// Rounds the straight edge from `a` to `b` (millimetres) with a cylinder of `radius_mm` tangent to both faces, whatever angle the two flat faces make
-/// (from 20 to 160 degrees between them, on the material side; at 90 degrees it is [`round_edge`]).
+/// (from 20 to 160 degrees between them; a square convex edge is [`round_edge`]).
 ///
-/// The edge must run along an axis and both faces must be flat and parallel to it, the convex edge of the solid. The faces are found from the triangles that
-/// have a side on the edge: exactly two directions of their normals are accepted. The radius must fit in the faces (the points where the cylinder touches
-/// them must lie on them). The tool that takes the corner off is the kite from the centre of the cylinder out through both points of contact, made wider than
-/// the faces, less the cylinder; the result is the difference of the solid and the tool, closed or said not to be.
+/// The edge must run along an axis and both faces must be flat and parallel to it. A convex edge loses material; a concave one (the inner corner of an L)
+/// is filled. The faces are found from the triangles that have a side on the edge: exactly two directions of their normals are accepted. The radius must fit
+/// in the faces (the points where the cylinder touches them must lie on them). The tool is the kite from the centre of the cylinder out through both points
+/// of contact, made wider than the faces, less the cylinder; the result is the difference (convex) or the union (concave) of the solid and the tool, closed
+/// or said not to be.
 pub fn round_edge_any(
     solid: &Mesh,
     a: P3,
@@ -274,139 +275,39 @@ pub fn round_edge_any(
     segments: u32,
     max_triangles: usize,
 ) -> Result<Rounded, String> {
-    let differs: Vec<usize> = (0..3).filter(|&k| (a[k] - b[k]).abs() > 1.0e-6).collect();
-    let [axis] = differs.as_slice() else {
-        return Err("the edge must be a straight line along x, y or z".to_owned());
-    };
-    let axis = *axis;
-    let (iu, iv) = across(axis);
-    let (lo, hi) = (a[axis].min(b[axis]) * NM, a[axis].max(b[axis]) * NM);
-    let e = [a[iu] * NM, a[iv] * NM];
-    let r = radius_mm * NM;
-    // the faces: the triangles with two corners on the line of the edge, and the directions of their normals
-    let near = |p: P3| (p[iu] - e[0]).hypot(p[iv] - e[1]) < 1.0e3;
-    let mut normals: Vec<[f64; 2]> = Vec::new();
-    for t in &solid.triangles {
-        let c = solid.corners(t);
-        let on = c.iter().filter(|p| near(**p)).count();
-        if on < 2
-            || c.iter()
-                .all(|p| p[axis] < lo - 1.0e3 || p[axis] > hi + 1.0e3)
-        {
-            continue;
-        }
-        let n = solid.normal(t);
-        let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if len < 1.0e-12 || (n[axis] / len).abs() > 1.0e-6 {
-            continue;
-        }
-        let dir = [n[iu] / len, n[iv] / len];
-        let k = match normals
-            .iter()
-            .position(|m| (m[0] - dir[0]).abs() < 1.0e-6 && (m[1] - dir[1]).abs() < 1.0e-6)
-        {
-            Some(k) => k,
-            None => {
-                normals.push(dir);
-                normals.len() - 1
-            }
-        };
-        let _ = k;
+    if !SEGMENTS.contains(&segments) {
+        return Err(format!(
+            "the segments are from {} to {}",
+            SEGMENTS.start(),
+            SEGMENTS.end()
+        ));
     }
-    let [n1, n2] = normals.as_slice() else {
-        return Err(NOT_SQUARE.to_owned());
-    };
-    let (n1, n2) = (*n1, *n2);
-    let dotn = n1[0] * n2[0] + n1[1] * n2[1];
+    if !(radius_mm.is_finite() && radius_mm > 0.0 && radius_mm < 10_000.0) {
+        return Err("the radius must be above zero and under 10 m".to_owned());
+    }
+    let r = radius_mm * NM;
+    let edge = Edge::find(solid, a, b, (0.25 * r).max(1.0e3))?;
     // two faces on planes across two axes, square to each other: the corner of a box
     let on_axis = |n: [f64; 2]| n[0].abs() < 1.0e-9 || n[1].abs() < 1.0e-9;
-    if on_axis(n1) && on_axis(n2) && dotn.abs() < 1.0e-9 {
+    let dotn = edge.n1[0] * edge.n2[0] + edge.n1[1] * edge.n2[1];
+    if !edge.concave && on_axis(edge.n1) && on_axis(edge.n2) && dotn.abs() < 1.0e-9 {
         return round_edge(solid, a, b, radius_mm, segments, max_triangles);
     }
-    let sum = [n1[0] + n2[0], n1[1] + n2[1]];
-    let sum_len = sum[0].hypot(sum[1]);
-    if sum_len < 1.0e-6 || (n1[0] * n2[1] - n1[1] * n2[0]).abs() < 1.0e-6 {
-        return Err("the two faces of the edge are parallel".to_owned());
-    }
-    let bis = [sum[0] / sum_len, sum[1] / sum_len];
-    // convex: the material lies on the inner side of the bisector and not on the outer one
-    let eps = (0.25 * r).max(1.0e3);
-    let mid = (lo + hi) / 2.0;
-    let probe = |s: f64| {
-        let mut p = [0.0; 3];
-        p[iu] = e[0] + s * eps * bis[0];
-        p[iv] = e[1] + s * eps * bis[1];
-        p[axis] = mid;
-        p
-    };
-    let inside = meshbool::contains_each(solid, &[probe(-1.0), probe(1.0)]);
-    if inside != [true, false] {
-        return Err(NOT_SQUARE.to_owned());
-    }
-    // the angle of the material at the edge
-    let alpha = std::f64::consts::PI - dotn.clamp(-1.0, 1.0).acos();
-    let limits = 20.0f64.to_radians()..=160.0f64.to_radians();
-    if !limits.contains(&alpha) {
-        return Err("the faces of the edge make an angle outside 20 to 160 degrees".to_owned());
-    }
-    // the way along each face from the edge, into the solid
-    let along = |n: [f64; 2], other: [f64; 2]| {
-        let d = [-n[1], n[0]];
-        if d[0] * other[0] + d[1] * other[1] < 0.0 {
-            d
-        } else {
-            [-d[0], -d[1]]
-        }
-    };
-    let (d1, d2) = (along(n1, n2), along(n2, n1));
-    let contact = r / (alpha / 2.0).tan();
-    // the contact points must lie on the faces: some vertex of the faces reaches at least as far
-    let reach_of = |n: [f64; 2], d: [f64; 2]| -> f64 {
-        let mut best = 0.0f64;
-        for t in &solid.triangles {
-            let c = solid.corners(t);
-            if c.iter().filter(|p| near(**p)).count() < 2 {
-                continue;
-            }
-            let m = solid.normal(t);
-            let len = m.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if len < 1.0e-12 {
-                continue;
-            }
-            let dir = [m[iu] / len, m[iv] / len];
-            if (dir[0] - n[0]).abs() > 1.0e-6 || (dir[1] - n[1]).abs() > 1.0e-6 {
-                continue;
-            }
-            for p in c {
-                best = best.max((p[iu] - e[0]) * d[0] + (p[iv] - e[1]) * d[1]);
-            }
-        }
-        best
-    };
-    if reach_of(n1, d1) < contact || reach_of(n2, d2) < contact {
-        return Err("the radius does not fit in the faces of the edge".to_owned());
-    }
-    let centre_at = r / (alpha / 2.0).sin();
+    let contact = r / (edge.alpha / 2.0).tan();
+    edge.fits(contact, "radius")?;
+    let centre_at = r / (edge.alpha / 2.0).sin();
+    let (d1, d2) = (edge.d1, edge.d2);
     let inward = [d1[0] + d2[0], d1[1] + d2[1]];
     let il = inward[0].hypot(inward[1]);
     let c = [
-        e[0] + inward[0] / il * centre_at,
-        e[1] + inward[1] / il * centre_at,
+        edge.e[0] + inward[0] / il * centre_at,
+        edge.e[1] + inward[1] / il * centre_at,
     ];
-    let t1 = [e[0] + d1[0] * contact, e[1] + d1[1] * contact];
-    let t2 = [e[0] + d2[0] * contact, e[1] + d2[1] * contact];
-    let over = 0.5 * r;
-    let x = [
-        e[0] + over * sum[0] / (1.0 + dotn),
-        e[1] + over * sum[1] / (1.0 + dotn),
-    ];
-    let kite = [
-        c,
-        [t1[0] + over * n1[0], t1[1] + over * n1[1]],
-        x,
-        [t2[0] + over * n2[0], t2[1] + over * n2[1]],
-    ];
-    let bar = prism_over(&kite, axis, lo - r, hi + r);
+    let [_, t1_out, x, t2_out, _] = edge.wedge(contact, 0.5 * r);
+    let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
+    // beyond the ends of the edge to take off, up to them to add
+    let beyond = if edge.concave { 0.0 } else { r };
+    let bar = prism_over(&[c, t1_out, x, t2_out], axis, lo - beyond, hi + beyond);
     let cylinder = placed(
         polygon_prism(c, r, segments as usize, lo - 2.0 * r, hi + 2.0 * r),
         axis,
@@ -415,12 +316,211 @@ pub fn round_edge_any(
     if tool.mesh.triangles.is_empty() || !tool.closed {
         return Err("the tool that takes the corner off could not be made as a solid".to_owned());
     }
-    let out = meshbool::boolean(solid, &tool.mesh, Op::Difference, max_triangles)?;
+    let out = meshbool::boolean(solid, &tool.mesh, joined(edge.concave), max_triangles)?;
     Ok(Rounded {
         mesh: out.mesh,
         closed: out.closed,
         axis,
     })
+}
+
+/// Chamfers the straight edge from `a` to `b` (millimetres): a flat face joins the two faces of the
+/// edge, meeting each one `distance_mm` from it. The edge is found as by [`round_edge_any`]; a
+/// convex one loses material and a concave one is filled.
+pub fn chamfer_edge(
+    solid: &Mesh,
+    a: P3,
+    b: P3,
+    distance_mm: f64,
+    max_triangles: usize,
+) -> Result<Rounded, String> {
+    if !(distance_mm.is_finite() && distance_mm > 0.0 && distance_mm < 10_000.0) {
+        return Err("the distance must be above zero and under 10 m".to_owned());
+    }
+    let d = distance_mm * NM;
+    let edge = Edge::find(solid, a, b, (0.25 * d).max(1.0e3))?;
+    edge.fits(d, "distance")?;
+    let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
+    let beyond = if edge.concave { 0.0 } else { d };
+    let tool = prism_over(&edge.wedge(d, 0.5 * d), axis, lo - beyond, hi + beyond);
+    let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
+    Ok(Rounded {
+        mesh: out.mesh,
+        closed: out.closed,
+        axis,
+    })
+}
+
+/// A straight edge of a solid with its two flat faces, in the plane across the axis it runs along.
+struct Edge<'a> {
+    solid: &'a Mesh,
+    axis: usize,
+    lo: f64,
+    hi: f64,
+    /// Where the edge is.
+    e: [f64; 2],
+    /// The outward normals of the two faces.
+    n1: [f64; 2],
+    n2: [f64; 2],
+    /// The way along each face from the edge.
+    d1: [f64; 2],
+    d2: [f64; 2],
+    /// The angle between the two faces.
+    alpha: f64,
+    /// The faces turn inwards: the material is outside the angle between them.
+    concave: bool,
+}
+
+impl<'a> Edge<'a> {
+    fn find(solid: &'a Mesh, a: P3, b: P3, eps: f64) -> Result<Edge<'a>, String> {
+        let differs: Vec<usize> = (0..3).filter(|&k| (a[k] - b[k]).abs() > 1.0e-6).collect();
+        let [axis] = differs.as_slice() else {
+            return Err("the edge must be a straight line along x, y or z".to_owned());
+        };
+        let axis = *axis;
+        let (iu, iv) = across(axis);
+        let (lo, hi) = (a[axis].min(b[axis]) * NM, a[axis].max(b[axis]) * NM);
+        let e = [a[iu] * NM, a[iv] * NM];
+        // the faces: the triangles with two corners on the line of the edge, the directions of
+        // their normals and the way into each face from the edge
+        let near = |p: P3| (p[iu] - e[0]).hypot(p[iv] - e[1]) < 1.0e3;
+        let mut faces: Vec<([f64; 2], [f64; 2])> = Vec::new();
+        for t in &solid.triangles {
+            let c = solid.corners(t);
+            let on = c.iter().filter(|p| near(**p)).count();
+            if on < 2
+                || c.iter()
+                    .all(|p| p[axis] < lo - 1.0e3 || p[axis] > hi + 1.0e3)
+            {
+                continue;
+            }
+            let n = solid.normal(t);
+            let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if len < 1.0e-12 || (n[axis] / len).abs() > 1.0e-6 {
+                continue;
+            }
+            let dir = [n[iu] / len, n[iv] / len];
+            if faces
+                .iter()
+                .any(|(m, _)| (m[0] - dir[0]).abs() < 1.0e-6 && (m[1] - dir[1]).abs() < 1.0e-6)
+            {
+                continue;
+            }
+            let Some(third) = c.iter().find(|p| !near(**p)) else {
+                continue;
+            };
+            let way = [-dir[1], dir[0]];
+            let side = (third[iu] - e[0]) * way[0] + (third[iv] - e[1]) * way[1];
+            let d = if side >= 0.0 { way } else { [-way[0], -way[1]] };
+            faces.push((dir, d));
+        }
+        let [(n1, d1), (n2, d2)] = faces.as_slice() else {
+            return Err(NOT_SQUARE.to_owned());
+        };
+        let (n1, n2, d1, d2) = (*n1, *n2, *d1, *d2);
+        let sum = [n1[0] + n2[0], n1[1] + n2[1]];
+        let sum_len = sum[0].hypot(sum[1]);
+        if sum_len < 1.0e-6 || (n1[0] * n2[1] - n1[1] * n2[0]).abs() < 1.0e-6 {
+            return Err("the two faces of the edge are parallel".to_owned());
+        }
+        let bis = [sum[0] / sum_len, sum[1] / sum_len];
+        // the material lies on the inner side of the bisector of the normals and not on the outer
+        let mid = (lo + hi) / 2.0;
+        let probe = |s: f64| {
+            let mut p = [0.0; 3];
+            p[iu] = e[0] + s * eps * bis[0];
+            p[iv] = e[1] + s * eps * bis[1];
+            p[axis] = mid;
+            p
+        };
+        let inside = meshbool::contains_each(solid, &[probe(-1.0), probe(1.0)]);
+        if inside != [true, false] {
+            return Err(NOT_SQUARE.to_owned());
+        }
+        // the face of one runs away from the normal of the other at a convex edge
+        let concave = d1[0] * n2[0] + d1[1] * n2[1] > 0.0;
+        let dotn = n1[0] * n2[0] + n1[1] * n2[1];
+        let alpha = std::f64::consts::PI - dotn.clamp(-1.0, 1.0).acos();
+        let limits = 20.0f64.to_radians()..=160.0f64.to_radians();
+        if !limits.contains(&alpha) {
+            return Err("the faces of the edge make an angle outside 20 to 160 degrees".to_owned());
+        }
+        Ok(Edge {
+            solid,
+            axis,
+            lo,
+            hi,
+            e,
+            n1,
+            n2,
+            d1,
+            d2,
+            alpha,
+            concave,
+        })
+    }
+
+    /// Refuses a `what` that reaches beyond one of the two faces.
+    fn fits(&self, reach: f64, what: &str) -> Result<(), String> {
+        let (iu, iv) = across(self.axis);
+        let near = |p: P3| (p[iu] - self.e[0]).hypot(p[iv] - self.e[1]) < 1.0e3;
+        // some vertex of each face reaches at least as far
+        for (n, d) in [(self.n1, self.d1), (self.n2, self.d2)] {
+            let mut best = 0.0f64;
+            for t in &self.solid.triangles {
+                let c = self.solid.corners(t);
+                if c.iter().filter(|p| near(**p)).count() < 2 {
+                    continue;
+                }
+                let m = self.solid.normal(t);
+                let len = m.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if len < 1.0e-12 {
+                    continue;
+                }
+                let dir = [m[iu] / len, m[iv] / len];
+                if (dir[0] - n[0]).abs() > 1.0e-6 || (dir[1] - n[1]).abs() > 1.0e-6 {
+                    continue;
+                }
+                for p in c {
+                    best = best.max((p[iu] - self.e[0]) * d[0] + (p[iv] - self.e[1]) * d[1]);
+                }
+            }
+            if best < reach {
+                return Err(format!("the {what} does not fit in the faces of the edge"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The corners of the tool over the edge: the point of one face `reach` from the edge, the
+    /// same moved `over` away from the material side that stays, the corner beyond the edge, and
+    /// the two of the other face.
+    fn wedge(&self, reach: f64, over: f64) -> [[f64; 2]; 5] {
+        let (e, n1, n2) = (self.e, self.n1, self.n2);
+        let s = if self.concave { -over } else { over };
+        let dotn = n1[0] * n2[0] + n1[1] * n2[1];
+        let t1 = [e[0] + self.d1[0] * reach, e[1] + self.d1[1] * reach];
+        let t2 = [e[0] + self.d2[0] * reach, e[1] + self.d2[1] * reach];
+        [
+            t1,
+            [t1[0] + s * n1[0], t1[1] + s * n1[1]],
+            [
+                e[0] + s * (n1[0] + n2[0]) / (1.0 + dotn),
+                e[1] + s * (n1[1] + n2[1]) / (1.0 + dotn),
+            ],
+            [t2[0] + s * n2[0], t2[1] + s * n2[1]],
+            t2,
+        ]
+    }
+}
+
+/// What is done with the tool: taken off a convex edge, added to a concave one.
+fn joined(concave: bool) -> Op {
+    if concave {
+        Op::Union
+    } else {
+        Op::Difference
+    }
 }
 
 /// The text of the refusal when a circle is not the convex rim of a flat face and a cylinder.
@@ -489,6 +589,54 @@ pub fn round_rim(
     segments: u32,
     max_triangles: usize,
 ) -> Result<Rounded, String> {
+    let steps = ((segments / 4).max(4)) as usize;
+    rim(
+        solid,
+        centre,
+        axis,
+        circle_mm,
+        radius_mm,
+        segments,
+        steps,
+        max_triangles,
+    )
+}
+
+/// Chamfers the circular edge of [`round_rim`]: the two faces are joined by a cone that meets each
+/// one `distance_mm` from the edge. Convex rims lose material and concave ones gain it.
+pub fn chamfer_rim(
+    solid: &Mesh,
+    centre: P3,
+    axis: usize,
+    circle_mm: f64,
+    distance_mm: f64,
+    segments: u32,
+    max_triangles: usize,
+) -> Result<Rounded, String> {
+    rim(
+        solid,
+        centre,
+        axis,
+        circle_mm,
+        distance_mm,
+        segments,
+        1,
+        max_triangles,
+    )
+}
+
+/// The rim with `steps` flat pieces across it (one is a chamfer).
+#[allow(clippy::too_many_arguments)]
+fn rim(
+    solid: &Mesh,
+    centre: P3,
+    axis: usize,
+    circle_mm: f64,
+    radius_mm: f64,
+    segments: u32,
+    steps: usize,
+    max_triangles: usize,
+) -> Result<Rounded, String> {
     if axis > 2 {
         return Err("the axis is 0 for x, 1 for y or 2 for z".to_owned());
     }
@@ -512,7 +660,9 @@ pub fn round_rim(
     let (big, r) = (circle_mm * NM, radius_mm * NM);
     let eps = (0.25 * r).max(1.0e3);
     let signs = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
-    let mut found: Option<(f64, f64)> = None;
+    // the quarter of the profile that is alone: the material of a convex rim, the empty one of a
+    // concave one
+    let mut found: Option<((f64, f64), bool)> = None;
     for angle in [
         0.3,
         0.3 + std::f64::consts::FRAC_PI_2,
@@ -531,17 +681,20 @@ pub fn round_rim(
             })
             .collect();
         let inside = meshbool::contains_each(solid, &probes);
-        if inside.iter().filter(|&&x| x).count() != 1 {
-            return Err(NOT_RIM.to_owned());
-        }
-        let here = signs[inside.iter().position(|&x| x).unwrap_or(0)];
+        let concave = match inside.iter().filter(|&&x| x).count() {
+            1 => false,
+            3 => true,
+            _ => return Err(NOT_RIM.to_owned()),
+        };
+        let at = inside.iter().position(|&x| x != concave).unwrap_or(0);
+        let here = (signs[at], concave);
         match found {
             None => found = Some(here),
             Some(first) if first != here => return Err(NOT_RIM.to_owned()),
             Some(_) => {}
         }
     }
-    let (sr, sh) = found.unwrap_or((1.0, 1.0));
+    let ((sr, sh), concave) = found.unwrap_or(((1.0, 1.0), false));
     if sr < 0.0 && r >= big {
         return Err("the radius of the fillet must be smaller than the circle".to_owned());
     }
@@ -552,7 +705,6 @@ pub fn round_rim(
     let centre_at = [big + sr * r, h0 + sh * r];
     let first = [0.0, -sh];
     let last = [-sr, 0.0];
-    let steps = ((segments / 4).max(4)) as usize;
     let mut polygon: Vec<[f64; 2]> = vec![
         [big - sr * over, h0 - sh * over],
         [big + sr * r, h0 - sh * over],
@@ -573,7 +725,7 @@ pub fn round_rim(
     if tool.triangles.len() > max_triangles || !meshbool::is_closed(&tool.triangles) {
         return Err("the tool that takes the corner off could not be made as a solid".to_owned());
     }
-    let out = meshbool::boolean(solid, &tool, Op::Difference, max_triangles)?;
+    let out = meshbool::boolean(solid, &tool, joined(concave), max_triangles)?;
     Ok(Rounded {
         mesh: out.mesh,
         closed: out.closed,
@@ -813,5 +965,83 @@ mod tests {
         let a = round_rim(&solid, [0.0, 0.0, 12.0], 2, 10.0, 1.5, 64, 800_000).unwrap();
         let b = round_rim(&solid, [0.0, 0.0, 12.0], 2, 10.0, 1.5, 64, 800_000).unwrap();
         assert_eq!(a.mesh, b.mesh);
+    }
+
+    /// An L: a box of 20 by 20 by 10 mm less the quarter beyond 10 mm in x and in y.
+    fn corner_piece() -> Mesh {
+        let big = placed(cuboid([0.0; 3], [20.0 * NM, 20.0 * NM, 10.0 * NM]), 2);
+        let cut = placed(
+            cuboid(
+                [10.0 * NM, 10.0 * NM, -NM],
+                [25.0 * NM, 25.0 * NM, 11.0 * NM],
+            ),
+            2,
+        );
+        meshbool::boolean(&big, &cut, Op::Difference, 400_000)
+            .unwrap()
+            .mesh
+    }
+
+    #[test]
+    fn a_square_edge_is_chamfered() {
+        let c = cube(10.0);
+        let r = chamfer_edge(&c, [10.0, 10.0, 0.0], [10.0, 10.0, 10.0], 2.0, 400_000).unwrap();
+        assert!(r.closed);
+        assert!((mm3(&r.mesh) - 980.0).abs() < 1.0e-3, "{}", mm3(&r.mesh));
+        assert!(chamfer_edge(&c, [10.0, 10.0, 0.0], [10.0, 10.0, 10.0], 12.0, 400_000).is_err());
+        assert!(chamfer_edge(&c, [10.0, 10.0, 0.0], [10.0, 10.0, 10.0], 0.0, 400_000).is_err());
+    }
+
+    #[test]
+    fn an_inner_corner_is_rounded_by_filling_it() {
+        let l = corner_piece();
+        let before = mm3(&l);
+        let (a, b) = ([10.0, 10.0, 0.0], [10.0, 10.0, 10.0]);
+        let r = round_edge_any(&l, a, b, 3.0, 128, 400_000).unwrap();
+        assert!(r.closed);
+        let added = mm3(&r.mesh) - before;
+        assert!((added - taken(3.0, 10.0)).abs() < 0.1, "{added}");
+        let c = chamfer_edge(&l, a, b, 3.0, 400_000).unwrap();
+        assert!(c.closed);
+        assert!((mm3(&c.mesh) - before - 45.0).abs() < 1.0e-2);
+    }
+
+    /// A disc of radius 10 and height 4 with a boss of radius 4 up to height 10.
+    fn boss() -> Mesh {
+        let disc = placed(polygon_prism([0.0, 0.0], 10.0 * NM, 96, 0.0, 4.0 * NM), 2);
+        let pin = revolved(
+            &[
+                [1.0e3, 3.0 * NM],
+                [4.0 * NM, 3.0 * NM],
+                [4.0 * NM, 10.0 * NM],
+                [1.0e3, 10.0 * NM],
+            ],
+            0.0,
+            0.0,
+            96,
+            0.37,
+        );
+        meshbool::boolean(&disc, &placed(pin, 2), Op::Union, 400_000)
+            .unwrap()
+            .mesh
+    }
+
+    #[test]
+    fn the_root_of_a_boss_is_filled_with_a_fillet_and_with_a_chamfer() {
+        let solid = boss();
+        let before = mm3(&solid);
+        let fillet = round_rim(&solid, [0.0, 0.0, 4.0], 2, 4.0, 1.0, 96, 400_000).unwrap();
+        assert!(fillet.closed);
+        let ring = 2.0 * std::f64::consts::PI * 4.22;
+        let added = mm3(&fillet.mesh) - before;
+        assert!(
+            (added - (1.0 - std::f64::consts::PI / 4.0) * ring).abs() < 0.3,
+            "{added}"
+        );
+        let flat = chamfer_rim(&solid, [0.0, 0.0, 4.0], 2, 4.0, 1.0, 96, 400_000).unwrap();
+        assert!(flat.closed);
+        let added = mm3(&flat.mesh) - before;
+        // half a square millimetre round a circle a third of a millimetre out from the boss
+        assert!((added - 0.5 * 2.0 * std::f64::consts::PI * (4.0 + 1.0 / 3.0)).abs() < 0.3);
     }
 }

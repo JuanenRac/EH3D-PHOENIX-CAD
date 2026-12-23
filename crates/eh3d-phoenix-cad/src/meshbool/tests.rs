@@ -256,3 +256,60 @@ fn the_same_inputs_give_the_same_bytes() {
     let second = run(&a, &pin, Op::Difference);
     assert_eq!(first, second);
 }
+
+/// How many pieces that share no point the surface has.
+fn shells(m: &Mesh) -> usize {
+    let mut root: Vec<usize> = (0..m.vertices.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    for t in &m.triangles {
+        let a = find(&mut root, t[0] as usize);
+        for &v in &t[1..] {
+            let b = find(&mut root, v as usize);
+            root[b] = a;
+        }
+    }
+    let mut seen: Vec<usize> = m
+        .triangles
+        .iter()
+        .map(|t| find(&mut root, t[0] as usize))
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    seen.len()
+}
+
+#[test]
+fn a_union_joins_two_boxes_that_touch_along_a_face_on_any_side() {
+    let a = cuboid([0.0; 3], [10.0; 3]);
+    for (lo, hi) in [
+        ([10.0, 0.0, 0.0], [20.0, 10.0, 10.0]),
+        ([-10.0, 0.0, 0.0], [0.0, 10.0, 10.0]),
+        ([0.0, 10.0, 0.0], [10.0, 20.0, 10.0]),
+        ([0.0, -10.0, 0.0], [10.0, 0.0, 10.0]),
+        ([0.0, 0.0, 10.0], [10.0, 10.0, 20.0]),
+        ([0.0, 0.0, -10.0], [10.0, 10.0, 0.0]),
+        // a smaller face on a larger one
+        ([2.0, 3.0, 10.0], [6.0, 7.0, 14.0]),
+    ] {
+        let b = cuboid(lo, hi);
+        let u = run(&a, &b, Op::Union);
+        assert!(u.closed, "{lo:?}");
+        assert_eq!(shells(&u.mesh), 1, "{lo:?}");
+        near(mm3(&u.mesh), mm3(&a) + mm3(&b));
+    }
+}
+
+#[test]
+fn a_union_keeps_apart_what_only_touches_along_an_edge() {
+    let a = cuboid([0.0; 3], [10.0; 3]);
+    let edge = cuboid([10.0, 10.0, 0.0], [20.0, 20.0, 10.0]);
+    let u = run(&a, &edge, Op::Union);
+    assert!(u.closed);
+    near(mm3(&u.mesh), 2000.0);
+}

@@ -169,7 +169,7 @@ fn round_rim(args: &[String]) -> Result<(String, bool), String> {
             "--max-triangles",
             "--schema",
         ],
-        &["--ascii", "--overwrite"],
+        &["--ascii", "--overwrite", "--chamfer"],
     )?;
     let [input, output] = a.words.as_slice() else {
         return Err("mesh-round-rim needs the file to read and the file to write".to_owned());
@@ -211,12 +211,23 @@ fn round_rim(args: &[String]) -> Result<(String, bool), String> {
     let mut done = 0;
     let mut first_error = None;
     let mut ok = true;
+    let chamfer = a.has("--chamfer");
     for body in &bodies {
-        match roundedge::round_rim(&body.mesh, centre, axis, circle, radius, segments, max) {
+        let made = if chamfer {
+            roundedge::chamfer_rim(&body.mesh, centre, axis, circle, radius, segments, max)
+        } else {
+            roundedge::round_rim(&body.mesh, centre, axis, circle, radius, segments, max)
+        };
+        match made {
             Ok(r) => {
                 done += 1;
                 text.push_str(&fill(
-                    Msg::MeshRoundDone.tr(a.lang),
+                    if chamfer {
+                        Msg::MeshChamferDone
+                    } else {
+                        Msg::MeshRoundDone
+                    }
+                    .tr(a.lang),
                     &[
                         &body.name,
                         &format!("{:.6}", r.mesh.volume_nm3() / 1.0e18),
@@ -346,7 +357,7 @@ fn round(args: &[String]) -> Result<(String, bool), String> {
             "--max-triangles",
             "--schema",
         ],
-        &["--ascii", "--overwrite"],
+        &["--ascii", "--overwrite", "--chamfer"],
     )?;
     let [input, output] = a.words.as_slice() else {
         return Err("mesh-round needs the file to read and the file to write".to_owned());
@@ -376,12 +387,23 @@ fn round(args: &[String]) -> Result<(String, bool), String> {
     let mut done = 0;
     let mut first_error = None;
     let mut ok = true;
+    let chamfer = a.has("--chamfer");
     for body in &bodies {
-        match roundedge::round_edge_any(&body.mesh, mm(p), mm(q), radius, segments, max) {
+        let made = if chamfer {
+            roundedge::chamfer_edge(&body.mesh, mm(p), mm(q), radius, max)
+        } else {
+            roundedge::round_edge_any(&body.mesh, mm(p), mm(q), radius, segments, max)
+        };
+        match made {
             Ok(r) => {
                 done += 1;
                 text.push_str(&fill(
-                    Msg::MeshRoundDone.tr(a.lang),
+                    if chamfer {
+                        Msg::MeshChamferDone
+                    } else {
+                        Msg::MeshRoundDone
+                    }
+                    .tr(a.lang),
                     &[
                         &body.name,
                         &format!("{:.6}", r.mesh.volume_nm3() / 1.0e18),
@@ -430,9 +452,10 @@ fn thread_rod(args: &[String]) -> Result<(String, bool), String> {
             "--pitch",
             "--length",
             "--segments",
+            "--starts",
             "--schema",
         ],
-        &["--ascii", "--overwrite"],
+        &["--ascii", "--overwrite", "--left"],
     )?;
     let output = PathBuf::from(a.only_word("file to write")?);
     let get = |flag: &str| -> Result<f64, String> {
@@ -448,11 +471,19 @@ fn thread_rod(args: &[String]) -> Result<(String, bool), String> {
             .parse::<u32>()
             .map_err(|_| format!("{t}: --segments must be a whole number"))?,
     };
+    let starts = match a.value("--starts") {
+        None => 1,
+        Some(t) => t
+            .parse::<u32>()
+            .map_err(|_| format!("{t}: --starts must be a whole number"))?,
+    };
     let rod = thread::rod(&thread::Spec {
         diameter_mm: get("--diameter")?,
         pitch_mm: get("--pitch")?,
         length_mm: get("--length")?,
         segments,
+        starts,
+        left: a.has("--left"),
     })?;
     let (_, ui) = load_settings(a.value("--config"))?;
     let mut text = fill(

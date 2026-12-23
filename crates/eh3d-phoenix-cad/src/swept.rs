@@ -86,7 +86,7 @@ impl SweptBody {
         limits: &ProfileLimits,
     ) -> Result<SweptBody, CadError> {
         let profile = Profile::from_sketch(find(sketches, &spec.profile)?, limits)?;
-        let path = sweep::path_of(find(sketches, &spec.path)?)?;
+        let path = sweep::path_of(find(sketches, &spec.path)?, limits.chord_nm)?;
         sweep::sweep(&profile, &path)?;
         let surface = sweep::mesh(&profile, &path, BOX_SIDES, BOX_TRIANGLES)?;
         let (lo, hi) = surface
