@@ -137,6 +137,8 @@ pub enum TolDisplay {
     Deviation,
     /// Both.
     Both,
+    /// The two limits of the size (`25.021/25.000`) in place of the nominal value.
+    Limits,
 }
 
 /// The hatching of one material: the angle from the first axis of the view and the distance
@@ -580,7 +582,8 @@ impl SheetSettings {
                 "class" => TolDisplay::Class,
                 "deviation" => TolDisplay::Deviation,
                 "both" => TolDisplay::Both,
-                _ => return Err(bad("sheet.dim.tol_style is class, deviation or both".into())),
+                "limits" => TolDisplay::Limits,
+                _ => return Err(bad("sheet.dim.tol_style is class, deviation, both or limits".into())),
             },
             tol_decimals: count(c, "sheet.dim.tol_decimals", 0, 6)?,
         };
