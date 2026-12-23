@@ -54,7 +54,7 @@ fn dash_of(scene: &Scene, t: LineType, width_um: i64) -> Option<(f64, f64, f64, 
 fn pattern_of(scene: &Scene, t: LineType, width_um: i64) -> Vec<f64> {
     match dash_of(scene, t, width_um) {
         None => Vec::new(),
-        Some((a, b, c, _)) if c == 0.0 => vec![a, b],
+        Some((a, b, 0.0, _)) => vec![a, b],
         Some((a, b, c, d)) => vec![a, b, c, d],
     }
 }
@@ -262,7 +262,7 @@ fn dxf_pattern(scene: &Scene, t: LineType) -> Vec<f64> {
         .unwrap_or(250);
     match dash_of(scene, t, width) {
         None => Vec::new(),
-        Some((a, b, c, _)) if c == 0.0 => vec![a, -b],
+        Some((a, b, 0.0, _)) => vec![a, -b],
         Some((a, b, c, d)) => vec![a, -b, c, -d],
     }
 }
