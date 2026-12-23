@@ -361,7 +361,7 @@ pub struct PlanForm {
     pub along_u: bool,
     /// The kind of roughness symbol: 0 any process, 1 removal required, 2 removal prohibited.
     pub machining: usize,
-    /// The sign of a weld: 0 fillet, 1 square, 2 V, 3 U.
+    /// The sign of a weld, its place in [`crate::symbols::Weld::ALL`].
     pub weld: usize,
     /// Whether the sign of the weld is on the other side of the reference line.
     pub other_side: bool,
@@ -447,7 +447,7 @@ impl PlanForm {
             }
             FormAction::Weld => {
                 use crate::symbols::Weld;
-                let kind = [Weld::Fillet, Weld::Square, Weld::V, Weld::U]
+                let kind = Weld::ALL
                     .get(self.weld)
                     .copied()
                     .unwrap_or(Weld::Fillet);

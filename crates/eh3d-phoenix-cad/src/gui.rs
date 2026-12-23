@@ -3598,9 +3598,17 @@ impl App {
                             if ui.button(Msg::PlAddRoughness.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Roughness);
                             }
-                            for (i, glyph) in ["\u{25E3}", "||", "V", "U"].into_iter().enumerate() {
-                                ui.selectable_value(&mut form.weld, i, glyph);
-                            }
+                            egui::ComboBox::from_id_salt("plans_weld")
+                                .selected_text(
+                                    crate::symbols::Weld::ALL
+                                        .get(form.weld)
+                                        .map_or("-", |w| w.name()),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for (i, w) in crate::symbols::Weld::ALL.iter().enumerate() {
+                                        ui.selectable_value(&mut form.weld, i, w.name());
+                                    }
+                                });
                             ui.checkbox(&mut form.other_side, "\u{21C5}");
                             ui.checkbox(&mut form.all_around, "\u{25CB}");
                             ui.checkbox(&mut form.field, "\u{2691}");

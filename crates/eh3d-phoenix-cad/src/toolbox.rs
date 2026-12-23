@@ -3101,7 +3101,9 @@ pub const COMMANDS: &[Command] = &[
             arg(
                 "--kind",
                 KINDW,
-                Kind::Choice(&["", "fillet", "square", "v", "u"])
+                Kind::Choice(&[
+                    "", "fillet", "square", "v", "u", "bevel", "j", "spot", "seam", "plug", "back"
+                ])
             ),
             arg("--size", SIZEW, Kind::Text),
             arg("--other-side", OTHERSIDE, Kind::Flag(false)),
