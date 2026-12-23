@@ -2358,11 +2358,10 @@ fn tol_in_sheet() {
     assert!(ev.is_clean(), "{:?}", ev.issues);
     assert_eq!(ev.dims[0].texts, vec!["10.00 +0.015/0".to_string()]);
     assert!(has_text(&ev, "10.00 +0.015/0"));
-    // the table that ships is not checked, and the panel says so
-    assert!(ev.unverified_table);
+    // the table that ships is checked, so the panel has nothing to warn about
+    assert!(!ev.unverified_table);
     let lines = lines_of(&p, &ev, &s, Lang::En);
-    assert_eq!(lines.notes.len(), 1);
-    assert!(lines.notes[0].text.contains("not"), "{:?}", lines.notes);
+    assert!(lines.notes.is_empty(), "{:?}", lines.notes);
     // a class that cannot be worked out at that size makes the dimension a problem, not a drawing
     p.set_dim_tol(id(201), Some(Tol::Class("k8".into())), &s)
         .unwrap();

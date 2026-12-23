@@ -243,14 +243,29 @@ fn convert(args: &[String]) -> Result<(String, bool), String> {
 }
 
 /// `mesh-transform IN OUT [--scale F|FX:FY:FZ] [--rotate AXIS:DEGREES] [--about X:Y:Z]
-/// [--mirror AXIS[:POSITION]] [--move X:Y:Z]`, applied in this order.
+/// [--mirror AXIS[:POSITION]] [--move X:Y:Z] [--from-unit mm|cm|m|in] [--fit X:Y:Z] [--center-xy]
+/// [--on-bed]`; the unit is applied first, then the others in the order written, then the fit and
+/// the placing.
 fn transform(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
         &[
-            "--config", "--scale", "--rotate", "--about", "--mirror", "--move",
+            "--config",
+            "--scale",
+            "--rotate",
+            "--about",
+            "--mirror",
+            "--move",
+            "--fit",
+            "--from-unit",
         ],
-        &["--ascii", "--overwrite", "--colors"],
+        &[
+            "--ascii",
+            "--overwrite",
+            "--colors",
+            "--center-xy",
+            "--on-bed",
+        ],
     )?;
     let (input, output) = two_files(&a)?;
     check_colours(&a, &output)?;
@@ -263,10 +278,28 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
         && a.value("--rotate").is_none()
         && a.value("--mirror").is_none()
         && a.value("--move").is_none()
+        && !a.has("--center-xy")
+        && !a.has("--on-bed")
+        && a.value("--fit").is_none()
+        && a.value("--from-unit").is_none()
     {
-        return Err("give at least one of --scale, --rotate, --mirror and --move".to_owned());
+        return Err(
+            "give at least one of --from-unit, --scale, --rotate, --mirror, --move, --fit, --center-xy and --on-bed"
+                .to_owned(),
+        );
     }
+    let unit = match a.value("--from-unit") {
+        None => None,
+        Some("mm") => Some(1.0),
+        Some("cm") => Some(10.0),
+        Some("m") => Some(1000.0),
+        Some("in") => Some(25.4),
+        Some(other) => return Err(format!("{other}: --from-unit is mm, cm, m or in")),
+    };
     for Body { mesh, .. } in &mut bodies {
+        if let Some(f) = unit {
+            *mesh = meshops::scale(mesh, [f; 3], [0.0; 3])?;
+        }
         if let Some(t) = a.value("--scale") {
             let parts: Vec<f64> = t
                 .split(':')
@@ -301,8 +334,77 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
             *mesh = meshops::translate(mesh, point_nm(t, a.lang)?)?;
         }
     }
+    if let Some(t) = a.value("--fit") {
+        fit(&mut bodies, point_nm(t, a.lang)?)?;
+    }
+    if a.has("--center-xy") || a.has("--on-bed") {
+        place(&mut bodies, a.has("--center-xy"), a.has("--on-bed"))?;
+    }
     text.push_str(&write_out(&output, &bodies, &a, &ui, schema_of(&a)?)?);
     Ok((text, true))
+}
+
+/// Scales all the solids together by one factor, about the origin, so that the box round them is
+/// as large as fits in `size` (nanometres).
+fn fit(bodies: &mut [Body], size: P3) -> Result<(), String> {
+    if size.iter().any(|v| *v <= 0.0) {
+        return Err("--fit needs a size more than 0 along every axis".to_owned());
+    }
+    let mut ends: Option<(P3, P3)> = None;
+    for body in bodies.iter() {
+        if let Some((low, high)) = crate::meshprint::bounds(&body.mesh) {
+            let (lo, hi) = ends.get_or_insert((low, high));
+            for k in 0..3 {
+                lo[k] = lo[k].min(low[k]);
+                hi[k] = hi[k].max(high[k]);
+            }
+        }
+    }
+    let Some((low, high)) = ends else {
+        return Ok(());
+    };
+    let factor = (0..3)
+        .filter(|&k| high[k] > low[k])
+        .map(|k| size[k] / (high[k] - low[k]))
+        .fold(f64::INFINITY, f64::min);
+    if !factor.is_finite() {
+        return Err("the solids have no size to fit".to_owned());
+    }
+    for body in bodies {
+        body.mesh = meshops::scale(&body.mesh, [factor; 3], [0.0; 3])?;
+    }
+    Ok(())
+}
+
+/// Moves all the solids together: the middle of their box over the origin in x and y, and their
+/// lowest point on z = 0.
+fn place(bodies: &mut [Body], centre: bool, bed: bool) -> Result<(), String> {
+    let boxes: Vec<(P3, P3)> = bodies
+        .iter()
+        .filter_map(|b| crate::meshprint::bounds(&b.mesh))
+        .collect();
+    let Some(&first) = boxes.first() else {
+        return Ok(());
+    };
+    let (low, high) = boxes.iter().fold(first, |(mut lo, mut hi), b| {
+        for k in 0..3 {
+            lo[k] = lo[k].min(b.0[k]);
+            hi[k] = hi[k].max(b.1[k]);
+        }
+        (lo, hi)
+    });
+    let mut by = [0.0; 3];
+    if centre {
+        by[0] = (-(low[0] + high[0]) / 2.0).round();
+        by[1] = (-(low[1] + high[1]) / 2.0).round();
+    }
+    if bed {
+        by[2] = -low[2];
+    }
+    for body in bodies {
+        body.mesh = meshops::translate(&body.mesh, by)?;
+    }
+    Ok(())
 }
 
 /// `mesh-pattern IN OUT --linear COUNT --step X:Y:Z` or `--circular COUNT --axis A [--center X:Y:Z]
@@ -611,6 +713,82 @@ mod tests {
 
     fn s(p: &Path) -> String {
         p.to_string_lossy().into_owned()
+    }
+
+    fn size_of(path: &Path) -> [f64; 3] {
+        let read = interchange::read_file_checked(
+            &s(path),
+            &fs::read(path).unwrap(),
+            &ReadLimits::shipped(),
+        )
+        .unwrap();
+        let (low, high) = crate::meshprint::bounds(&read.bodies[0].mesh).unwrap();
+        [high[0] - low[0], high[1] - low[1], high[2] - low[2]]
+    }
+
+    #[test]
+    fn a_file_in_another_unit_is_brought_to_millimetres() {
+        let dir = folder();
+        let start = cube_file(&dir, "a.stl");
+        let out = dir.join("inch.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--from-unit", "in"]),
+        )
+        .unwrap();
+        for side in size_of(&out) {
+            assert!((side - 254.0e6).abs() < 100.0, "{side}");
+        }
+        assert!(run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--from-unit", "ft", "--overwrite"])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_solid_is_scaled_to_fit_a_size() {
+        let dir = folder();
+        let start = cube_file(&dir, "a.stl");
+        let out = dir.join("fit.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--fit", "100:40:60"]),
+        )
+        .unwrap();
+        assert_eq!(size_of(&out), [40.0e6; 3]);
+        assert!(run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--fit", "0:1:1", "--overwrite"])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_solid_is_centred_and_laid_on_the_bed() {
+        let dir = folder();
+        let start = cube_file(&dir, "a.stl");
+        let moved = dir.join("moved.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&moved), "--move", "7:-3:12"]),
+        )
+        .unwrap();
+        let placed = dir.join("placed.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&moved), &s(&placed), "--center-xy", "--on-bed"]),
+        )
+        .unwrap();
+        let read = interchange::read_file_checked(
+            &s(&placed),
+            &fs::read(&placed).unwrap(),
+            &ReadLimits::shipped(),
+        )
+        .unwrap();
+        let (low, high) = crate::meshprint::bounds(&read.bodies[0].mesh).unwrap();
+        assert_eq!(low, [-5.0e6, -5.0e6, 0.0]);
+        assert_eq!(high, [5.0e6, 5.0e6, 10.0e6]);
     }
 
     #[test]
@@ -944,7 +1122,7 @@ mod tests {
             text.contains("Fit H7/g6: clearance fit; clearance from 7 to 41 um"),
             "{text}"
         );
-        assert!(text.contains("not verified"));
+        assert!(!text.contains("not verified"), "{text}");
         let (text, _) = run("iso-fit", &args(&["25 mm", "H7/g6", "--csv"])).unwrap();
         assert!(
             text.ends_with("H7/g6,25,25000000,25021000,24980000,24993000,7000,41000,clearance\n"),
@@ -965,14 +1143,14 @@ mod tests {
     }
 
     #[test]
-    fn a_table_of_the_person_replaces_the_shipped_one_and_loses_the_warning() {
+    fn a_table_of_the_person_replaces_the_shipped_one_and_its_warning() {
         let dir = folder();
         let table = dir.join("t.cfg");
         let text = include_str!("../phoenix-cad-iso286.default.cfg")
-            .replace("verified = false", "verified = true");
+            .replace("verified = true", "verified = false");
         fs::write(&table, text).unwrap();
         let (out, _) = run("iso-fit", &args(&["25", "H7/g6", "--table", &s(&table)])).unwrap();
-        assert!(!out.contains("not verified"), "{out}");
+        assert!(out.contains("not verified"), "{out}");
         fs::write(&table, "verified = true\nwhat\n").unwrap();
         assert!(
             run("iso-fit", &args(&["25", "H7/g6", "--table", &s(&table)]))

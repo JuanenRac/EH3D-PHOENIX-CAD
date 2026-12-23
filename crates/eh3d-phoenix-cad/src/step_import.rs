@@ -109,6 +109,9 @@ impl StepLimits {
     }
 }
 
+/// The most corners one loop of a face may have: cutting a face into triangles takes the square of its corners, and the clock is looked at between faces only.
+const MAX_LOOP_CORNERS: usize = 20_000;
+
 /// The deepest nesting of lists in the arguments of an entity.
 const MAX_DEPTH: usize = 16;
 
@@ -730,10 +733,15 @@ impl Reader<'_> {
     fn loop_points(&self, id: usize) -> Result<Vec<P3>, String> {
         let e = self.entity(id)?;
         match e.name.as_str() {
-            "POLY_LOOP" => Self::references(&e.args, 1, id, "POLY_LOOP")?
-                .into_iter()
-                .map(|p| self.point_nm(p))
-                .collect(),
+            "POLY_LOOP" => {
+                let points = Self::references(&e.args, 1, id, "POLY_LOOP")?;
+                if points.len() > MAX_LOOP_CORNERS {
+                    return Err(format!(
+                        "#{id}: the loop has more than {MAX_LOOP_CORNERS} corners, the most a face may have"
+                    ));
+                }
+                points.into_iter().map(|p| self.point_nm(p)).collect()
+            }
             "EDGE_LOOP" => {
                 let oriented = Self::references(&e.args, 1, id, "EDGE_LOOP")?;
                 let mut corners: Vec<P3> = Vec::new();
@@ -761,6 +769,11 @@ impl Reader<'_> {
                     )?;
                     self.corners_left.set(left);
                     corners.append(&mut along);
+                    if corners.len() > MAX_LOOP_CORNERS {
+                        return Err(format!(
+                            "#{id}: the loop has more than {MAX_LOOP_CORNERS} corners, the most a face may have"
+                        ));
+                    }
                     last_end = Some(end);
                 }
                 if corners.first().copied() != last_end {

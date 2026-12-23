@@ -1365,7 +1365,7 @@ mod tests {
         assert!(csv.starts_with("name,sign,nominal_mm"), "{csv}");
         assert!(csv.contains("worst_min,,5.800000"), "{csv}");
         let (text, _) = run("tolerance-stack", &args(&["+25:H7", "-25:g6"])).unwrap();
-        assert!(text.contains("not verified"), "{text}");
+        assert!(!text.contains("not verified"), "{text}");
         let (es, _) = run("tolerance-stack", &args(&["+10:0.1", "--lang", "es"])).unwrap();
         assert!(es.contains("Holgura nominal"), "{es}");
         assert!(run("tolerance-stack", &args(&[])).is_err());
