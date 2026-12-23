@@ -821,7 +821,7 @@ fn drawing_symbol(args: &[String]) -> Result<(String, bool), String> {
             let kind = match a.value("--kind") {
                 None => symbols::Weld::Fillet,
                 Some(w) => symbols::Weld::parse(w)
-                    .ok_or_else(|| format!("{w}: --kind is fillet, square, v or u"))?,
+                    .ok_or_else(|| format!("{w}: --kind is fillet, square, v, u, bevel, j, spot, seam, plug or back"))?,
             };
             let start = point2(a.value("--from").ok_or("--weld needs --from X:Y")?, &a)?;
             sheet.add_weld_symbol(

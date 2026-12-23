@@ -2582,7 +2582,7 @@ impl Plan {
                             ),
                             ["weld", k, side, all, field] => SheetSymbol::Weld {
                                 kind: Weld::parse(k).filter(|w| w.name() == *k).ok_or_else(
-                                    || bad(format!("line {at}: fillet, square, v or u")),
+                                    || bad(format!("line {at}: fillet, square, v, u, bevel, j, spot, seam, plug or back")),
                                 )?,
                                 other_side: match *side {
                                     "arrow" => false,

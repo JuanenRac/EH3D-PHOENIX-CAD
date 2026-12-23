@@ -17,6 +17,7 @@
 //!
 //! * a roughness symbol stands on the surface line, at the point of its V, with the text over
 //!   the bar that runs from the long leg (`Ra 1.6`);
+//! * the signs of a weld are fillet, square, V, U, bevel, J, spot, seam, plug and backing run;
 //! * a weld symbol hangs from a reference line that starts at the end of an arrow line; the sign
 //!   is on the side of the arrow (under the reference line) or on the other side (over it), with
 //!   its size written beside it; a circle round the junction of the two lines means a weld all
@@ -70,9 +71,35 @@ pub enum Weld {
     V,
     /// A U groove: two short walls with a round bottom.
     U,
+    /// A bevel groove: one face square and the other slanted.
+    Bevel,
+    /// A J groove: one face square and the other rounded.
+    J,
+    /// A spot weld: a circle.
+    Spot,
+    /// A seam weld: a circle crossed by two strokes.
+    Seam,
+    /// A plug or slot weld: an open rectangle.
+    Plug,
+    /// A backing run: a half circle.
+    Back,
 }
 
 impl Weld {
+    /// Every sign.
+    pub const ALL: [Weld; 10] = [
+        Weld::Fillet,
+        Weld::Square,
+        Weld::V,
+        Weld::U,
+        Weld::Bevel,
+        Weld::J,
+        Weld::Spot,
+        Weld::Seam,
+        Weld::Plug,
+        Weld::Back,
+    ];
+
     /// The word a sheet file writes for the sign.
     pub fn name(self) -> &'static str {
         match self {
@@ -80,18 +107,19 @@ impl Weld {
             Weld::Square => "square",
             Weld::V => "v",
             Weld::U => "u",
+            Weld::Bevel => "bevel",
+            Weld::J => "j",
+            Weld::Spot => "spot",
+            Weld::Seam => "seam",
+            Weld::Plug => "plug",
+            Weld::Back => "back",
         }
     }
 
-    /// The weld named `fillet`, `square`, `v` or `u`.
+    /// The weld named by its word ([`Weld::name`]), in any case.
     pub fn parse(word: &str) -> Option<Weld> {
-        match word.to_ascii_lowercase().as_str() {
-            "fillet" => Some(Weld::Fillet),
-            "square" => Some(Weld::Square),
-            "v" => Some(Weld::V),
-            "u" => Some(Weld::U),
-            _ => None,
-        }
+        let word = word.to_ascii_lowercase();
+        Weld::ALL.into_iter().find(|w| w.name() == word)
     }
 }
 
@@ -218,33 +246,7 @@ impl Drawing {
             parts.push(line(tip, back));
         }
         let x0 = x + length / 2.0;
-        match kind {
-            Weld::Fillet => {
-                parts.push(line((x0, y), (x0, y + side * s)));
-                parts.push(line((x0, y + side * s), (x0 + s, y)));
-            }
-            Weld::Square => {
-                parts.push(line((x0 - 0.15 * s, y), (x0 - 0.15 * s, y + side * s)));
-                parts.push(line((x0 + 0.15 * s, y), (x0 + 0.15 * s, y + side * s)));
-            }
-            Weld::V => {
-                parts.push(line((x0 - 0.5 * s, y), (x0, y + side * s)));
-                parts.push(line((x0, y + side * s), (x0 + 0.5 * s, y)));
-            }
-            Weld::U => {
-                // two walls and a half circle between their lower ends
-                let r = 0.35 * s;
-                let floor = y + side * 0.6 * s;
-                parts.push(line((x0 - r, y), (x0 - r, floor)));
-                parts.push(line((x0 + r, y), (x0 + r, floor)));
-                let (a0, a1) = if other_side {
-                    (0.0, 180.0)
-                } else {
-                    (180.0, 360.0)
-                };
-                parts.push((Layer::Outline, Entity::Arc((x0, floor), r, a0, a1)));
-            }
-        }
+        sign(&mut parts, kind, x0, y, side, s);
         if all_around {
             parts.push((Layer::Outline, Entity::Circle(start, 0.5 * h)));
         }
@@ -271,6 +273,80 @@ impl Drawing {
     }
 }
 
+/// The strokes of the sign of a weld on the reference line at height `y`, centred on `x0`, under
+/// it (`side` -1) or over it (`side` 1), `s` high.
+fn sign(parts: &mut Vec<(Layer, Entity)>, kind: Weld, x0: f64, y: f64, side: f64, s: f64) {
+    let above = side > 0.0;
+    // the half turn that bulges away from the reference line
+    let half_turn = if above { (0.0, 180.0) } else { (180.0, 360.0) };
+    match kind {
+        Weld::Fillet => {
+            parts.push(line((x0, y), (x0, y + side * s)));
+            parts.push(line((x0, y + side * s), (x0 + s, y)));
+        }
+        Weld::Square => {
+            parts.push(line((x0 - 0.15 * s, y), (x0 - 0.15 * s, y + side * s)));
+            parts.push(line((x0 + 0.15 * s, y), (x0 + 0.15 * s, y + side * s)));
+        }
+        Weld::V => {
+            parts.push(line((x0 - 0.5 * s, y), (x0, y + side * s)));
+            parts.push(line((x0, y + side * s), (x0 + 0.5 * s, y)));
+        }
+        Weld::U => {
+            // two walls and a half circle between their lower ends
+            let r = 0.35 * s;
+            let floor = y + side * 0.6 * s;
+            parts.push(line((x0 - r, y), (x0 - r, floor)));
+            parts.push(line((x0 + r, y), (x0 + r, floor)));
+            parts.push((
+                Layer::Outline,
+                Entity::Arc((x0, floor), r, half_turn.0, half_turn.1),
+            ));
+        }
+        Weld::Bevel => {
+            parts.push(line((x0 - 0.3 * s, y), (x0 - 0.3 * s, y + side * s)));
+            parts.push(line((x0 - 0.3 * s, y), (x0 + 0.6 * s, y + side * s)));
+        }
+        Weld::J => {
+            // the square face and a quarter circle that leaves it
+            parts.push(line((x0 - 0.3 * s, y), (x0 - 0.3 * s, y + side * s)));
+            let (a0, a1) = if above { (270.0, 360.0) } else { (0.0, 90.0) };
+            parts.push((
+                Layer::Outline,
+                Entity::Arc((x0 - 0.3 * s, y + side * s), 0.7 * s, a0, a1),
+            ));
+        }
+        Weld::Spot => {
+            parts.push((
+                Layer::Outline,
+                Entity::Circle((x0, y + side * 0.45 * s), 0.45 * s),
+            ));
+        }
+        Weld::Seam => {
+            parts.push((
+                Layer::Outline,
+                Entity::Circle((x0, y + side * 0.45 * s), 0.45 * s),
+            ));
+            for k in [0.3, 0.6] {
+                let at = y + side * k * s;
+                parts.push(line((x0 - 0.7 * s, at), (x0 + 0.7 * s, at)));
+            }
+        }
+        Weld::Plug => {
+            let top = y + side * 0.6 * s;
+            parts.push(line((x0 - 0.5 * s, y), (x0 - 0.5 * s, top)));
+            parts.push(line((x0 - 0.5 * s, top), (x0 + 0.5 * s, top)));
+            parts.push(line((x0 + 0.5 * s, top), (x0 + 0.5 * s, y)));
+        }
+        Weld::Back => {
+            parts.push((
+                Layer::Outline,
+                Entity::Arc((x0, y), 0.5 * s, half_turn.0, half_turn.1),
+            ));
+        }
+    }
+}
+
 /// An empty sheet to draw symbols on.
 pub fn blank() -> Drawing {
     Drawing {
@@ -294,6 +370,38 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn every_sign_of_a_weld_stays_on_its_side_and_has_its_word() {
+        for (k, kind) in Weld::ALL.into_iter().enumerate() {
+            assert_eq!(Weld::parse(kind.name()), Some(kind), "{k}");
+            for other in [false, true] {
+                let mut parts = Vec::new();
+                sign(&mut parts, kind, 0.0, 0.0, if other { 1.0 } else { -1.0 }, 1.0);
+                assert!(!parts.is_empty(), "{}", kind.name());
+                for (_, e) in &parts {
+                    let ys: Vec<f64> = match *e {
+                        Entity::Line(a, b) => vec![a.1, b.1],
+                        Entity::Circle(c, r) => vec![c.1 - r, c.1 + r],
+                        Entity::Arc(c, r, a0, a1) => [a0, (a0 + a1) / 2.0, a1]
+                            .iter()
+                            .map(|a| c.1 + r * a.to_radians().sin())
+                            .collect(),
+                    };
+                    for y in ys {
+                        let y = if other { y } else { -y };
+                        assert!(
+                            (-1.0e-9..=1.0 + 1.0e-9).contains(&y),
+                            "{} {y}",
+                            kind.name()
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(Weld::parse("J"), Some(Weld::J));
+        assert_eq!(Weld::parse("x"), None);
     }
 
     fn angle(a: (f64, f64), b: (f64, f64)) -> f64 {
