@@ -353,9 +353,9 @@ words! {
     HIDELAYERS = ["Layers left out (A,B)", "Capas que se omiten (A,B)", "Livelli esclusi (A,B)", "Ausgelassene Ebenen (A,B)", "Calques omis (A,B)", "Camadas omitidas (A,B)", "忽略的图层 (A,B)", "除外するレイヤー (A,B)"];
     ONLYLAYERS = ["Only these layers (A,B)", "Solo estas capas (A,B)", "Solo questi livelli (A,B)", "Nur diese Ebenen (A,B)", "Seulement ces calques (A,B)", "Apenas estas camadas (A,B)", "仅这些图层 (A,B)", "このレイヤーのみ (A,B)"];
     ONEVIEW = ["One view in true size (name)", "Una vista a tamaño real (nombre)", "Una vista in scala reale (nome)", "Eine Ansicht in wahrer Größe (Name)", "Une vue en vraie grandeur (nom)", "Uma vista em tamanho real (nome)", "单个视图按实际尺寸（名称）", "1つの図を実寸で（名前）"];
-    BOTHSIDES = ["Both sides", "Ambos lados", "Entrambi i lati", "Beide Seiten", "Les deux côtés", "Ambos os lados", "两侧", "両側"];
+    BOTHSIDES = ["Both sides", "Ambos lados", "Entrambi i lati", "Beide Seiten", "Les deux côtés", "Ambos os lados", "两侧", "表裏"];
     CONTOURW = ["Weld contour", "Contorno de la soldadura", "Profilo della saldatura", "Nahtoberfläche", "Profil de la soudure", "Contorno da soldadura", "焊缝表面形状", "溶接表面形状"];
-    TAILW = ["Tail text", "Texto de la cola", "Testo della coda", "Text in der Gabel", "Texte de la queue", "Texto da cauda", "尾部文字", "尾部の文字"];
+    TAILW = ["Tail text", "Texto de la cola", "Testo della coda", "Text in der Gabel", "Texte de la queue", "Texto da cauda", "末端文字", "テールの文字"];
     LAYW = ["Surface lay", "Dirección de las huellas", "Orientamento dei solchi", "Rillenrichtung", "Orientation des stries", "Orientação das estrias", "表面纹理方向", "筋目方向"];
     ALLOWANCEW = ["Machining allowance", "Sobremedida de mecanizado", "Sovrametallo di lavorazione", "Bearbeitungszugabe", "Surépaisseur d'usinage", "Sobremetal de maquinagem", "加工余量", "削り代"];
     MINGAPW = ["Smallest gap required (mm)", "Holgura mínima exigida (mm)", "Gioco minimo richiesto (mm)", "Geforderter Mindestspalt (mm)", "Jeu minimal exigé (mm)", "Folga mínima exigida (mm)", "要求最小间隙 (mm)", "要求最小隙間 (mm)"];
