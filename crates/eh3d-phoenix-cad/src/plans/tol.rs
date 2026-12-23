@@ -138,6 +138,23 @@ pub fn annotate(
     decimals: u32,
 ) -> Result<String, String> {
     let a = apply(tol, size_nm, table)?;
+    if style == TolDisplay::Limits {
+        // what stands before the number (the sign of a diameter, the R of a radius) stays
+        let prefix = &base[..base.find(|c: char| c.is_ascii_digit()).unwrap_or(0)];
+        let pairs = a
+            .devs
+            .iter()
+            .map(|(u, l)| {
+                format!(
+                    "{}/{}",
+                    nm_text(size_nm.saturating_add(*u), decimals),
+                    nm_text(size_nm.saturating_add(*l), decimals)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+        return Ok(format!("{prefix}{pairs}"));
+    }
     let devs = a
         .devs
         .iter()
@@ -148,6 +165,32 @@ pub fn annotate(
         (None, _) => format!("{base} {devs}"),
         (Some(c), TolDisplay::Class) => format!("{base} {c}"),
         (Some(_), TolDisplay::Deviation) => format!("{base} {devs}"),
-        (Some(c), TolDisplay::Both) => format!("{base} {c} ({devs})"),
+        (Some(c), TolDisplay::Both | TolDisplay::Limits) => format!("{base} {c} ({devs})"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_limits_take_the_place_of_the_value_and_keep_what_stands_before_it() {
+        let t = Table::shipped();
+        let dev = Tol::Dev {
+            upper_nm: 100_000,
+            lower_nm: -50_000,
+        };
+        let one = |base: &str, tol: &Tol| {
+            annotate(base, tol, 25_000_000, &t, TolDisplay::Limits, 3).unwrap()
+        };
+        assert_eq!(one("25.00", &dev), "25.100/24.950");
+        assert_eq!(one("\u{2300}25.00", &dev), "\u{2300}25.100/24.950");
+        assert_eq!(one("R25.00", &dev), "R25.100/24.950");
+        // a fit gives the limits of the hole and then of the shaft
+        let fit = one("25.00", &Tol::Class("H7/g6".to_string()));
+        assert_eq!(fit, "25.021/25.000 | 24.993/24.980");
+        // the other styles do not change
+        let same = annotate("25.00", &dev, 25_000_000, &t, TolDisplay::Deviation, 3).unwrap();
+        assert_eq!(same, "25.00 +0.100/-0.050");
+    }
 }
