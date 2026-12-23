@@ -134,6 +134,19 @@ pub struct NoteReport {
     pub tip: Option<(i64, i64)>,
 }
 
+/// What became of a stack of tolerances.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackReport {
+    /// Its id.
+    pub id: Id,
+    /// Its name.
+    pub name: String,
+    /// The gap the chain leaves, in millimetres, when every link could be read.
+    pub stack: Option<crate::tolstack::Stack>,
+    /// The rows of its table below the name, in the language of the sheet.
+    pub rows: Vec<String>,
+}
+
 /// Everything that evaluating a drawing gives.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Evaluation {
@@ -149,6 +162,8 @@ pub struct Evaluation {
     pub balloons: Vec<BalloonReport>,
     /// The notes.
     pub notes: Vec<NoteReport>,
+    /// The stacks of tolerances.
+    pub stacks: Vec<StackReport>,
     /// The lines of the cuts of the section views, for picking and dragging them.
     pub cuts: Vec<CutLine>,
     /// The bill, when the project has a history.
@@ -805,6 +820,15 @@ pub fn evaluate(
         0
     };
     let rev_h = rev_rows * s.revisions.row_um;
+    // every stack is a table of its name, a row for each link and five rows of results
+    let stack_h: i64 = plan
+        .stacks
+        .iter()
+        .map(|t| {
+            let results = 3 + i64::from(t.min_nm.is_some() || t.max_nm.is_some());
+            (1 + t.links.len() as i64 + results) * s.stack_row_um
+        })
+        .sum();
     let bom_h = if s.bom_table && !bom.is_empty() {
         (bom.len() as i64 + 1) * s.bom_row_um
     } else {
@@ -817,7 +841,7 @@ pub fn evaluate(
         ),
         (
             sw - margin - s.view_gap_um / 2,
-            sh - margin - s.view_gap_um / 2 - rev_h,
+            sh - margin - s.view_gap_um / 2 - rev_h.max(stack_h),
         ),
     );
     // the scale
@@ -1057,6 +1081,7 @@ pub fn evaluate(
         .iter()
         .any(|d| d.tol.is_some())
         .then(Table::shipped);
+    let mut lengths: BTreeMap<Id, i64> = BTreeMap::new();
     let mut pending: Vec<(&super::model::Dim, Result<Measured, Fail>)> = Vec::new();
     let mut slots: Vec<Slot> = Vec::new();
     for d in &plan.dims {
@@ -1111,6 +1136,11 @@ pub fn evaluate(
         match drawn {
             Ok((m, ps)) => {
                 prims.extend(ps);
+                if d.kind == DimKind::Linear {
+                    if let Some(v) = m.values.first() {
+                        lengths.insert(d.id, v.abs());
+                    }
+                }
                 let line = frames.get(&d.view).and_then(|frame| {
                     extent_of(d.kind, &m, frame).map(|(horizontal, lo, hi)| DimLine {
                         horizontal,
@@ -1435,6 +1465,38 @@ pub fn evaluate(
             prims.push(Prim::line(&n.layer, (tip.0, tip.1 - m), (tip.0, tip.1 + m)));
         }
     }
+    // the stacks of tolerances, at the upper left corner of the frame
+    let mut stack_reports = Vec::new();
+    let mut y_top = sh - margin;
+    for t in &plan.stacks {
+        let (report, problem) = stack_of(t, plan, &lengths, table.as_ref(), lang);
+        if let Some(detail) = problem {
+            issues.push(Issue {
+                code: BAD_TOL,
+                subject: format!("stack {}", t.name),
+                detail,
+            });
+        }
+        let w = s.stack_width_um.min(sw - 2 * margin);
+        let rh = s.stack_row_um;
+        let th = rh * 55 / 100;
+        for (r, text) in std::iter::once(&report.name)
+            .chain(report.rows.iter())
+            .enumerate()
+        {
+            let ry = y_top - (r as i64 + 1) * rh;
+            prims.extend(rect("FRAME", margin, ry, margin + w, ry + rh));
+            prims.push(Prim::text(
+                "TEXT",
+                (margin + th / 3, ry + rh / 4),
+                th,
+                text,
+                Anchor::Start,
+            ));
+        }
+        y_top -= (report.rows.len() as i64 + 1) * rh;
+        stack_reports.push(report);
+    }
     // only the layers that are shown
     prims.retain(|p| plan.layer_visible(&p.layer, s));
     let layers = layers_of(&prims, plan, s);
@@ -1452,6 +1514,7 @@ pub fn evaluate(
         dims: dim_reports,
         balloons: balloon_reports,
         notes: note_reports,
+        stacks: stack_reports,
         cuts: cut_lines,
         bom,
         issues,
@@ -1536,6 +1599,122 @@ fn layers_of(
         });
     }
     layers
+}
+
+/// The report of one stack and, when something is wrong with it, what: a link that is not a
+/// linear dimension that was measured, a link with no tolerance or with a fit, or a gap that does
+/// not meet what is required.
+fn stack_of(
+    t: &super::model::StackRec,
+    plan: &Plan,
+    lengths: &BTreeMap<Id, i64>,
+    table: Option<&Table>,
+    lang: Lang,
+) -> (StackReport, Option<String>) {
+    let mm = |nm: i64| nm as f64 / 1.0e6;
+    let mut report = StackReport {
+        id: t.id,
+        name: t.name.clone(),
+        stack: None,
+        rows: Vec::new(),
+    };
+    let shipped;
+    let table = match table {
+        Some(t) => t,
+        None => {
+            shipped = Table::shipped();
+            &shipped
+        }
+    };
+    let mut links = Vec::new();
+    for l in &t.links {
+        let link = plan
+            .dims
+            .iter()
+            .find(|d| d.id == l.dim)
+            .ok_or_else(|| "a link names a dimension that is not on the sheet".to_string())
+            .and_then(|d| {
+                let value = *lengths.get(&d.id).ok_or_else(|| {
+                    format!("{}: not a linear dimension that was measured", d.name)
+                })?;
+                let tol = d
+                    .tol
+                    .as_ref()
+                    .ok_or_else(|| format!("{}: the dimension has no tolerance", d.name))?;
+                let applied = super::tol::apply(tol, value, table)
+                    .map_err(|e| format!("{}: {e}", d.name))?;
+                let [(upper, lower)] = applied.devs[..] else {
+                    return Err(format!("{}: a fit is not the tolerance of one size", d.name));
+                };
+                Ok(crate::tolstack::Link {
+                    name: d.name.clone(),
+                    sign: if l.minus { -1.0 } else { 1.0 },
+                    nominal: mm(value),
+                    upper: mm(upper),
+                    lower: mm(lower),
+                })
+            });
+        match link {
+            Ok(x) => links.push(x),
+            Err(why) => return (report, Some(why)),
+        }
+    }
+    let gap = match crate::tolstack::stack(&links) {
+        Ok(g) => g,
+        Err(why) => return (report, Some(why)),
+    };
+    let f = |v: f64| format!("{v:.3}");
+    for (l, (_, share)) in links.iter().zip(&gap.shares) {
+        let dev = super::tol::pair_text(
+            (l.upper * 1.0e6).round() as i64,
+            (l.lower * 1.0e6).round() as i64,
+            3,
+        );
+        report.rows.push(format!(
+            "{} {}  {} {dev}  ({share:.1} %)",
+            if l.sign > 0.0 { "+" } else { "-" },
+            l.name,
+            f(l.nominal)
+        ));
+    }
+    report
+        .rows
+        .push(crate::lang::fill(Msg::StackNominal.tr(lang), &[&f(gap.nominal)]));
+    report.rows.push(crate::lang::fill(
+        Msg::StackWorst.tr(lang),
+        &[&f(gap.worst_min), &f(gap.worst_max)],
+    ));
+    report.rows.push(crate::lang::fill(
+        Msg::StackRss.tr(lang),
+        &[
+            &f(gap.rss_mean),
+            &f(gap.rss_half),
+            &f(gap.rss_mean - gap.rss_half),
+            &f(gap.rss_mean + gap.rss_half),
+        ],
+    ));
+    let mut problem = None;
+    if t.min_nm.is_some() || t.max_nm.is_some() {
+        let (min, max) = (t.min_nm.map(mm), t.max_nm.map(mm));
+        let (worst, rss) = crate::tolstack::meets(&gap, min, max);
+        let side = |v: Option<f64>| v.map_or_else(|| "-".to_string(), f);
+        let verdict = match (worst, rss) {
+            (true, _) => Msg::StackMet,
+            (false, true) => Msg::StackMetRss,
+            (false, false) => Msg::StackNotMet,
+        };
+        let text = crate::lang::fill(verdict.tr(lang), &[&side(min), &side(max)]);
+        if !worst {
+            problem = Some(format!(
+                "the gap runs from {} to {} mm in the worst case, outside what is required",
+                f(gap.worst_min),
+                f(gap.worst_max)
+            ));
+        }
+        report.rows.push(text);
+    }
+    report.stack = Some(gap);
+    (report, problem)
 }
 
 /// The shapes of a roughness or a welding symbol of a note, in micrometres. A roughness symbol

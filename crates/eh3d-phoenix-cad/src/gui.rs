@@ -3588,6 +3588,13 @@ impl App {
                             if ui.button(Msg::PlAddChain.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Chain);
                             }
+                            if ui
+                                .button(Msg::PlAddStack.tr(lang))
+                                .on_hover_text("NAME: +d1; -d2; min=0.1; max=0.5")
+                                .clicked()
+                            {
+                                form_action = Some(FormAction::Stack);
+                            }
                         });
                         ui.horizontal_wrapped(|ui| {
                             // the signs are drawings, so they need no words
@@ -3678,6 +3685,7 @@ impl App {
                 (Msg::PlDims, &lines.dims),
                 (Msg::PlBalloons, &lines.balloons),
                 (Msg::PlNotes, &lines.note_items),
+                (Msg::PlStacks, &lines.stacks),
                 (Msg::PlBomHead, &lines.bom),
                 (Msg::TbRevision, &lines.revisions),
             ] {

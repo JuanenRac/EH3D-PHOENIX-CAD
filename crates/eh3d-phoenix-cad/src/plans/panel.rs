@@ -18,7 +18,7 @@ use super::drag::{pick_balloon, pick_note, snap, BalloonPart};
 use super::measure::{view_axes, Issue, Model};
 use super::model::{
     next_label, revision_label, BreakCut, CutStep, Dim, DimKind, Note, NoteAnchor, Plan, Ref,
-    SectionCut, SheetSymbol, Side, Source, View, ViewKind,
+    SectionCut, SheetSymbol, Side, Source, StackLink, StackRec, View, ViewKind,
 };
 use super::out;
 use super::scene::{evaluate, Evaluation};
@@ -96,6 +96,8 @@ pub struct PanelLines {
     pub layers: Vec<LayerLine>,
     /// The problems.
     pub issues: Vec<Line>,
+    /// The stacks of tolerances, a line for the name and one for each row.
+    pub stacks: Vec<Line>,
 }
 
 /// The text of a problem in a language: its subject, its code with the title of the code, and the
@@ -163,6 +165,11 @@ pub fn lines_of(plan: &Plan, eval: &Evaluation, s: &SheetSettings, lang: Lang) -
             fill(Msg::PlDim.tr(lang), &[&d.name, &d.texts.join(" ")]),
             Tone::Plain,
         ));
+    }
+    for t in &eval.stacks {
+        for text in std::iter::once(&t.name).chain(&t.rows) {
+            out.stacks.push(line(text.clone(), Tone::Plain));
+        }
     }
     for b in &eval.balloons {
         if let Some(n) = b.number {
@@ -326,6 +333,9 @@ pub enum FormAction {
     /// Add a note with the result of a chain of tolerances (the links typed in the text, apart
     /// by semicolons).
     Chain,
+    /// Add a stack of tolerances of dimensions of the sheet (written in the text, see
+    /// [`PlanState::add_stack_table`]).
+    Stack,
     /// Break the chosen view over a range.
     Break,
     /// Make the chosen view whole again.
@@ -486,6 +496,11 @@ impl PlanForm {
                 st.add_note(&text, view, lang)?;
                 self.text.clear();
                 done(Msg::PlAddChain.tr(lang).to_string())
+            }
+            FormAction::Stack => {
+                let name = st.add_stack_table(&self.text, lang)?;
+                self.text.clear();
+                done(name)
             }
             FormAction::Break => {
                 st.add_break(view, self.along_u, &self.from, &self.to, lang)?;
@@ -1075,6 +1090,61 @@ impl PlanState {
         self.dirty = true;
         self.evaluate(lang)?;
         Ok(id)
+    }
+
+    /// Adds a stack of tolerances written as `NAME: +dim; -dim; min=0.1; max=0.5` (the names of
+    /// linear dimensions of the sheet, each with the sign of its part in the gap; the gap
+    /// required, in millimetres, is optional). The table follows the model.
+    pub fn add_stack_table(&mut self, text: &str, lang: Lang) -> Result<String, CadError> {
+        let bad = |why: &str| CadError::Plan(why.to_string());
+        let id = self.new_id()?;
+        let plan = self.plan.as_mut().ok_or_else(|| bad("there is no sheet"))?;
+        let (name, body) = text
+            .split_once(':')
+            .ok_or_else(|| bad("a stack is written NAME: +dim; -dim"))?;
+        let mut stack = StackRec {
+            id,
+            name: name.trim().to_string(),
+            links: Vec::new(),
+            min_nm: None,
+            max_nm: None,
+            extra: Vec::new(),
+        };
+        for part in body.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+            let gap = |t: &str| -> Result<i64, CadError> {
+                t.trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && v.abs() < 1.0e6)
+                    .map(|v| (v * 1.0e6).round() as i64)
+                    .ok_or_else(|| bad("a gap required is a number of millimetres"))
+            };
+            if let Some(v) = part.strip_prefix("min=") {
+                stack.min_nm = Some(gap(v)?);
+            } else if let Some(v) = part.strip_prefix("max=") {
+                stack.max_nm = Some(gap(v)?);
+            } else {
+                let (minus, dim) = match part.strip_prefix('-') {
+                    Some(rest) => (true, rest),
+                    None => (false, part.strip_prefix('+').unwrap_or(part)),
+                };
+                let dim = dim.trim();
+                let found = plan
+                    .dims
+                    .iter()
+                    .find(|d| d.name == dim)
+                    .ok_or_else(|| CadError::UnknownName(dim.to_string()))?;
+                stack.links.push(StackLink {
+                    dim: found.id,
+                    minus,
+                });
+            }
+        }
+        let name = stack.name.clone();
+        plan.add_stack(stack, &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)?;
+        Ok(name)
     }
 
     /// Makes a view a broken view: the range typed (millimetres, in the coordinates of the picture)
