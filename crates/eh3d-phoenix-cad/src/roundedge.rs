@@ -343,7 +343,7 @@ pub fn chamfer_edge(
     edge.fits(d, "distance")?;
     let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
     let beyond = if edge.concave { -INTO * d } else { d };
-    let tool = prism_over(&edge.wedge(d, 0.5 * d), axis, lo - beyond, hi + beyond);
+    let tool = prism_over(&edge.wedge(d, 0.41 * d), axis, lo - beyond, hi + beyond);
     let tool = sunk(&edge, tool, d);
     let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
     Ok(Rounded {

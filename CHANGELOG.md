@@ -7,6 +7,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A boolean that cannot be closed with one nudge is tried with others:** `mesh-bool` and the tools that use it move the second solid by less than a few nanometres so that faces never touch exactly; when the pieces of one move cannot be put in order, or do not close, the same operation is tried with three other moves before it is given up.
 - **A union joins solids that touch along a face:** `mesh-bool --op union` (and the unions of the history) left two solids that meet in a face as two shells in one file; they are now one solid. Solids that only touch along an edge or at a point stay apart.
 - **A tangent at the end a line and an arc share is no longer redundant:** it now says that the radius at that end is square to the line (or, for two arcs, that the two centres and the end are on one line), so a line and an arc drawn end to end stay smooth when the sketch moves.
 - **A rounded corner stays tangent when its radius is edited:** rounding a corner now adds a tangent constraint between the arc and each of the two lines.
