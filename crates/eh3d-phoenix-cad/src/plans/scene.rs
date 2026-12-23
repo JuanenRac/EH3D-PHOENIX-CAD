@@ -33,7 +33,7 @@ use crate::config::Settings;
 use crate::enclosure::Id;
 use crate::iso286::Table;
 use crate::lang::{Lang, Msg};
-use crate::prism::Limits;
+use crate::prism::{Limits, Solid};
 use crate::sketch::{Element, ElementId, Sketch};
 use crate::CadError;
 
