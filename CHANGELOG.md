@@ -7,11 +7,13 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The title of a PDF keeps its letters:** a file name with accents, Japanese or Chinese was written into the title of the document as question marks; it is now written as UTF-16.
 - **The line types of a DXF drawing sheet follow the pattern of the settings:** the table of line types was written with fixed numbers that ignored `sheet.linetype.dashed` and `sheet.linetype.dashdot`; it now carries the pattern of the sheet, scaled by the width of the lines that use it, as the SVG and PDF files do.
 - **The centre lines of a PDF drawing sheet keep their dot:** the dash-dot pattern of the settings was written to the PDF as a plain dashed line (the dot and the second gap were dropped); the PDF now carries the four lengths, as the SVG file already did.
 
 ### Added
 
+- **The layers of a PDF drawing sheet can be switched off in the viewer:** every layer of the sheet (outline, hidden lines, dimensions, hatching and the others) is an optional content group of the file, listed by name; the sheet looks the same with all of them on (the files were read by the tests only).
 - **A DXF drawing sheet says its extents:** the header carries `$EXTMIN`, `$EXTMAX`, `$LIMMIN` and `$LIMMAX` with the size of the paper, so that a viewer can open the file on the sheet (no drawing program has opened it).
 
 ## [0.2.3] - Mesh, drawing and calculation commands

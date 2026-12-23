@@ -422,6 +422,7 @@ pub fn to_pdf(scene: &Scene, title: &str) -> Vec<u8> {
     let mut c = Canvas::new(w, h, POINTS_PER_MM);
     let page = |p: (i64, i64)| (p.0 as f64 / 1000.0, h - p.1 as f64 / 1000.0);
     for (name, (color, width, line)) in &scene.layers {
+        c.begin_layer(name);
         c.stroke(&hex_unit(color));
         c.fill(&hex_unit(color));
         c.width(*width as f64 / 1000.0);
@@ -454,17 +455,8 @@ pub fn to_pdf(scene: &Scene, title: &str) -> Vec<u8> {
                 }
             }
         }
+        c.end_layer();
     }
     c.dash(None);
-    let ascii: String = title
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_graphic() || ch == ' ' {
-                ch
-            } else {
-                '?'
-            }
-        })
-        .collect();
-    c.finish(&ascii)
+    c.finish(title)
 }
