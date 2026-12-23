@@ -173,6 +173,13 @@ impl Canvas {
         }
     }
 
+    /// A dashed line of any pattern (lengths drawn and blank in turn, in user units); an empty
+    /// pattern is a continuous line. A dash-dot line has four lengths.
+    pub fn dash_pattern(&mut self, pattern: &[f64]) {
+        let lengths: Vec<String> = pattern.iter().map(|v| num(v * self.factor)).collect();
+        let _ = writeln!(self.ops, "[{}] 0 d", lengths.join(" "));
+    }
+
     /// A straight line.
     pub fn line(&mut self, a: (f64, f64), b: (f64, f64)) {
         let _ = writeln!(
