@@ -369,6 +369,8 @@ pub struct PlanForm {
     pub all_around: bool,
     /// Whether the weld is made on the site.
     pub field: bool,
+    /// The supplementary marks of the next symbol (those of the other kind are left out).
+    pub marks: crate::symbols::Marks,
 }
 
 impl PlanForm {
@@ -441,7 +443,19 @@ impl PlanForm {
                     .get(self.machining)
                     .copied()
                     .unwrap_or(Machining::Any);
-                st.add_symbol_note(&self.text, view, Some(SheetSymbol::Roughness(m)), lang)?;
+                let marks = crate::symbols::Marks {
+                    lay: self.marks.lay,
+                    around: self.marks.around,
+                    allowance: self.marks.allowance.trim().to_string(),
+                    ..crate::symbols::Marks::default()
+                };
+                st.add_marked_note(
+                    &self.text,
+                    view,
+                    Some(SheetSymbol::Roughness(m)),
+                    marks,
+                    lang,
+                )?;
                 self.text.clear();
                 done(Msg::PlAddRoughness.tr(lang).to_string())
             }
@@ -457,7 +471,13 @@ impl PlanForm {
                     all_around: self.all_around,
                     field: self.field,
                 };
-                st.add_symbol_note(&self.text, view, Some(symbol), lang)?;
+                let marks = crate::symbols::Marks {
+                    both: self.marks.both,
+                    contour: self.marks.contour,
+                    tail: self.marks.tail.trim().to_string(),
+                    ..crate::symbols::Marks::default()
+                };
+                st.add_marked_note(&self.text, view, Some(symbol), marks, lang)?;
                 self.text.clear();
                 done(Msg::PlAddWeld.tr(lang).to_string())
             }
@@ -993,6 +1013,18 @@ impl PlanState {
         symbol: Option<SheetSymbol>,
         lang: Lang,
     ) -> Result<Id, CadError> {
+        self.add_marked_note(text, view, symbol, crate::symbols::Marks::default(), lang)
+    }
+
+    /// [`PlanState::add_symbol_note`] with the supplementary marks of the symbol.
+    pub fn add_marked_note(
+        &mut self,
+        text: &str,
+        view: Id,
+        symbol: Option<SheetSymbol>,
+        marks: crate::symbols::Marks,
+        lang: Lang,
+    ) -> Result<Id, CadError> {
         let eval = self
             .eval
             .as_ref()
@@ -1034,6 +1066,7 @@ impl PlanState {
                 at,
                 centre: false,
                 symbol,
+                marks,
                 layer: "NOTE".to_string(),
                 extra: Vec::new(),
             },

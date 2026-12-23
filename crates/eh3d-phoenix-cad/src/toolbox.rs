@@ -353,6 +353,11 @@ words! {
     HIDELAYERS = ["Layers left out (A,B)", "Capas que se omiten (A,B)", "Livelli esclusi (A,B)", "Ausgelassene Ebenen (A,B)", "Calques omis (A,B)", "Camadas omitidas (A,B)", "忽略的图层 (A,B)", "除外するレイヤー (A,B)"];
     ONLYLAYERS = ["Only these layers (A,B)", "Solo estas capas (A,B)", "Solo questi livelli (A,B)", "Nur diese Ebenen (A,B)", "Seulement ces calques (A,B)", "Apenas estas camadas (A,B)", "仅这些图层 (A,B)", "このレイヤーのみ (A,B)"];
     ONEVIEW = ["One view in true size (name)", "Una vista a tamaño real (nombre)", "Una vista in scala reale (nome)", "Eine Ansicht in wahrer Größe (Name)", "Une vue en vraie grandeur (nom)", "Uma vista em tamanho real (nome)", "单个视图按实际尺寸（名称）", "1つの図を実寸で（名前）"];
+    BOTHSIDES = ["Both sides", "Ambos lados", "Entrambi i lati", "Beide Seiten", "Les deux côtés", "Ambos os lados", "两侧", "両側"];
+    CONTOURW = ["Weld contour", "Contorno de la soldadura", "Profilo della saldatura", "Nahtoberfläche", "Profil de la soudure", "Contorno da soldadura", "焊缝表面形状", "溶接表面形状"];
+    TAILW = ["Tail text", "Texto de la cola", "Testo della coda", "Text in der Gabel", "Texte de la queue", "Texto da cauda", "尾部文字", "尾部の文字"];
+    LAYW = ["Surface lay", "Dirección de las huellas", "Orientamento dei solchi", "Rillenrichtung", "Orientation des stries", "Orientação das estrias", "表面纹理方向", "筋目方向"];
+    ALLOWANCEW = ["Machining allowance", "Sobremedida de mecanizado", "Sovrametallo di lavorazione", "Bearbeitungszugabe", "Surépaisseur d'usinage", "Sobremetal de maquinagem", "加工余量", "削り代"];
     SIZEW = ["Size", "Tamaño", "Dimensione", "Größe", "Taille", "Tamanho", "尺寸", "サイズ"];
     OTHERSIDE = ["Sign on the other side", "Signo en el otro lado", "Segno sull'altro lato", "Zeichen auf der anderen Seite", "Signe de l'autre côté", "Sinal do outro lado", "符号在另一侧", "反対側に記号"];
     ALLAROUND = ["All round", "Todo alrededor", "Tutto intorno", "Ringsum", "Sur tout le pourtour", "Em todo o redor", "环绕", "全周"];
@@ -3107,6 +3112,28 @@ pub const COMMANDS: &[Command] = &[
             ),
             arg("--size", SIZEW, Kind::Text),
             arg("--other-side", OTHERSIDE, Kind::Flag(false)),
+            arg("--both-sides", BOTHSIDES, Kind::Flag(false)),
+            arg(
+                "--contour",
+                CONTOURW,
+                Kind::Choice(&["", "flush", "convex", "concave"])
+            ),
+            arg("--tail", TAILW, Kind::Text),
+            arg(
+                "--lay",
+                LAYW,
+                Kind::Choice(&[
+                    "",
+                    "parallel",
+                    "perpendicular",
+                    "crossed",
+                    "multi",
+                    "circular",
+                    "radial",
+                    "particulate"
+                ])
+            ),
+            arg("--allowance", ALLOWANCEW, Kind::Text),
             arg("--all-around", ALLAROUND, Kind::Flag(false)),
             arg("--field", FIELDW, Kind::Flag(false)),
             arg("--height", TEXTH, Kind::Quantity("mm")),

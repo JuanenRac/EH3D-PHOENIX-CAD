@@ -123,6 +123,118 @@ impl Weld {
     }
 }
 
+/// The contour that a finished weld has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contour {
+    /// Finished flat.
+    Flush,
+    /// Bulging.
+    Convex,
+    /// Hollow.
+    Concave,
+}
+
+impl Contour {
+    /// Every contour.
+    pub const ALL: [Contour; 3] = [Contour::Flush, Contour::Convex, Contour::Concave];
+
+    /// The word a sheet file writes for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Contour::Flush => "flush",
+            Contour::Convex => "convex",
+            Contour::Concave => "concave",
+        }
+    }
+
+    /// The contour named by its word, in any case.
+    pub fn parse(word: &str) -> Option<Contour> {
+        let word = word.to_ascii_lowercase();
+        Contour::ALL.into_iter().find(|c| c.name() == word)
+    }
+}
+
+/// The direction of the marks that a process leaves on a surface (the lay).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lay {
+    /// Along the view: two strokes.
+    Parallel,
+    /// Across the view: an upright on a stroke.
+    Perpendicular,
+    /// In two slanted directions: a cross.
+    Crossed,
+    /// In many directions: the letter M.
+    Multi,
+    /// In circles: the letter C.
+    Circular,
+    /// From a centre: the letter R.
+    Radial,
+    /// Without a direction: the letter P.
+    Particulate,
+}
+
+impl Lay {
+    /// Every lay.
+    pub const ALL: [Lay; 7] = [
+        Lay::Parallel,
+        Lay::Perpendicular,
+        Lay::Crossed,
+        Lay::Multi,
+        Lay::Circular,
+        Lay::Radial,
+        Lay::Particulate,
+    ];
+
+    /// The word a sheet file writes for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lay::Parallel => "parallel",
+            Lay::Perpendicular => "perpendicular",
+            Lay::Crossed => "crossed",
+            Lay::Multi => "multi",
+            Lay::Circular => "circular",
+            Lay::Radial => "radial",
+            Lay::Particulate => "particulate",
+        }
+    }
+
+    /// The lay named by its word, in any case.
+    pub fn parse(word: &str) -> Option<Lay> {
+        let word = word.to_ascii_lowercase();
+        Lay::ALL.into_iter().find(|l| l.name() == word)
+    }
+}
+
+/// What a symbol can carry besides its sign and its text. The first three are of a weld, the
+/// last three of a roughness.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// The sign is on both sides of the reference line.
+    pub both: bool,
+    /// The contour of the finished weld.
+    pub contour: Option<Contour>,
+    /// The text in the tail of the reference line (a process, a specification).
+    pub tail: String,
+    /// The lay of the surface.
+    pub lay: Option<Lay>,
+    /// Every surface round the outline has the roughness.
+    pub around: bool,
+    /// The machining allowance, written before the V.
+    pub allowance: String,
+}
+
+impl Marks {
+    /// Whether any mark of a weld is there.
+    pub fn of_weld(&self) -> bool {
+        self.both || self.contour.is_some() || !self.tail.is_empty()
+    }
+
+    /// Whether any mark of a roughness is there.
+    pub fn of_roughness(&self) -> bool {
+        self.lay.is_some() || self.around || !self.allowance.is_empty()
+    }
+}
+
 /// The least and the most height of the text of a symbol, in millimetres.
 pub const HEIGHTS: std::ops::RangeInclusive<f64> = 0.5..=50.0;
 
@@ -164,7 +276,23 @@ impl Drawing {
         text: &str,
         h: f64,
     ) -> Result<(), String> {
+        self.add_roughness_symbol_with(at, machining, text, &Marks::default(), h)
+    }
+
+    /// [`Drawing::add_roughness_symbol`] with the lay, the all-round circle and the machining
+    /// allowance of `marks`. Marks of a weld are refused.
+    pub fn add_roughness_symbol_with(
+        &mut self,
+        at: (f64, f64),
+        machining: Machining,
+        text: &str,
+        marks: &Marks,
+        h: f64,
+    ) -> Result<(), String> {
         valid(h, &[at])?;
+        if marks.of_weld() {
+            return Err("both sides, a contour and a tail are marks of a weld".to_owned());
+        }
         let (x, y) = at;
         let mut lines = Vec::new();
         // the right end of the bar the text stands on, and its height
@@ -193,6 +321,51 @@ impl Drawing {
                         .push((Layer::Outline, Entity::Circle((x, y + 1.2 * h), 0.5 * h)));
                 }
             }
+        }
+        if marks.around {
+            lines.push((Layer::Outline, Entity::Circle(bar_from, 0.4 * h)));
+        }
+        if let Some(lay) = marks.lay {
+            // beside the long leg, over the surface
+            let (cx, cy, r) = (x + 2.2 * h, y + 0.6 * h, 0.4 * h);
+            match lay {
+                Lay::Parallel => {
+                    for k in [-0.4, 0.4] {
+                        lines.push(line((cx - r, cy + k * r), (cx + r, cy + k * r)));
+                    }
+                }
+                Lay::Perpendicular => {
+                    lines.push(line((cx - r, cy - r), (cx + r, cy - r)));
+                    lines.push(line((cx, cy - r), (cx, cy + r)));
+                }
+                Lay::Crossed => {
+                    lines.push(line((cx - r, cy - r), (cx + r, cy + r)));
+                    lines.push(line((cx - r, cy + r), (cx + r, cy - r)));
+                }
+                Lay::Multi | Lay::Circular | Lay::Radial | Lay::Particulate => {
+                    let letter = match lay {
+                        Lay::Multi => "M",
+                        Lay::Circular => "C",
+                        Lay::Radial => "R",
+                        _ => "P",
+                    };
+                    self.notes.push(Note {
+                        at: (cx - 0.35 * h, cy - r),
+                        text: letter.to_owned(),
+                        measures: None,
+                        level: 0,
+                    });
+                }
+            }
+        }
+        if !marks.allowance.is_empty() {
+            let width = text_width(marks.allowance.chars().count(), h);
+            self.notes.push(Note {
+                at: (x - 1.2 * h - width, y + 0.5 * h),
+                text: marks.allowance.clone(),
+                measures: None,
+                level: 0,
+            });
         }
         let bar_len = text_width(text.chars().count(), h) + 0.5 * h;
         let (from, to) = (bar_from, (bar_from.0 + bar_len, bar_y));
@@ -225,14 +398,37 @@ impl Drawing {
         field: bool,
         h: f64,
     ) -> Result<(), String> {
+        let marks = Marks::default();
+        self.add_weld_symbol_with(
+            tip, start, kind, other_side, size, all_around, field, &marks, h,
+        )
+    }
+
+    /// [`Drawing::add_weld_symbol`] with the sign on both sides, the contour and the tail of
+    /// `marks`. Marks of a roughness are refused.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_weld_symbol_with(
+        &mut self,
+        tip: (f64, f64),
+        start: (f64, f64),
+        kind: Weld,
+        other_side: bool,
+        size: &str,
+        all_around: bool,
+        field: bool,
+        marks: &Marks,
+        h: f64,
+    ) -> Result<(), String> {
         valid(h, &[tip, start])?;
+        if marks.of_roughness() {
+            return Err("a lay, all round and an allowance are marks of a roughness".to_owned());
+        }
         if (tip.0 - start.0).hypot(tip.1 - start.1) < h {
             return Err("the arrow of a weld is shorter than the height of the text".to_owned());
         }
         let (x, y) = start;
         let length = 10.0 * h;
         let s = h;
-        let side = if other_side { 1.0 } else { -1.0 };
         let mut parts = vec![line(tip, start), line(start, (x + length, y))];
         // the head of the arrow: two short strokes, a quarter turn either side of the line
         let (dx, dy) = (start.0 - tip.0, start.1 - tip.1);
@@ -246,7 +442,30 @@ impl Drawing {
             parts.push(line(tip, back));
         }
         let x0 = x + length / 2.0;
-        sign(&mut parts, kind, x0, y, side, s);
+        let sides: &[f64] = if marks.both {
+            &[-1.0, 1.0]
+        } else if other_side {
+            &[1.0]
+        } else {
+            &[-1.0]
+        };
+        for &side in sides {
+            sign(&mut parts, kind, x0, y, side, s);
+            if let Some(contour) = marks.contour {
+                contour_of(&mut parts, contour, x0, y, side, s);
+            }
+        }
+        if !marks.tail.is_empty() {
+            let end = x + length;
+            parts.push(line((end, y), (end + h, y + h)));
+            parts.push(line((end, y), (end + h, y - h)));
+            self.notes.push(Note {
+                at: (end + 1.2 * h, y - 0.35 * h),
+                text: marks.tail.clone(),
+                measures: None,
+                level: 0,
+            });
+        }
         if all_around {
             parts.push((Layer::Outline, Entity::Circle(start, 0.5 * h)));
         }
@@ -259,15 +478,17 @@ impl Drawing {
         }
         self.entities.extend(parts);
         if !size.is_empty() {
-            self.notes.push(Note {
-                at: (
-                    x0 - 0.6 * s - text_width(size.chars().count(), h),
-                    y + side * s - 0.3 * h,
-                ),
-                text: size.to_owned(),
-                measures: None,
-                level: 0,
-            });
+            for &side in sides {
+                self.notes.push(Note {
+                    at: (
+                        x0 - 0.8 * s - text_width(size.chars().count(), h),
+                        y + side * s - 0.3 * h,
+                    ),
+                    text: size.to_owned(),
+                    measures: None,
+                    level: 0,
+                });
+            }
         }
         Ok(())
     }
@@ -347,6 +568,37 @@ fn sign(parts: &mut Vec<(Layer, Entity)>, kind: Weld, x0: f64, y: f64, side: f64
     }
 }
 
+/// The mark of the contour past the sign of a weld, on the side `side` of the reference line.
+fn contour_of(
+    parts: &mut Vec<(Layer, Entity)>,
+    contour: Contour,
+    x0: f64,
+    y: f64,
+    side: f64,
+    s: f64,
+) {
+    let base = y + side * 1.3 * s;
+    // a circle of this radius spans the width of the sign with a rise of a quarter of it
+    let (r, half) = (0.625 * s, 53.130_102_354_155_98);
+    let (up, down) = ((90.0 - half, 90.0 + half), (270.0 - half, 270.0 + half));
+    match contour {
+        Contour::Flush => parts.push(line((x0 - 0.5 * s, base), (x0 + 0.5 * s, base))),
+        Contour::Convex | Contour::Concave => {
+            let bulge_out = contour == Contour::Convex;
+            let crest = base + side * 0.25 * s;
+            let (centre, angles) = if bulge_out {
+                (crest - side * r, if side > 0.0 { up } else { down })
+            } else {
+                (base + side * r, if side > 0.0 { down } else { up })
+            };
+            parts.push((
+                Layer::Outline,
+                Entity::Arc((x0, centre), r, angles.0, angles.1),
+            ));
+        }
+    }
+}
+
 /// An empty sheet to draw symbols on.
 pub fn blank() -> Drawing {
     Drawing {
@@ -402,6 +654,110 @@ mod tests {
         }
         assert_eq!(Weld::parse("J"), Some(Weld::J));
         assert_eq!(Weld::parse("x"), None);
+    }
+
+    #[test]
+    fn a_contour_sits_past_the_sign_and_bulges_the_way_it_is_named() {
+        for side in [-1.0, 1.0] {
+            for contour in Contour::ALL {
+                assert_eq!(Contour::parse(contour.name()), Some(contour));
+                let mut parts = Vec::new();
+                contour_of(&mut parts, contour, 0.0, 0.0, side, 1.0);
+                let ys: Vec<f64> = match parts[0].1 {
+                    Entity::Line(a, b) => vec![a.1, (a.1 + b.1) / 2.0, b.1],
+                    Entity::Arc(c, r, a0, a1) => [a0, (a0 + a1) / 2.0, a1]
+                        .iter()
+                        .map(|a| c.1 + r * a.to_radians().sin())
+                        .collect(),
+                    _ => panic!("a line or an arc"),
+                };
+                let ys: Vec<f64> = ys.iter().map(|y| y * side).collect();
+                let (ends, middle) = ((ys[0] + ys[2]) / 2.0, ys[1]);
+                assert!((ys[0] - ys[2]).abs() < 1.0e-9 && ys.iter().all(|y| *y > 1.0));
+                match contour {
+                    Contour::Flush => assert!((middle - ends).abs() < 1.0e-9),
+                    Contour::Convex => assert!((middle - ends - 0.25).abs() < 1.0e-9),
+                    Contour::Concave => assert!((ends - middle - 0.25).abs() < 1.0e-9),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_sides_and_a_tail_and_the_marks_of_a_roughness() {
+        let weld = |marks: &Marks| {
+            let mut d = blank();
+            d.add_weld_symbol_with(
+                (0.0, 0.0),
+                (10.0, 8.0),
+                Weld::V,
+                false,
+                "4",
+                false,
+                false,
+                marks,
+                2.5,
+            )
+            .unwrap();
+            d
+        };
+        let one = weld(&Marks::default());
+        let both = weld(&Marks {
+            both: true,
+            ..Marks::default()
+        });
+        assert_eq!(both.entities.len(), one.entities.len() + 2);
+        assert_eq!(both.notes.len(), 2);
+        let tail = weld(&Marks {
+            tail: "111".into(),
+            ..Marks::default()
+        });
+        assert_eq!(tail.entities.len(), one.entities.len() + 2);
+        assert!(tail.notes.iter().any(|n| n.text == "111"));
+        for lay in Lay::ALL {
+            assert_eq!(Lay::parse(lay.name()), Some(lay));
+            let mut d = blank();
+            let marks = Marks {
+                lay: Some(lay),
+                around: true,
+                allowance: "0.5".into(),
+                ..Marks::default()
+            };
+            d.add_roughness_symbol_with((0.0, 0.0), Machining::Any, "Ra 1.6", &marks, 2.5)
+                .unwrap();
+            // the V and the bar, the circle, and two strokes or a letter
+            let letters = matches!(
+                lay,
+                Lay::Multi | Lay::Circular | Lay::Radial | Lay::Particulate
+            );
+            assert_eq!(d.entities.len(), if letters { 4 } else { 6 }, "{}", lay.name());
+            assert_eq!(d.notes.len(), if letters { 3 } else { 2 });
+        }
+        // the marks of one kind of symbol are refused on the other
+        let weld_mark = Marks {
+            both: true,
+            ..Marks::default()
+        };
+        assert!(blank()
+            .add_roughness_symbol_with((0.0, 0.0), Machining::Any, "", &weld_mark, 2.5)
+            .is_err());
+        let rough_mark = Marks {
+            around: true,
+            ..Marks::default()
+        };
+        assert!(blank()
+            .add_weld_symbol_with(
+                (0.0, 0.0),
+                (10.0, 8.0),
+                Weld::V,
+                false,
+                "",
+                false,
+                false,
+                &rough_mark,
+                2.5
+            )
+            .is_err());
     }
 
     fn angle(a: (f64, f64), b: (f64, f64)) -> f64 {

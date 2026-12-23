@@ -1404,7 +1404,7 @@ pub fn evaluate(
         };
         let h = s.note.text_height_um;
         if let Some(sym) = n.symbol {
-            match symbol_prims(&n.layer, sym, &n.text, n.at, tip, h) {
+            match symbol_prims(&n.layer, sym, &n.marks, &n.text, n.at, tip, h) {
                 Ok(p) => prims.extend(p),
                 Err(detail) => issues.push(Issue {
                     code: BAD_NOTE,
@@ -1544,6 +1544,7 @@ fn layers_of(
 fn symbol_prims(
     layer: &str,
     symbol: super::model::SheetSymbol,
+    marks: &crate::symbols::Marks,
     text: &str,
     at: (i64, i64),
     tip: (i64, i64),
@@ -1560,7 +1561,7 @@ fn symbol_prims(
     let mut prims = Vec::new();
     match symbol {
         SheetSymbol::Roughness(m) => {
-            d.add_roughness_symbol(a, m, text, hm)?;
+            d.add_roughness_symbol_with(a, m, text, marks, hm)?;
             prims.push(Prim::line(layer, at, tip));
         }
         SheetSymbol::Weld {
@@ -1568,7 +1569,9 @@ fn symbol_prims(
             other_side,
             all_around,
             field,
-        } => d.add_weld_symbol(t, a, kind, other_side, text, all_around, field, hm)?,
+        } => d.add_weld_symbol_with(
+            t, a, kind, other_side, text, all_around, field, marks, hm,
+        )?,
     }
     let um = |p: (f64, f64)| super::prim::pt(p.0 * MM, p.1 * MM);
     for (_, e) in &d.entities {
