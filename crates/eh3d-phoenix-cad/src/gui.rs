@@ -3575,6 +3575,15 @@ impl App {
                             {
                                 form_action = Some(FormAction::BrokenSection);
                             }
+                            if ui
+                                .add_enabled(
+                                    !kinds.is_empty(),
+                                    egui::Button::new(Msg::PlAddHalfSection.tr(lang)),
+                                )
+                                .clicked()
+                            {
+                                form_action = Some(FormAction::HalfSection);
+                            }
                         });
                         ui.horizontal_wrapped(|ui| {
                             ui.add(

@@ -65,6 +65,7 @@
 //! stack <id> <name>                    (a stack of tolerances of dimensions of the sheet)
 //! link <+|-> <dimension id>            (from 1 to 32)
 //! required <min nm|-> <max nm|->       (only when a gap is required)
+//! half <nm>                            (after `section`: a half section from that coordinate)
 //! symbol roughness <any|required|prohibited>
 //! symbol weld <fillet|square|v|u|bevel|j|spot|seam|plug|back> <arrow|other> <0|1 all round> <0|1 on site>
 //! both 1                             (of a weld: the sign on both sides)
@@ -328,6 +329,9 @@ pub struct SectionCut {
     /// runs along the first axis of the picture of the section view; the first plane holds up to
     /// the first step, each step holds from its coordinate to the next one.
     pub steps: Vec<CutStep>,
+    /// A half section: the cut holds from this coordinate along the first axis of the picture,
+    /// and what is before it is seen from outside (never with `steps`).
+    pub half_nm: Option<i64>,
 }
 
 /// The most planes after the first one of a broken section.
@@ -1793,6 +1797,9 @@ impl Plan {
             if c.at_nm.abs() > 1_000_000_000_000 {
                 return Err(sec("the cut is within a kilometre of the origin".into()));
             }
+            if c.half_nm.is_some() && !c.steps.is_empty() {
+                return Err(sec("a half section has one plane".into()));
+            }
             if !c.steps.is_empty() {
                 if c.steps.len() > MAX_CUT_STEPS {
                     return Err(sec(format!(
@@ -1984,6 +1991,9 @@ impl Plan {
             line(format!("hidden {}", u8::from(v.hidden)));
             if let Some(c) = &v.section {
                 line(format!("section {} {} {}", c.parent, c.label, c.at_nm));
+                if let Some(from) = c.half_nm {
+                    line(format!("half {from}"));
+                }
                 for st in &c.steps {
                     line(format!("cutstep {} {}", st.from_nm, st.at_nm));
                 }
@@ -2474,10 +2484,22 @@ impl Plan {
                         label: (*label).to_string(),
                         at_nm: int(pos)?,
                         steps: Vec::new(),
+                        half_nm: None,
                     };
                     if let Some(v) = p.views.last_mut() {
                         if v.section.replace(cut).is_some() {
                             return Err(bad(format!("line {at}: section twice")));
+                        }
+                    }
+                }
+                (Cur::View, "half") => {
+                    let from = int(rest)?;
+                    match p.views.last_mut().and_then(|v| v.section.as_mut()) {
+                        Some(c) if c.half_nm.is_none() => c.half_nm = Some(from),
+                        _ => {
+                            return Err(bad(format!(
+                                "line {at}: half comes once, after the section line of its view"
+                            )))
                         }
                     }
                 }
