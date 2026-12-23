@@ -325,9 +325,9 @@ pub fn round_edge_any(
     })
 }
 
-/// Chamfers the straight edge from `a` to `b` (millimetres): a flat face joins the two faces of the
-/// edge, meeting each one `distance_mm` from it. The edge is found as by [`round_edge_any`]; a
-/// convex one loses material and a concave one is filled.
+/// Chamfers the convex straight edge from `a` to `b` (millimetres): a flat face joins the two faces
+/// of the edge, meeting each one `distance_mm` from it. The edge is found as by [`round_edge_any`];
+/// a concave one is refused.
 pub fn chamfer_edge(
     solid: &Mesh,
     a: P3,
@@ -340,30 +340,13 @@ pub fn chamfer_edge(
     }
     let d = distance_mm * NM;
     let edge = Edge::find(solid, a, b, (0.25 * d).max(1.0e3))?;
+    if edge.concave {
+        return Err("a concave straight edge is rounded, not chamfered".to_owned());
+    }
     edge.fits(d, "distance")?;
     let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
-    let beyond = if edge.concave { -INTO * d } else { d };
-    let wedge = edge.wedge(d, 0.41 * d);
-    let tool = if edge.concave {
-        // a triangle whose long side is the flat face, run on a little into the material
-        // through both faces, so that it crosses them and ends on neither
-        let [t1, _, corner, _, t2] = wedge;
-        let on = |from: [f64; 2], to: [f64; 2]| {
-            [
-                to[0] + 0.1 * (to[0] - from[0]),
-                to[1] + 0.1 * (to[1] - from[1]),
-            ]
-        };
-        prism_over(
-            &[on(t2, t1), corner, on(t1, t2)],
-            axis,
-            lo - beyond,
-            hi + beyond,
-        )
-    } else {
-        prism_over(&wedge, axis, lo - beyond, hi + beyond)
-    };
-    let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
+    let tool = prism_over(&edge.wedge(d, 0.5 * d), axis, lo - d, hi + d);
+    let out = meshbool::boolean(solid, &tool, Op::Difference, max_triangles)?;
     Ok(Rounded {
         mesh: out.mesh,
         closed: out.closed,
@@ -1073,9 +1056,7 @@ mod tests {
         assert!(r.closed);
         let added = mm3(&r.mesh) - before;
         assert!((added - taken(3.0, 10.0)).abs() < 0.1, "{added}");
-        let c = chamfer_edge(&l, a, b, 3.0, 400_000).unwrap();
-        assert!(c.closed);
-        assert!((mm3(&c.mesh) - before - 45.0).abs() < 1.0e-2);
+        assert!(chamfer_edge(&l, a, b, 3.0, 400_000).is_err());
     }
 
     /// A disc of radius 10 and height 4 with a boss of radius 4 up to height 10.

@@ -741,10 +741,9 @@ fn split_sides(points: &[P3], triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>,
     let mut done = Vec::with_capacity(triangles.len());
     let mut stack = triangles;
     let mut steps = 0usize;
-    let limit = 2_000_000 + 64 * stack.len();
     while let Some(t) = stack.pop() {
         steps += 1;
-        if steps > limit {
+        if steps > 50_000_000 {
             return Err("the sides of the result could not be put in order".to_owned());
         }
         // a triangle that has gone thin (its corners on one line to within the reach of the
@@ -844,39 +843,13 @@ pub fn boolean(a: &Mesh, b: &Mesh, op: Op, max_triangles: usize) -> Result<Outco
     } else {
         SHIFT_NM
     };
-    // a surface that cannot be put in order or closed with one move of the second solid may be
-    // with another: the other moves keep the signs of the first one
-    let mut first = None;
-    for (turn, size) in NUDGES {
-        let by: P3 =
-            std::array::from_fn(|k| shift[k].signum() * shift[(k + turn) % 3].abs() * size);
-        let tb: Vec<[P3; 3]> = unmoved.iter().map(|t| t.map(|p| add(p, by))).collect();
-        match moved_boolean(&ta, &tb, op, max_triangles) {
-            Ok(out) if out.closed => return Ok(out),
-            // a result over the limit is over it with any move
-            Err(e) if e.starts_with("the result has more than") => return Err(e),
-            other => {
-                first.get_or_insert(other);
-            }
-        }
-    }
-    first.unwrap_or_else(|| Err("no move of the second solid was tried".to_owned()))
-}
-
-/// The moves that are tried, one after another: which axis each component of the shift is taken
-/// from (counted round from its own) and how many times as large it is.
-const NUDGES: [(usize, f64); 4] = [(0, 1.0), (1, 1.0), (2, 3.0), (0, 7.0)];
-
-/// The operation with the second solid already moved.
-fn moved_boolean(
-    ta: &[[P3; 3]],
-    tb: &[[P3; 3]],
-    op: Op,
-    max_triangles: usize,
-) -> Result<Outcome, String> {
-    let (of_a, of_b) = crossings(ta, tb);
-    let in_b = Inside::new(tb);
-    let in_a = Inside::new(ta);
+    let tb: Vec<[P3; 3]> = unmoved
+        .into_iter()
+        .map(|t| t.map(|p| add(p, shift)))
+        .collect();
+    let (of_a, of_b) = crossings(&ta, &tb);
+    let in_b = Inside::new(&tb);
+    let in_a = Inside::new(&ta);
 
     let mut kept: Vec<[P3; 3]> = Vec::new();
     let (a_inside, b_inside, b_flip) = match op {
@@ -884,13 +857,13 @@ fn moved_boolean(
         Op::Difference => (false, true, true),
         Op::Intersection => (true, true, false),
     };
-    let from_first = keep(ta, &of_a, tb, &in_b, a_inside, false, &mut kept)?;
+    let from_first = keep(&ta, &of_a, &tb, &in_b, a_inside, false, &mut kept)?;
     if kept.len() > max_triangles {
         return Err(format!(
             "the result has more than {max_triangles} triangles"
         ));
     }
-    let from_second = keep(tb, &of_b, ta, &in_a, b_inside, b_flip, &mut kept)?;
+    let from_second = keep(&tb, &of_b, &ta, &in_a, b_inside, b_flip, &mut kept)?;
     if kept.len() > max_triangles {
         return Err(format!(
             "the result has more than {max_triangles} triangles"
