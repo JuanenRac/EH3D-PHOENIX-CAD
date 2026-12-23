@@ -588,7 +588,23 @@ fn number(v: f64) -> String {
 
 /// `tolerance-stack LINK... [--table FILE] [--csv]`: each link is `[NAME=][+|-]NOMINAL[:TOL|:UP:LOW|:CLASS]`.
 fn stack(args: &[String]) -> Result<(String, bool), String> {
-    let a = Args::parse(args, &["--table"], &["--csv"])?;
+    let a = Args::parse(args, &["--table", "--min", "--max"], &["--csv"])?;
+    let bound = |name: &str| -> Result<Option<f64>, String> {
+        a.value(name)
+            .map(|t| {
+                t.parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| format!("{t}: {name} is a gap in millimetres"))
+            })
+            .transpose()
+    };
+    let (min, max) = (bound("--min")?, bound("--max")?);
+    if let (Some(lo), Some(hi)) = (min, max) {
+        if lo > hi {
+            return Err("--min is above --max".to_owned());
+        }
+    }
     let table = match a.value("--table") {
         Some(path) => {
             let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -602,6 +618,8 @@ fn stack(args: &[String]) -> Result<(String, bool), String> {
         .map(|w| tolstack::parse_link(w, &table))
         .collect::<Result<_, _>>()?;
     let s = tolstack::stack(&links)?;
+    let required = min.is_some() || max.is_some();
+    let (worst_ok, rss_ok) = tolstack::meets(&s, min, max);
     if a.has("--csv") {
         let mut out = String::from("name,sign,nominal_mm,upper_mm,lower_mm,share_pct\n");
         for (l, (_, share)) in links.iter().zip(&s.shares) {
@@ -623,7 +641,17 @@ fn stack(args: &[String]) -> Result<(String, bool), String> {
             number(s.rss_mean),
             number(s.rss_half)
         ));
-        return Ok((out, true));
+        if required {
+            let side = |v: Option<f64>| v.map(number).unwrap_or_default();
+            out.push_str(&format!(
+                "required_min,,{},,,\nrequired_max,,{},,,\nworst_ok,,{},,,\nrss_ok,,{},,,\n",
+                side(min),
+                side(max),
+                u8::from(worst_ok),
+                u8::from(rss_ok)
+            ));
+        }
+        return Ok((out, worst_ok));
     }
     let mut out = String::new();
     let lines = [
@@ -663,7 +691,17 @@ fn stack(args: &[String]) -> Result<(String, bool), String> {
         out.push_str(Msg::IsoUnverified.tr(a.lang));
         out.push('\n');
     }
-    Ok((out, true))
+    if required {
+        let side = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), number);
+        let verdict = match (worst_ok, rss_ok) {
+            (true, _) => Msg::StackMet,
+            (false, true) => Msg::StackMetRss,
+            (false, false) => Msg::StackNotMet,
+        };
+        out.push_str(&fill(verdict.tr(a.lang), &[&side(min), &side(max)]));
+        out.push('\n');
+    }
+    Ok((out, worst_ok))
 }
 
 fn dim_of(text: &str) -> Result<Dim, String> {

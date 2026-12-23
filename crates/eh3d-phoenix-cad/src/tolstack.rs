@@ -125,6 +125,20 @@ pub fn parse_link(text: &str, table: &Table) -> Result<Link, String> {
     })
 }
 
+/// Whether the gap of a chain stays within what is required of it (a side with no requirement is
+/// free): in the worst case, and in the statistical estimate.
+pub fn meets(s: &Stack, min: Option<f64>, max: Option<f64>) -> (bool, bool) {
+    // a micrometre of a millimetre is the rounding of the sums, not a failure
+    const SLACK: f64 = 1.0e-9;
+    let within = |lo: f64, hi: f64| {
+        min.is_none_or(|m| lo >= m - SLACK) && max.is_none_or(|m| hi <= m + SLACK)
+    };
+    (
+        within(s.worst_min, s.worst_max),
+        within(s.rss_mean - s.rss_half, s.rss_mean + s.rss_half),
+    )
+}
+
 /// The gap a chain gives.
 pub fn stack(links: &[Link]) -> Result<Stack, String> {
     if links.is_empty() || links.len() > MAX_LINKS {
@@ -230,6 +244,17 @@ mod tests {
         );
         assert!((s.worst_max - (6.0 + 0.3 + 0.0)).abs() < 1.0e-9);
         assert!((s.rss_mean - (6.0 + 0.2 - 0.05)).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn a_requirement_is_met_in_the_worst_case_in_the_estimate_or_not_at_all() {
+        let s = stack(&[link("+100:0.1"), link("-40:0.05"), link("-59:0.05")]).unwrap();
+        // the worst case runs from 0.8 to 1.2 and the estimate is within 1 +- 0.123
+        assert_eq!(meets(&s, None, None), (true, true));
+        assert_eq!(meets(&s, Some(0.8), Some(1.2)), (true, true));
+        assert_eq!(meets(&s, Some(0.85), None), (false, true));
+        assert_eq!(meets(&s, None, Some(1.15)), (false, true));
+        assert_eq!(meets(&s, Some(0.95), Some(1.05)), (false, false));
     }
 
     #[test]

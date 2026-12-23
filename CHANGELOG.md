@@ -13,6 +13,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **The gap a chain of tolerances leaves can be checked against what is required (`tolerance-stack ... --min GAP --max GAP`):** the report says whether the requirement is met in the worst case, only in the statistical estimate or not at all, in the eight languages (written without a native review), and the command ends with 1 when the worst case does not meet it.
 - **A tolerance can be written as the two limits of the size (`sheet.dim.tol_style = limits`):** `25.100/24.950` takes the place of the value and its deviations, the sign of a diameter or the R of a radius staying in front; a fit gives the limits of the hole and then of the shaft.
 - **A roughness symbol can say more:** the lay of the surface (parallel, perpendicular, crossed, M, C, R or P), the circle that means every surface round the outline (`--all-around`) and the machining allowance, with `drawing-symbol --lay` and `--allowance`, in the notes of a sheet and in the panel; the shapes have not been compared with a standard.
 - **A weld symbol can say more:** the sign on both sides of the reference line, a flush, convex or concave contour and a text in the tail (the process), with `drawing-symbol --both-sides`, `--contour` and `--tail`, in the notes of a drawing sheet (lines `both`, `contour` and `tail` of the drawing; an older program refuses a sheet that has them) and in the panel.
