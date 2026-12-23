@@ -439,7 +439,7 @@ fn symbol_notes_are_written_read_and_drawn_on_the_sheet() {
         "symbol roughness removal",
         "symbol weld fillet other 2 1",
         "symbol weld fillet side 1 1",
-        "symbol weld bevel arrow 0 0",
+        "symbol weld groove arrow 0 0",
         "symbol bevel",
     ] {
         let t = text.replacen("symbol roughness required", wrong, 1);
