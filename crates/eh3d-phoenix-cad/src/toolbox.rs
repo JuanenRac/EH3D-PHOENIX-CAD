@@ -249,6 +249,8 @@ words! {
     CENTREXYW = ["Centre in x and y", "Centrar en x e y", "Centra in x e y", "In x und y zentrieren", "Centrer en x et y", "Centrar em x e y", "在 x、y 方向居中", "x・y で中央へ"];
     DXFW = ["Drawing to write", "Dibujo a escribir", "Disegno da scrivere", "Zeichnung schreiben", "Dessin à écrire", "Desenho a escrever", "要写出的图纸", "書き出す図面"];
     HOLEW = ["Hole diameter", "Diámetro del taladro", "Diametro del foro", "Bohrungsdurchmesser", "Diamètre du trou", "Diâmetro do furo", "孔径", "穴の直径"];
+    FITW = ["Fit inside X:Y:Z", "Encajar en X:Y:Z", "Adatta a X:Y:Z", "Einpassen in X:Y:Z", "Ajuster dans X:Y:Z", "Ajustar a X:Y:Z", "缩放以放入 X:Y:Z", "X:Y:Z に収める"];
+    FROMUNITW = ["File is in", "El fichero está en", "Il file è in", "Datei ist in", "Le fichier est en", "O ficheiro está em", "文件单位", "ファイルの単位"];
     PROJECT = ["Project", "Proyecto", "Progetto", "Projekt", "Projet", "Projeto", "项目", "プロジェクト"];
     SKETCHF = ["Sketch or project", "Croquis o proyecto", "Schizzo o progetto", "Skizze oder Projekt", "Esquisse ou projet", "Esboço ou projeto", "草图或项目", "スケッチまたはプロジェクト"];
     FILEIN = ["File to read", "Fichero de entrada", "File da leggere", "Eingabedatei", "Fichier à lire", "Ficheiro a ler", "输入文件", "入力ファイル"];
@@ -1664,6 +1666,12 @@ pub const COMMANDS: &[Command] = &[
             arg("--mirror", AXIS, Kind::Text),
             arg("--move", MOVEBY, Kind::Text),
             arg("--colors", COLORSW, Kind::Flag(false)),
+            arg(
+                "--from-unit",
+                FROMUNITW,
+                Kind::Choice(&["", "cm", "m", "in"])
+            ),
+            arg("--fit", FITW, Kind::Text),
             arg("--center-xy", CENTREXYW, Kind::Flag(false)),
             arg("--on-bed", BEDW, Kind::Flag(false)),
             OVERW

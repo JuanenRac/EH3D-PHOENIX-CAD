@@ -243,12 +243,21 @@ fn convert(args: &[String]) -> Result<(String, bool), String> {
 }
 
 /// `mesh-transform IN OUT [--scale F|FX:FY:FZ] [--rotate AXIS:DEGREES] [--about X:Y:Z]
-/// [--mirror AXIS[:POSITION]] [--move X:Y:Z] [--center-xy] [--on-bed]`, applied in this order.
+/// [--mirror AXIS[:POSITION]] [--move X:Y:Z] [--from-unit mm|cm|m|in] [--fit X:Y:Z] [--center-xy]
+/// [--on-bed]`; the unit is applied first, then the others in the order written, then the fit and
+/// the placing.
 fn transform(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
         &[
-            "--config", "--scale", "--rotate", "--about", "--mirror", "--move",
+            "--config",
+            "--scale",
+            "--rotate",
+            "--about",
+            "--mirror",
+            "--move",
+            "--fit",
+            "--from-unit",
         ],
         &[
             "--ascii",
@@ -271,13 +280,26 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
         && a.value("--move").is_none()
         && !a.has("--center-xy")
         && !a.has("--on-bed")
+        && a.value("--fit").is_none()
+        && a.value("--from-unit").is_none()
     {
         return Err(
-            "give at least one of --scale, --rotate, --mirror, --move, --center-xy and --on-bed"
+            "give at least one of --from-unit, --scale, --rotate, --mirror, --move, --fit, --center-xy and --on-bed"
                 .to_owned(),
         );
     }
+    let unit = match a.value("--from-unit") {
+        None => None,
+        Some("mm") => Some(1.0),
+        Some("cm") => Some(10.0),
+        Some("m") => Some(1000.0),
+        Some("in") => Some(25.4),
+        Some(other) => return Err(format!("{other}: --from-unit is mm, cm, m or in")),
+    };
     for Body { mesh, .. } in &mut bodies {
+        if let Some(f) = unit {
+            *mesh = meshops::scale(mesh, [f; 3], [0.0; 3])?;
+        }
         if let Some(t) = a.value("--scale") {
             let parts: Vec<f64> = t
                 .split(':')
@@ -312,11 +334,46 @@ fn transform(args: &[String]) -> Result<(String, bool), String> {
             *mesh = meshops::translate(mesh, point_nm(t, a.lang)?)?;
         }
     }
+    if let Some(t) = a.value("--fit") {
+        fit(&mut bodies, point_nm(t, a.lang)?)?;
+    }
     if a.has("--center-xy") || a.has("--on-bed") {
         place(&mut bodies, a.has("--center-xy"), a.has("--on-bed"))?;
     }
     text.push_str(&write_out(&output, &bodies, &a, &ui, schema_of(&a)?)?);
     Ok((text, true))
+}
+
+/// Scales all the solids together by one factor, about the origin, so that the box round them is
+/// as large as fits in `size` (nanometres).
+fn fit(bodies: &mut [Body], size: P3) -> Result<(), String> {
+    if size.iter().any(|v| *v <= 0.0) {
+        return Err("--fit needs a size more than 0 along every axis".to_owned());
+    }
+    let mut ends: Option<(P3, P3)> = None;
+    for body in bodies.iter() {
+        if let Some((low, high)) = crate::meshprint::bounds(&body.mesh) {
+            let (lo, hi) = ends.get_or_insert((low, high));
+            for k in 0..3 {
+                lo[k] = lo[k].min(low[k]);
+                hi[k] = hi[k].max(high[k]);
+            }
+        }
+    }
+    let Some((low, high)) = ends else {
+        return Ok(());
+    };
+    let factor = (0..3)
+        .filter(|&k| high[k] > low[k])
+        .map(|k| size[k] / (high[k] - low[k]))
+        .fold(f64::INFINITY, f64::min);
+    if !factor.is_finite() {
+        return Err("the solids have no size to fit".to_owned());
+    }
+    for body in bodies {
+        body.mesh = meshops::scale(&body.mesh, [factor; 3], [0.0; 3])?;
+    }
+    Ok(())
 }
 
 /// Moves all the solids together: the middle of their box over the origin in x and y, and their
@@ -656,6 +713,55 @@ mod tests {
 
     fn s(p: &Path) -> String {
         p.to_string_lossy().into_owned()
+    }
+
+    fn size_of(path: &Path) -> [f64; 3] {
+        let read = interchange::read_file_checked(
+            &s(path),
+            &fs::read(path).unwrap(),
+            &ReadLimits::shipped(),
+        )
+        .unwrap();
+        let (low, high) = crate::meshprint::bounds(&read.bodies[0].mesh).unwrap();
+        [high[0] - low[0], high[1] - low[1], high[2] - low[2]]
+    }
+
+    #[test]
+    fn a_file_in_another_unit_is_brought_to_millimetres() {
+        let dir = folder();
+        let start = cube_file(&dir, "a.stl");
+        let out = dir.join("inch.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--from-unit", "in"]),
+        )
+        .unwrap();
+        for side in size_of(&out) {
+            assert!((side - 254.0e6).abs() < 100.0, "{side}");
+        }
+        assert!(run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--from-unit", "ft", "--overwrite"])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_solid_is_scaled_to_fit_a_size() {
+        let dir = folder();
+        let start = cube_file(&dir, "a.stl");
+        let out = dir.join("fit.stl");
+        run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--fit", "100:40:60"]),
+        )
+        .unwrap();
+        assert_eq!(size_of(&out), [40.0e6; 3]);
+        assert!(run(
+            "mesh-transform",
+            &args(&[&s(&start), &s(&out), "--fit", "0:1:1", "--overwrite"])
+        )
+        .is_err());
     }
 
     #[test]
