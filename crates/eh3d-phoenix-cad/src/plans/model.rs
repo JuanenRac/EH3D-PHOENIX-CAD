@@ -62,6 +62,9 @@
 //! anchor face <view id> <node id> <x|y|z> <min|max>
 //! at <x um> <y um>
 //! centre 1                           (only when the note marks a centre)
+//! stack <id> <name>                    (a stack of tolerances of dimensions of the sheet)
+//! link <+|-> <dimension id>            (from 1 to 32)
+//! required <min nm|-> <max nm|->       (only when a gap is required)
 //! symbol roughness <any|required|prohibited>
 //! symbol weld <fillet|square|v|u|bevel|j|spot|seam|plug|back> <arrow|other> <0|1 all round> <0|1 on site>
 //! both 1                             (of a weld: the sign on both sides)
@@ -531,6 +534,36 @@ pub struct Dim {
     pub extra: Vec<String>,
 }
 
+/// The most links of a stack of tolerances of a sheet.
+pub const MAX_STACK_LINKS: usize = 32;
+
+/// One link of a stack: a linear dimension of the sheet and whether it takes away from the gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackLink {
+    /// The dimension.
+    pub dim: Id,
+    /// Whether a larger size makes the gap smaller.
+    pub minus: bool,
+}
+
+/// A stack of tolerances of the sheet: a chain of its dimensions, worked out again from the model
+/// with every evaluation and written as a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackRec {
+    /// Its identity.
+    pub id: Id,
+    /// Its name.
+    pub name: String,
+    /// The links, in order.
+    pub links: Vec<StackLink>,
+    /// The smallest gap required, in nanometres.
+    pub min_nm: Option<i64>,
+    /// The largest gap required, in nanometres.
+    pub max_nm: Option<i64>,
+    /// The lines of a newer program that the record keeps.
+    pub extra: Vec<String>,
+}
+
 /// A balloon: a number in a circle with a leader to a place of a view, tied to a part of the bill.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Balloon {
@@ -702,6 +735,8 @@ pub struct Plan {
     pub balloons: Vec<Balloon>,
     /// The notes, in order.
     pub notes: Vec<Note>,
+    /// The stacks of tolerances, in order.
+    pub stacks: Vec<StackRec>,
 }
 
 fn bad(why: impl Into<String>) -> CadError {
@@ -767,12 +802,14 @@ impl Plan {
             dims: Vec::new(),
             balloons: Vec::new(),
             notes: Vec::new(),
+            stacks: Vec::new(),
         }
     }
 
     /// Whether the sheet needs version 2 of the text: it has a broken view, a note or an attribute.
     pub fn needs_v2(&self) -> bool {
         !self.notes.is_empty()
+            || !self.stacks.is_empty()
             || self.views.iter().any(|v| v.brk.is_some())
             || self.parts.values().any(|p| !p.attrs.is_empty())
     }
@@ -936,6 +973,7 @@ impl Plan {
             || self.dims.iter().any(|d| d.id == id)
             || self.balloons.iter().any(|b| b.id == id)
             || self.notes.iter().any(|n| n.id == id)
+            || self.stacks.iter().any(|t| t.id == id)
     }
 
     /// The view of an id.
@@ -1283,6 +1321,29 @@ impl Plan {
         Ok(())
     }
 
+    /// Adds a stack of tolerances.
+    pub fn add_stack(&mut self, stack: StackRec, s: &SheetSettings) -> Result<(), CadError> {
+        if self.id_in_use(stack.id) {
+            return Err(CadError::Duplicate(stack.id.to_string()));
+        }
+        let mut next = self.clone();
+        next.stacks.push(stack);
+        next.validate(s)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Takes a stack of tolerances away.
+    pub fn remove_stack(&mut self, id: Id) -> Result<(), CadError> {
+        let at = self
+            .stacks
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or_else(|| CadError::UnknownName(id.to_string()))?;
+        self.stacks.remove(at);
+        Ok(())
+    }
+
     /// Takes a note away.
     pub fn remove_note(&mut self, id: Id, s: &SheetSettings) -> Result<(), CadError> {
         let at = self
@@ -1602,6 +1663,20 @@ impl Plan {
                 valid_attr(k, v, s)?;
             }
         }
+        if self.stacks.len() > s.max_notes {
+            return Err(bad("too many stacks of tolerances"));
+        }
+        for t in &self.stacks {
+            if !valid_text(&t.name, s.max_text) {
+                return Err(bad("the name of a stack is one line within the limit of a text"));
+            }
+            if t.links.is_empty() || t.links.len() > MAX_STACK_LINKS {
+                return Err(bad("a stack has from 1 to 32 links"));
+            }
+            if t.min_nm.zip(t.max_nm).is_some_and(|(a, b)| a > b) {
+                return Err(bad("the smallest gap required is above the largest"));
+            }
+        }
         let lines = self
             .head_extra
             .iter()
@@ -1609,6 +1684,7 @@ impl Plan {
             .chain(self.dims.iter().flat_map(|v| v.extra.iter()))
             .chain(self.balloons.iter().flat_map(|v| v.extra.iter()))
             .chain(self.notes.iter().flat_map(|v| v.extra.iter()))
+            .chain(self.stacks.iter().flat_map(|v| v.extra.iter()))
             .chain(self.revisions.iter().flat_map(|v| v.extra.iter()))
             .chain(self.parts.values().flat_map(|v| v.extra.iter()));
         for l in lines {
@@ -1629,6 +1705,11 @@ impl Plan {
                 .max()
                 .unwrap_or(0),
             self.notes.iter().map(|v| v.extra.len()).max().unwrap_or(0),
+            self.stacks
+                .iter()
+                .map(|v| v.extra.len())
+                .max()
+                .unwrap_or(0),
             self.parts
                 .values()
                 .map(|v| v.extra.len())
@@ -2038,6 +2119,19 @@ impl Plan {
                 line(x.clone());
             }
         }
+        for t in &self.stacks {
+            line(format!("stack {} {}", t.id, t.name));
+            for l in &t.links {
+                line(format!("link {} {}", if l.minus { '-' } else { '+' }, l.dim));
+            }
+            if t.min_nm.is_some() || t.max_nm.is_some() {
+                let side = |v: Option<i64>| v.map_or_else(|| "-".to_string(), |v| v.to_string());
+                line(format!("required {} {}", side(t.min_nm), side(t.max_nm)));
+            }
+            for x in &t.extra {
+                line(x.clone());
+            }
+        }
         o.into_bytes()
     }
 
@@ -2116,6 +2210,11 @@ impl Plan {
                     }
                     Cur::Note => {
                         if let Some(x) = p.notes.last_mut() {
+                            x.extra.push(line);
+                        }
+                    }
+                    Cur::Stack => {
+                        if let Some(x) = p.stacks.last_mut() {
                             x.extra.push(line);
                         }
                     }
@@ -2716,6 +2815,52 @@ impl Plan {
                         n.layer = rest.to_string();
                     }
                 }
+                (_, "stack") => {
+                    head_done = true;
+                    let (a, name) = rest
+                        .split_once(' ')
+                        .ok_or_else(|| bad(format!("line {at}: stack needs an id and a name")))?;
+                    p.stacks.push(StackRec {
+                        id: id_of(a)?,
+                        name: name.to_string(),
+                        links: Vec::new(),
+                        min_nm: None,
+                        max_nm: None,
+                        extra: Vec::new(),
+                    });
+                    cur = Cur::Stack;
+                }
+                (Cur::Stack, "link") => {
+                    let (sign, d) = rest
+                        .split_once(' ')
+                        .ok_or_else(|| bad(format!("line {at}: link needs a sign and a dimension")))?;
+                    let minus = match sign {
+                        "+" => false,
+                        "-" => true,
+                        _ => return Err(bad(format!("line {at}: + or -"))),
+                    };
+                    let dim = id_of(d)?;
+                    if let Some(t) = p.stacks.last_mut() {
+                        t.links.push(StackLink { dim, minus });
+                    }
+                }
+                (Cur::Stack, "required") => {
+                    let (a, b) = rest
+                        .split_once(' ')
+                        .ok_or_else(|| bad(format!("line {at}: two numbers or -")))?;
+                    let side = |w: &str| -> Result<Option<i64>, CadError> {
+                        if w == "-" {
+                            Ok(None)
+                        } else {
+                            int(w).map(Some)
+                        }
+                    };
+                    let (lo, hi) = (side(a)?, side(b)?);
+                    if let Some(t) = p.stacks.last_mut() {
+                        t.min_nm = lo;
+                        t.max_nm = hi;
+                    }
+                }
                 (_, "balloon") => {
                     head_done = true;
                     let (a, name) = rest
@@ -2763,6 +2908,7 @@ enum Cur {
     Balloon,
     Revision,
     Note,
+    Stack,
 }
 
 impl Document {

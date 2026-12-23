@@ -144,9 +144,35 @@ fn rows(plan: &Plan, eval: &Evaluation) -> String {
     for b in &plan.balloons {
         row("balloon", &b.name, &mut out);
     }
+    for t in &plan.stacks {
+        row("stack", &t.name, &mut out);
+    }
     for (k, i) in eval.issues.iter().enumerate() {
         if !seen.contains(&k) {
             out.push_str(&format!("sheet,,problem,{},{}\n", i.code, csv(&i.detail)));
+        }
+    }
+    out
+}
+
+/// The stacks of tolerances of a sheet as comma separated values, in millimetres.
+fn stacks_csv(eval: &Evaluation) -> String {
+    let mut out = String::from("stack,row,value_min_mm,value_max_mm\n");
+    for r in &eval.stacks {
+        let Some(g) = &r.stack else {
+            out.push_str(&format!("{},not worked out,,\n", csv(&r.name)));
+            continue;
+        };
+        for (name, lo, hi) in [
+            ("nominal", g.nominal, g.nominal),
+            ("worst case", g.worst_min, g.worst_max),
+            (
+                "root sum square",
+                g.rss_mean - g.rss_half,
+                g.rss_mean + g.rss_half,
+            ),
+        ] {
+            out.push_str(&format!("{},{name},{lo:.6},{hi:.6}\n", csv(&r.name)));
         }
     }
     out
@@ -183,7 +209,13 @@ fn check(args: &[String]) -> Result<(String, bool), String> {
     if let Some(h) = &lines.head {
         push(&h.text);
     }
-    for l in lines.views.iter().chain(&lines.dims).chain(&lines.balloons) {
+    for l in lines
+        .views
+        .iter()
+        .chain(&lines.dims)
+        .chain(&lines.balloons)
+        .chain(&lines.stacks)
+    {
         push(&l.text);
     }
     if !lines.bom.is_empty() {
@@ -249,15 +281,15 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
             .map(|x| x.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default(),
     };
-    if !["svg", "pdf", "dxf", "csv", "bom"].contains(&fmt.as_str()) {
+    if !["svg", "pdf", "dxf", "csv", "bom", "stack"].contains(&fmt.as_str()) {
         return Err(format!(
-            "{fmt}: the format is svg, pdf, dxf or bom (or the extension csv)"
+            "{fmt}: the format is svg, pdf, dxf, bom or stack (or the extension csv)"
         ));
     }
     let fail = |x: CadError| format!("{file}: {}", error_text(&x, a.lang));
     let hide = layer_list(a.value("--hide"), &e.sheet)?;
     let only = layer_list(a.value("--only"), &e.sheet)?;
-    if (!hide.is_empty() || !only.is_empty()) && matches!(fmt.as_str(), "csv" | "bom") {
+    if (!hide.is_empty() || !only.is_empty()) && matches!(fmt.as_str(), "csv" | "bom" | "stack") {
         return Err(
             "the bill has no layers: --hide and --only are for svg, pdf and dxf".to_owned(),
         );
@@ -374,6 +406,7 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         "svg" => out::to_svg(&eval.scene, &title).into_bytes(),
         "dxf" => out::to_dxf(&eval.scene).into_bytes(),
         "pdf" => out::to_pdf(&eval.scene, &title),
+        "stack" => stacks_csv(&eval).into_bytes(),
         _ => to_csv_cols(&eval.bom, &e.sheet.bom_attr_columns).into_bytes(),
     };
     write_bytes(

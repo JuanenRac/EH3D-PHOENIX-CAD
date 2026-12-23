@@ -1925,7 +1925,7 @@ pub const COMMANDS: &[Command] = &[
             arg(
                 "--format",
                 FORMAT,
-                Kind::Choice(&["", "svg", "pdf", "dxf", "bom"])
+                Kind::Choice(&["", "svg", "pdf", "dxf", "bom", "stack"])
             ),
             arg("--create", CREATEVIEWS, Kind::Flag(false)),
             arg("--sheet", NAME, Kind::Text),

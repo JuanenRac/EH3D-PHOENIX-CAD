@@ -326,6 +326,10 @@ pub struct SheetSettings {
     pub bom_table: bool,
     /// The height of a row of that table.
     pub bom_row_um: i64,
+    /// The width of the tables of the stacks of tolerances.
+    pub stack_width_um: i64,
+    /// The height of a row of those tables.
+    pub stack_row_um: i64,
     /// The width of that table.
     pub bom_width_um: i64,
     /// The layers by name, in the order of the settings.
@@ -835,6 +839,8 @@ impl SheetSettings {
             bom_table: flag(c, "sheet.bom.table")?,
             bom_row_um: um(c, "sheet.bom.row", 3000, 50_000)?,
             bom_width_um: um(c, "sheet.bom.width", 40_000, 1_000_000)?,
+            stack_width_um: um(c, "sheet.stack.width", 40_000, 1_000_000)?,
+            stack_row_um: um(c, "sheet.stack.row", 3000, 50_000)?,
             layers,
             line_groups,
             dashed,
