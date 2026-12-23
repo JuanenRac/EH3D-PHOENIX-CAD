@@ -28,7 +28,7 @@ use crate::plans::measure::Model;
 use crate::plans::model::{Place, Plan, Source, View, ViewKind};
 use crate::plans::out;
 use crate::plans::panel::{issue_text, lines_of};
-use crate::plans::scene::{evaluate, Evaluation};
+use crate::plans::scene::{evaluate, view_geometry, Evaluation};
 use crate::plans::settings::{parse_scale, SheetSettings};
 use crate::project::Document;
 use crate::sketch::settings::SketchSettings;
@@ -229,7 +229,7 @@ fn layer_list(text: Option<&str>, s: &SheetSettings) -> Result<Vec<String>, Stri
 fn export(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--config", "--format", "--sheet", "--scale", "--hide", "--only"],
+        &["--config", "--format", "--sheet", "--scale", "--hide", "--only", "--view"],
         &["--overwrite", "--create", "--portrait", "--force"],
     )?;
     let (file, target) = match a.words.as_slice() {
@@ -315,6 +315,34 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         dag: o.dag.as_ref(),
         sketches: &o.sketches,
     };
+    if let Some(name) = a.value("--view") {
+        if !matches!(fmt.as_str(), "dxf" | "svg") {
+            return Err("--view writes the geometry of one view as dxf or svg".to_owned());
+        }
+        let mut scene = view_geometry(&plan, &model, &e.sheet, name)
+            .map_err(|i| format!("{file}: {}", issue_text(&i, a.lang)))?;
+        scene.keep_layers(|name| {
+            (only.is_empty() || only.iter().any(|l| l == name)) && !hide.iter().any(|l| l == name)
+        });
+        let bytes = if fmt == "dxf" {
+            out::to_dxf(&scene).into_bytes()
+        } else {
+            out::to_svg(&scene, name).into_bytes()
+        };
+        write_bytes(
+            Path::new(target),
+            &bytes,
+            a.has("--overwrite"),
+            Some(Path::new(file)),
+            e.ui.export.max_kib,
+        )
+        .map_err(|x| error_text(&x, a.lang))?;
+        let text = fill(
+            Msg::PlWrote.tr(a.lang),
+            &[target, &scene.prims.len().to_string()],
+        );
+        return Ok((format!("{text}\n"), true));
+    }
     let mut eval = evaluate(&plan, &model, &e.lib, &e.sheet, a.lang).map_err(fail)?;
     eval.scene.keep_layers(|name| {
         (only.is_empty() || only.iter().any(|l| l == name)) && !hide.iter().any(|l| l == name)

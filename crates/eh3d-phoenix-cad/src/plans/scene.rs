@@ -1437,17 +1437,7 @@ pub fn evaluate(
     }
     // only the layers that are shown
     prims.retain(|p| plan.layer_visible(&p.layer, s));
-    let mut layers = BTreeMap::new();
-    for p in &prims {
-        layers.entry(p.layer.clone()).or_insert_with(|| {
-            (
-                plan.layer_color(&p.layer, s),
-                plan.layer_width_um(&p.layer, s),
-                s.layer(&p.layer)
-                    .map_or(super::settings::LineType::Continuous, |l| l.line),
-            )
-        });
-    }
+    let layers = layers_of(&prims, plan, s);
     Ok(Evaluation {
         scene: Scene {
             width_um: sw,
@@ -1467,6 +1457,85 @@ pub fn evaluate(
         issues,
         unverified_table: table.is_some_and(|t| !t.verified),
     })
+}
+
+/// The lines of one view of the sheet in the true size of the part (a millimetre of the part is a
+/// millimetre of the file), with nothing of the sheet: no frame, dimensions, hatching or words.
+/// The lower left corner of the picture is the origin. A broken view and a detail are not the true
+/// geometry and are refused.
+pub fn view_geometry(
+    plan: &Plan,
+    model: &Model,
+    s: &SheetSettings,
+    name: &str,
+) -> Result<Scene, Issue> {
+    let problem = |detail: String| Issue {
+        code: BAD_VIEW,
+        subject: format!("view {name}"),
+        detail,
+    };
+    let target = plan
+        .views
+        .iter()
+        .find(|v| v.name == name)
+        .ok_or_else(|| problem("the sheet has no view of that name".to_string()))?;
+    if target.brk.is_some() || target.detail.is_some() {
+        return Err(problem(
+            "a broken view and a detail are not the true geometry of the part".to_string(),
+        ));
+    }
+    let b = build_view(target, model, s, &[]).map_err(|(code, detail)| Issue {
+        code,
+        subject: format!("view {name}"),
+        detail,
+    })?;
+    let frame = Frame {
+        kind: target.kind,
+        lo: b.lo,
+        hi: b.hi,
+        origin: (0, 0),
+        scale: (1, 1),
+        brk: None,
+    };
+    let (width_um, height_um) = frame.size();
+    let prims: Vec<Prim> = b
+        .items
+        .iter()
+        .map(|(layer, shape)| Prim {
+            layer: layer_for(s, layer).to_string(),
+            shape: map_shape(shape, &frame),
+        })
+        .filter(|p| plan.layer_visible(&p.layer, s))
+        .collect();
+    let layers = layers_of(&prims, plan, s);
+    Ok(Scene {
+        width_um,
+        height_um,
+        prims,
+        layers,
+        dashed: s.dashed,
+        dash_dot: s.dash_dot,
+    })
+}
+
+/// The colour, width and type of line of every layer that something is drawn on.
+fn layers_of(
+    prims: &[Prim],
+    plan: &Plan,
+    s: &SheetSettings,
+) -> BTreeMap<String, (String, i64, super::settings::LineType)> {
+    let mut layers = BTreeMap::new();
+    for p in prims {
+        layers.entry(p.layer.clone()).or_insert_with(|| {
+            (
+                plan.layer_color(&p.layer, s),
+                plan.layer_width_um(&p.layer, s),
+                s.layer(&p.layer)
+                    .map_or(super::settings::LineType::Continuous, |l| l.line),
+            )
+        });
+    }
+    layers
 }
 
 /// The shapes of a roughness or a welding symbol of a note, in micrometres. A roughness symbol
