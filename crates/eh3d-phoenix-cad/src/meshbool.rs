@@ -800,7 +800,7 @@ fn overlap_in_plane(a: &[P3; 3], b: &[P3; 3], normal: P3) -> bool {
 }
 
 /// The move of the second solid of a union: along every axis across a face where the two solids
-/// touch it goes into the first one, so that they share a sliver and become one.
+/// touch it goes the way that face looks, into the first one, so that they share a sliver and become one.
 fn union_shift(a: &[[P3; 3]], b: &[[P3; 3]]) -> P3 {
     let mut shift = SHIFT_NM;
     if a.is_empty() || b.is_empty() {
@@ -821,7 +821,7 @@ fn union_shift(a: &[[P3; 3]], b: &[[P3; 3]]) -> P3 {
             }
             for k in 0..3 {
                 if nb[k].abs() > 1.0e-6 {
-                    shift[k] = -SHIFT_NM[k] * nb[k].signum();
+                    shift[k] = SHIFT_NM[k] * nb[k].signum();
                 }
             }
         }

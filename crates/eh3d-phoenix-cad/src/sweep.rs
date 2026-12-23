@@ -908,7 +908,7 @@ mod tests {
         let q = two.add_point(mm(10), mm(20)).unwrap();
         two.add_line(p, q).unwrap();
         assert!(refused(&circle(0, 1), &two).contains("not one chain"));
-        assert!(refused(&circle(0, 1), &new("path")).contains("no line or arc"));
+        assert!(refused(&circle(0, 1), &new("path")).contains("no line, arc or curve"));
         let mut mixed = circle(0, 5);
         let p = mixed.add_point(mm(0), mm(20)).unwrap();
         let q = mixed.add_point(mm(10), mm(20)).unwrap();

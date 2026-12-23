@@ -1407,10 +1407,10 @@ mod tests {
         let old = text.replacen("phoenix-sketch 2", "phoenix-sketch 1", 1);
         let e = from_text(&old).unwrap_err().to_string();
         assert!(e.contains("concentric needs a file of version 2"), "{e}");
-        let newer = text.replacen("phoenix-sketch 2", "phoenix-sketch 5", 1);
+        let newer = text.replacen("phoenix-sketch 2", "phoenix-sketch 6", 1);
         let e = from_text(&newer).unwrap_err().to_string();
         assert!(
-            e.contains("version 5 and this program reads up to 4"),
+            e.contains("version 6 and this program reads up to 5"),
             "{e}"
         );
         // a file of version 1 without the newer kinds is read as it always was, and so is the

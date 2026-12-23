@@ -316,7 +316,8 @@ pub fn round_edge_any(
     if tool.mesh.triangles.is_empty() || !tool.closed {
         return Err("the tool that takes the corner off could not be made as a solid".to_owned());
     }
-    let out = meshbool::boolean(solid, &tool.mesh, joined(edge.concave), max_triangles)?;
+    let tool = sunk(&edge, tool.mesh, r);
+    let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
     Ok(Rounded {
         mesh: out.mesh,
         closed: out.closed,
@@ -343,6 +344,7 @@ pub fn chamfer_edge(
     let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
     let beyond = if edge.concave { 0.0 } else { d };
     let tool = prism_over(&edge.wedge(d, 0.5 * d), axis, lo - beyond, hi + beyond);
+    let tool = sunk(&edge, tool, d);
     let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
     Ok(Rounded {
         mesh: out.mesh,
@@ -467,21 +469,46 @@ impl<'a> Edge<'a> {
         // some vertex of each face reaches at least as far
         for (n, d) in [(self.n1, self.d1), (self.n2, self.d2)] {
             let mut best = 0.0f64;
-            for t in &self.solid.triangles {
-                let c = self.solid.corners(t);
-                if c.iter().filter(|p| near(**p)).count() < 2 {
+            // the triangles of the plane of the face, and the ones joined to the edge through them
+            let flat: Vec<&[u32; 3]> = self
+                .solid
+                .triangles
+                .iter()
+                .filter(|t| {
+                    let m = self.solid.normal(t);
+                    let len = m.iter().map(|x| x * x).sum::<f64>().sqrt();
+                    len >= 1.0e-12
+                        && (m[iu] / len - n[0]).abs() <= 1.0e-6
+                        && (m[iv] / len - n[1]).abs() <= 1.0e-6
+                        && self.solid.corners(t).iter().all(|p| {
+                            ((p[iu] - self.e[0]) * n[0] + (p[iv] - self.e[1]) * n[1]).abs() < 1.0e3
+                        })
+                })
+                .collect();
+            let mut reached = vec![false; self.solid.vertices.len()];
+            let mut taken = vec![false; flat.len()];
+            for (i, t) in flat.iter().enumerate() {
+                if self.solid.corners(t).iter().filter(|p| near(**p)).count() >= 2 {
+                    taken[i] = true;
+                    t.iter().for_each(|&v| reached[v as usize] = true);
+                }
+            }
+            let mut grew = true;
+            while grew {
+                grew = false;
+                for (i, t) in flat.iter().enumerate() {
+                    if !taken[i] && t.iter().any(|&v| reached[v as usize]) {
+                        taken[i] = true;
+                        grew = true;
+                        t.iter().for_each(|&v| reached[v as usize] = true);
+                    }
+                }
+            }
+            for (i, t) in flat.iter().enumerate() {
+                if !taken[i] {
                     continue;
                 }
-                let m = self.solid.normal(t);
-                let len = m.iter().map(|x| x * x).sum::<f64>().sqrt();
-                if len < 1.0e-12 {
-                    continue;
-                }
-                let dir = [m[iu] / len, m[iv] / len];
-                if (dir[0] - n[0]).abs() > 1.0e-6 || (dir[1] - n[1]).abs() > 1.0e-6 {
-                    continue;
-                }
-                for p in c {
+                for p in self.solid.corners(t) {
                     best = best.max((p[iu] - self.e[0]) * d[0] + (p[iv] - self.e[1]) * d[1]);
                 }
             }
@@ -512,6 +539,27 @@ impl<'a> Edge<'a> {
             t2,
         ]
     }
+}
+
+/// How far the tool that fills a concave edge goes into the material, as a part of the radius or
+/// of the distance: its faces would otherwise touch the faces of the solid along whole lines.
+const INTO: f64 = 2.0e-4;
+
+/// The tool of a concave edge, moved into the material; the one of a convex edge as it is.
+fn sunk(edge: &Edge<'_>, tool: Mesh, size: f64) -> Mesh {
+    if !edge.concave {
+        return tool;
+    }
+    let (iu, iv) = across(edge.axis);
+    let dotn = edge.n1[0] * edge.n2[0] + edge.n1[1] * edge.n2[1];
+    let k = INTO * size / (1.0 + dotn);
+    let by = [k * (edge.n1[0] + edge.n2[0]), k * (edge.n1[1] + edge.n2[1])];
+    tool.mapped(|p| {
+        let mut q = p;
+        q[iu] -= by[0];
+        q[iv] -= by[1];
+        q
+    })
 }
 
 /// What is done with the tool: taken off a convex edge, added to a concave one.
@@ -720,6 +768,12 @@ fn rim(
     polygon.push([big - sr * over, h0 + sh * r]);
     if polygon.iter().any(|p| p[0] <= 0.0) {
         return Err("the radius does not fit inside the circle".to_owned());
+    }
+    if concave {
+        for p in &mut polygon {
+            p[0] -= sr * INTO * r;
+            p[1] -= sh * INTO * r;
+        }
     }
     let tool = placed(revolved(&polygon, cu, cv, segments as usize, 0.37), axis);
     if tool.triangles.len() > max_triangles || !meshbool::is_closed(&tool.triangles) {
