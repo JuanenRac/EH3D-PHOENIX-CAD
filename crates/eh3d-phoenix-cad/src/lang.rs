@@ -374,6 +374,8 @@ messages! {
     DiDistanceY => ["Vertical distance", "Distancia vertical", "Vertikaler Abstand", "Distance verticale", "Distanza verticale", "垂直距離", "垂直距离", "Distância vertical"],
     DiLength => ["Length", "Longitud", "Länge", "Longueur", "Lunghezza", "長さ", "长度", "Comprimento"],
     DiRadius => ["Radius", "Radio", "Radius", "Rayon", "Raggio", "半径", "半径", "Raio"],
+    DiSemiAxisFirst => ["First semi-axis", "Primer semieje", "Erste Halbachse", "Premier demi-axe", "Primo semiasse", "第1半軸", "第一半轴", "Primeiro semieixo"],
+    DiSemiAxisSecond => ["Second semi-axis", "Segundo semieje", "Zweite Halbachse", "Second demi-axe", "Secondo semiasse", "第2半軸", "第二半轴", "Segundo semieixo"],
     DiDiameter => ["Diameter", "Diámetro", "Durchmesser", "Diamètre", "Diametro", "直径", "直径", "Diâmetro"],
     DiAngle => ["Angle", "Ángulo", "Winkel", "Angle", "Angolo", "角度", "角度", "Ângulo"],
     ElPoint => ["Point", "Punto", "Punkt", "Point", "Punto", "点", "点", "Ponto"],

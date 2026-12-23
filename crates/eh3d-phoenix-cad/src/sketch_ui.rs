@@ -467,11 +467,15 @@ pub enum DimTool {
     LineAngle,
     /// The distance from a point to a line.
     PointLine,
+    /// The first semi-axis of an ellipse.
+    SemiAxisFirst,
+    /// The second semi-axis of an ellipse.
+    SemiAxisSecond,
 }
 
 impl DimTool {
     /// Every dimension, in the order of the panel.
-    pub const ALL: [DimTool; 9] = [
+    pub const ALL: [DimTool; 11] = [
         DimTool::Distance,
         DimTool::DistanceX,
         DimTool::DistanceY,
@@ -481,6 +485,8 @@ impl DimTool {
         DimTool::Angle,
         DimTool::LineAngle,
         DimTool::PointLine,
+        DimTool::SemiAxisFirst,
+        DimTool::SemiAxisSecond,
     ];
 
     /// The words that name the dimension.
@@ -495,6 +501,8 @@ impl DimTool {
             DimTool::Angle => Msg::DiAngle,
             DimTool::LineAngle => Msg::DiLineAngle,
             DimTool::PointLine => Msg::DiPointLine,
+            DimTool::SemiAxisFirst => Msg::DiSemiAxisFirst,
+            DimTool::SemiAxisSecond => Msg::DiSemiAxisSecond,
         }
     }
 }
@@ -874,7 +882,11 @@ fn constraint_msg(c: &Constraint) -> Msg {
         Constraint::Parallel(..) => Msg::CoParallel,
         Constraint::Perpendicular(..) => Msg::CoPerpendicular,
         Constraint::Tangent(..) => Msg::CoTangent,
-        Constraint::Equal(..) | Constraint::EqualDistance { .. } => Msg::CoEqual,
+        Constraint::Equal(..)
+        | Constraint::EqualDistance { .. }
+        | Constraint::EqualSemiAxis(..) => Msg::CoEqual,
+        Constraint::SemiAxis { second: false, .. } => Msg::DiSemiAxisFirst,
+        Constraint::SemiAxis { second: true, .. } => Msg::DiSemiAxisSecond,
         Constraint::EqualAngle { .. } => Msg::CoEqualAngle,
         Constraint::Proportional { .. } => Msg::CoProportional,
         Constraint::Bisector { .. } => Msg::CoBisector,
@@ -933,6 +945,7 @@ fn marker_of(c: &Constraint) -> Option<&'static str> {
         Constraint::Perpendicular(..) => Some("+"),
         Constraint::Tangent(..) => Some("T"),
         Constraint::Equal(..)
+        | Constraint::EqualSemiAxis(..)
         | Constraint::EqualDistance { .. }
         | Constraint::EqualAngle { .. }
         | Constraint::Equidistant { .. } => Some("="),
@@ -1862,6 +1875,8 @@ impl SketchEditor {
         let points = self.picked_of(&[Kind::Point]);
         let lines = self.picked_of(&[Kind::Line]);
         let rounds = self.picked_of(&[Kind::Circle, Kind::Arc]);
+        let ellipses = self.picked_of(&[Kind::Ellipse]);
+        let curves = self.picked_of(&[Kind::Ellipse, Kind::Spline]);
         let wrong =
             || CadError::SketchConstraint("the selection does not fit this constraint".into());
         let built = match tool {
@@ -1910,11 +1925,16 @@ impl SketchEditor {
                     .map(|other| Constraint::Collinear(lines[0], *other))
                     .collect()
             }
-            ConstraintTool::Tangent if all.len() == 2 && !rounds.is_empty() => {
+            ConstraintTool::Tangent
+                if all.len() == 2 && (!rounds.is_empty() || curves.len() == 1) =>
+            {
                 vec![Constraint::Tangent(all[0], all[1])]
             }
             ConstraintTool::Equal
-                if all.len() >= 2 && (lines.len() == all.len() || rounds.len() == all.len()) =>
+                if all.len() >= 2
+                    && (lines.len() == all.len()
+                        || rounds.len() == all.len()
+                        || ellipses.len() == all.len()) =>
             {
                 // three or more: every one is made equal to the first
                 all[1..]
@@ -1933,11 +1953,13 @@ impl SketchEditor {
                     d: points[3],
                 }]
             }
-            ConstraintTool::Concentric if all.len() >= 2 && rounds.len() == all.len() => {
+            ConstraintTool::Concentric
+                if all.len() >= 2 && rounds.len() + ellipses.len() == all.len() =>
+            {
                 // three or more: every one is made concentric with the first
-                rounds[1..]
+                all[1..]
                     .iter()
-                    .map(|other| Constraint::Concentric(rounds[0], *other))
+                    .map(|other| Constraint::Concentric(all[0], *other))
                     .collect()
             }
             ConstraintTool::Symmetric if all.len() == 3 && points.len() == 3 => {
@@ -1964,11 +1986,18 @@ impl SketchEditor {
                 }]
             }
             ConstraintTool::Symmetric
-                if all.len() == 3 && rounds.len() == 2 && lines.len() == 1 =>
+                if all.len() == 3
+                    && (rounds.len() == 2 || ellipses.len() == 2)
+                    && lines.len() == 1 =>
             {
+                let pair = if rounds.len() == 2 {
+                    &rounds
+                } else {
+                    &ellipses
+                };
                 vec![Constraint::SymmetricCircles {
-                    a: rounds[0],
-                    b: rounds[1],
+                    a: pair[0],
+                    b: pair[1],
                     axis: lines[0],
                 }]
             }
@@ -2482,6 +2511,34 @@ impl SketchEditor {
                     }
                 }
             }
+            DimTool::SemiAxisFirst | DimTool::SemiAxisSecond
+                if all.len() == 1 && self.picked_of(&[Kind::Ellipse]).len() == 1 =>
+            {
+                let ellipse = all[0];
+                let Some(Element::Ellipse {
+                    center,
+                    axis_end,
+                    semi_minor,
+                }) = self.sketch.element(ellipse).copied()
+                else {
+                    return Err(wrong());
+                };
+                let second = tool == DimTool::SemiAxisSecond;
+                let value = if second {
+                    semi_minor
+                } else {
+                    let (c, e) = (
+                        self.position(center).ok_or_else(wrong)?,
+                        self.position(axis_end).ok_or_else(wrong)?,
+                    );
+                    to_len(dist(c, e))?
+                };
+                Constraint::SemiAxis {
+                    ellipse,
+                    second,
+                    dim: Dim::fixed(value),
+                }
+            }
             DimTool::Angle if all.len() == 2 && lines.len() == 2 => {
                 let measured = self.sketch.measured_angle(lines[0], lines[1])?;
                 Constraint::AngleBetween {
@@ -2592,6 +2649,7 @@ impl SketchEditor {
             | Constraint::DistanceY { dim, .. }
             | Constraint::LineLength { dim, .. }
             | Constraint::PointLineDistance { dim, .. }
+            | Constraint::SemiAxis { dim, .. }
             | Constraint::Radius { dim, .. }
             | Constraint::Diameter { dim, .. } => (mm_text(dim.value.get()), dim.expr.clone()),
             Constraint::AngleBetween { dim, .. } | Constraint::LineAngle { dim, .. } => {
@@ -3340,6 +3398,7 @@ impl SketchEditor {
                 | Constraint::DistanceY { dim, .. }
                 | Constraint::LineLength { dim, .. }
                 | Constraint::PointLineDistance { dim, .. }
+                | Constraint::SemiAxis { dim, .. }
                 | Constraint::Radius { dim, .. }
                 | Constraint::Diameter { dim, .. } => dim.expr.clone(),
                 Constraint::AngleBetween { dim, .. } | Constraint::LineAngle { dim, .. } => {

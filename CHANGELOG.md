@@ -7,12 +7,23 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A tangent at the end a line and an arc share is no longer redundant:** it now says that the radius at that end is square to the line (or, for two arcs, that the two centres and the end are on one line), so a line and an arc drawn end to end stay smooth when the sketch moves.
+- **A rounded corner stays tangent when its radius is edited:** rounding a corner now adds a tangent constraint between the arc and each of the two lines.
+- **The copy of an ellipse keeps the second semi-axis of its original:** a mirror image and the patterns tied the points of the copy to the original but left its second semi-axis free.
 - **The title of a PDF keeps its letters:** a file name with accents, Japanese or Chinese was written into the title of the document as question marks; it is now written as UTF-16.
 - **The line types of a DXF drawing sheet follow the pattern of the settings:** the table of line types was written with fixed numbers that ignored `sheet.linetype.dashed` and `sheet.linetype.dashdot`; it now carries the pattern of the sheet, scaled by the width of the lines that use it, as the SVG and PDF files do.
 - **The centre lines of a PDF drawing sheet keep their dot:** the dash-dot pattern of the settings was written to the PDF as a plain dashed line (the dot and the second gap were dropped); the PDF now carries the four lengths, as the SVG file already did.
 
 ### Added
 
+- **A line can be tangent to an ellipse:** the tangent constraint takes a line and an ellipse; the solver finds the point of contact with the sketch, with no function of the mathematical library, so the result is the same bit for bit on every computer.
+- **A circle or an arc can be tangent to an ellipse,** from outside or from inside, as it is nearest to when the sketch is solved.
+- **A line can be tangent to a span of a spline:** the point of contact is kept inside the span; a solution that would need it beyond an end is refused.
+- **A circle or an arc can be tangent to a span of a spline.**
+- **Two ellipses can be made equal:** the equal constraint gives them the same two semi-axes, the first to the first.
+- **Ellipses can be concentric,** with each other and with circles and arcs.
+- **Two ellipses can be symmetric about a line:** the symmetry of circles takes two ellipses too (their centres and the ends of their first semi-axes are mirror images and their second semi-axes are equal).
+- **The semi-axes of an ellipse have dimensions** (`First semi-axis`, `Second semi-axis` in the panel, in the eight languages), with a value, a variable or a formula, or as reference dimensions; a sketch that uses these or a tangent, equality, concentricity or symmetry of a curve is written as version 5 of the sketch file, which an older program refuses.
 - **Half sections on the drawing sheet:** a section view can cut only from a coordinate on, the other half being seen from outside with its hidden lines, with a centre line between the two, the cut faces hatched and no cutting line or letters; kept in the drawing (`half` after its `section` line; an older program refuses a sheet that has it) and added from the panel (the position is the plane, the steps field the coordinate, empty for the middle), in the eight languages.
 - **The stacks of tolerances of a sheet are written as comma separated values (`drawing-export PROJECT OUT.csv --format stack`):** the nominal gap, the worst case and the root sum square of each stack, in millimetres.
 - **A stack of tolerances of the sheet follows the model:** a table at the upper left corner of the frame names linear dimensions of the sheet and whether each adds to or takes from the gap, and every evaluation works out again the nominal gap, the worst case, the root sum square and the share of each link from the measured sizes and the tolerances of those dimensions; with a required gap it says whether it is met, and `drawing-check` fails when the worst case does not meet it or a link cannot be read. Kept in the drawing (lines `stack`, `link`, `required`; an older program refuses a sheet that has them), added from the panel (`NAME: +dim; -dim; min=0.1; max=0.5`), its texts in the eight languages; its size is in `sheet.stack.width` and `sheet.stack.row`.

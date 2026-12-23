@@ -35,6 +35,7 @@
 
 use std::collections::BTreeMap;
 
+use super::contact::{self, Contact};
 use super::curve;
 use super::settings::SketchSettings;
 use super::{Constraint, ConstraintEntry, ConstraintId, Element, ElementId, Sketch};
@@ -144,6 +145,9 @@ struct Model<'a> {
     /// The constraint (an index of `active`) that owns each row, or none for the rows the
     /// elements bring (the end of an arc is as far from the centre as its start).
     owners: Vec<Option<usize>>,
+    /// For a tangent with an ellipse or a span of a spline, where its own unknowns (the point of
+    /// contact on the curve) start.
+    contacts: Vec<Option<usize>>,
 }
 
 type Pt = (f64, f64);
@@ -192,7 +196,19 @@ impl<'a> Model<'a> {
             active,
             branch: Vec::new(),
             owners: Vec::new(),
+            contacts: Vec::new(),
         };
+        // a tangent with a curve looks for the point of contact too
+        for k in 0..model.active.len() {
+            let mut slot = None;
+            if let Some(found) = model.contact_of(k) {
+                slot = Some(x0.len());
+                let start = model.contact_start(&found, &x0);
+                x0.extend(start);
+            }
+            model.contacts.push(slot);
+        }
+        model.n = x0.len();
         // the side of every tangent, from where the sketch is now
         let mut branch = Vec::with_capacity(model.active.len());
         for c in &model.active {
@@ -218,6 +234,70 @@ impl<'a> Model<'a> {
         (x[i], x[i + 1])
     }
 
+    /// The curve and the other side of a tangent with an ellipse or a spline.
+    fn contact_of(&self, k: usize) -> Option<Contact> {
+        let Constraint::Tangent(a, b) = self.active[k].constraint else {
+            return None;
+        };
+        let is_curve = |id| {
+            matches!(
+                self.sketch.element(id),
+                Some(Element::Ellipse { .. } | Element::Spline { .. })
+            )
+        };
+        if is_curve(a) {
+            Some(Contact { curve: a, other: b })
+        } else if is_curve(b) {
+            Some(Contact { curve: b, other: a })
+        } else {
+            None
+        }
+    }
+
+    /// The curve of a contact, from the positions in `x`, and the parameter in the unknowns.
+    fn curve_of(&self, x: &[f64], id: ElementId) -> contact::Curve {
+        match self.sketch.element(id) {
+            Some(Element::Ellipse {
+                center, axis_end, ..
+            }) => contact::Curve::Ellipse {
+                center: self.pt(x, *center),
+                axis_end: self.pt(x, *axis_end),
+                b: self.ridx.get(&id).map_or(0.0, |i| x[*i]),
+            },
+            Some(Element::Spline { controls }) => {
+                contact::Curve::Span(controls.map(|c| self.pt(x, c)))
+            }
+            _ => contact::Curve::Span([(0.0, 0.0); 4]),
+        }
+    }
+
+    fn other_of(&self, x: &[f64], id: ElementId) -> contact::Other {
+        if self.is_line(id) {
+            let (p, q) = self.line_ends(x, id);
+            contact::Other::Line(p, q)
+        } else {
+            contact::Other::Circle(self.center(x, id), self.radius(x, id))
+        }
+    }
+
+    fn contact_start(&self, found: &Contact, x: &[f64]) -> Vec<f64> {
+        contact::start(
+            &self.curve_of(x, found.curve),
+            &self.other_of(x, found.other),
+        )
+    }
+
+    /// The point a line or an arc and another arc share as an end of both, if they do.
+    fn shared_end(&self, a: ElementId, b: ElementId) -> Option<ElementId> {
+        let ends = |id| match self.sketch.element(id) {
+            Some(Element::Line { a, b }) => Some([*a, *b]),
+            Some(Element::Arc { start, end, .. }) => Some([*start, *end]),
+            _ => None,
+        };
+        let (first, second) = (ends(a)?, ends(b)?);
+        first.into_iter().find(|p| second.contains(p))
+    }
+
     fn line_ends(&self, x: &[f64], id: ElementId) -> (Pt, Pt) {
         match self.sketch.element(id) {
             Some(Element::Line { a, b }) => (self.pt(x, *a), self.pt(x, *b)),
@@ -227,9 +307,11 @@ impl<'a> Model<'a> {
 
     fn center(&self, x: &[f64], id: ElementId) -> Pt {
         match self.sketch.element(id) {
-            Some(Element::Circle { center, .. } | Element::Arc { center, .. }) => {
-                self.pt(x, *center)
-            }
+            Some(
+                Element::Circle { center, .. }
+                | Element::Arc { center, .. }
+                | Element::Ellipse { center, .. },
+            ) => self.pt(x, *center),
             _ => (0.0, 0.0),
         }
     }
@@ -241,6 +323,19 @@ impl<'a> Model<'a> {
                 dist(self.pt(x, *center), self.pt(x, *start))
             }
             _ => 0.0,
+        }
+    }
+
+    /// The two semi-axes of an ellipse: towards its point, and the other one.
+    fn semi_axes(&self, x: &[f64], id: ElementId) -> (f64, f64) {
+        match self.sketch.element(id) {
+            Some(Element::Ellipse {
+                center, axis_end, ..
+            }) => (
+                dist(self.pt(x, *center), self.pt(x, *axis_end)),
+                self.ridx.get(&id).map_or(0.0, |i| x[*i]),
+            ),
+            _ => (0.0, 0.0),
         }
     }
 
@@ -264,6 +359,14 @@ impl<'a> Model<'a> {
         let Constraint::Tangent(a, b) = c else {
             return 1.0;
         };
+        if [a, b].into_iter().any(|id| {
+            matches!(
+                self.sketch.element(*id),
+                Some(Element::Ellipse { .. } | Element::Spline { .. })
+            )
+        }) {
+            return 1.0;
+        }
         if self.is_line(*a) || self.is_line(*b) {
             let (line, round) = if self.is_line(*a) { (*a, *b) } else { (*b, *a) };
             let (p, q) = self.line_ends(x, line);
@@ -359,7 +462,27 @@ impl<'a> Model<'a> {
             }
             Constraint::Tangent(a, b) => {
                 let branch = self.branch[k];
-                if self.is_line(*a) || self.is_line(*b) {
+                if let (Some(found), Some(at)) = (self.contact_of(k), self.contacts[k]) {
+                    contact::rows(
+                        &self.curve_of(x, found.curve),
+                        &self.other_of(x, found.other),
+                        &x[at..],
+                        out,
+                    );
+                } else if let Some(shared) = self.shared_end(*a, *b) {
+                    // tangent at the point both end in: the radius there is square to the line,
+                    // or the two centres and the point are on one line
+                    let p = self.pt(x, shared);
+                    if self.is_line(*a) || self.is_line(*b) {
+                        let (line, round) = if self.is_line(*a) { (*a, *b) } else { (*b, *a) };
+                        let (s, t) = self.line_ends(x, line);
+                        let c = self.center(x, round);
+                        let d = (t.0 - s.0, t.1 - s.1);
+                        out.push(((c.0 - p.0) * d.0 + (c.1 - p.1) * d.1) / norm(d));
+                    } else {
+                        out.push(side(self.center(x, *b), p, self.center(x, *a)));
+                    }
+                } else if self.is_line(*a) || self.is_line(*b) {
                     let (line, round) = if self.is_line(*a) { (*a, *b) } else { (*b, *a) };
                     let (p, q) = self.line_ends(x, line);
                     out.push(side(self.center(x, round), p, q) - branch * self.radius(x, round));
@@ -374,7 +497,11 @@ impl<'a> Model<'a> {
                 }
             }
             Constraint::Equal(a, b) => {
-                if self.is_line(*a) {
+                if let Some(Element::Ellipse { .. }) = self.sketch.element(*a) {
+                    let (first, second) = (self.semi_axes(x, *a), self.semi_axes(x, *b));
+                    out.push(first.0 - second.0);
+                    out.push(first.1 - second.1);
+                } else if self.is_line(*a) {
                     let ((p1, q1), (p2, q2)) = (self.line_ends(x, *a), self.line_ends(x, *b));
                     out.push(dist(p1, q1) - dist(p2, q2));
                 } else {
@@ -395,7 +522,27 @@ impl<'a> Model<'a> {
             Constraint::SymmetricCircles { a, b, axis } => {
                 let (s, t) = self.line_ends(x, *axis);
                 mirror_rows(self.center(x, *a), self.center(x, *b), s, t, out);
-                out.push(self.radius(x, *a) - self.radius(x, *b));
+                if let (
+                    Some(Element::Ellipse { axis_end: p, .. }),
+                    Some(Element::Ellipse { axis_end: q, .. }),
+                ) = (self.sketch.element(*a), self.sketch.element(*b))
+                {
+                    mirror_rows(self.pt(x, *p), self.pt(x, *q), s, t, out);
+                    out.push(self.semi_axes(x, *a).1 - self.semi_axes(x, *b).1);
+                } else {
+                    out.push(self.radius(x, *a) - self.radius(x, *b));
+                }
+            }
+            Constraint::EqualSemiAxis(a, b) => {
+                out.push(self.semi_axes(x, *a).1 - self.semi_axes(x, *b).1);
+            }
+            Constraint::SemiAxis {
+                ellipse,
+                second,
+                dim,
+            } => {
+                let axes = self.semi_axes(x, *ellipse);
+                out.push(if *second { axes.1 } else { axes.0 } - mm_of(dim.value));
             }
             Constraint::SymmetricPoint { a, b, center } => {
                 let (p, q, c) = (self.pt(x, *a), self.pt(x, *b), self.pt(x, *center));
@@ -571,7 +718,7 @@ fn engine_settings(s: &SketchSettings) -> EngineSettings {
         damping_factor: s.damping_factor,
         damping_max: s.damping_max,
         stall_tolerance: s.stall_tolerance,
-        max_unknowns: 2 * s.max_elements + 2,
+        max_unknowns: 2 * s.max_elements + 2 * s.max_constraints + 2,
         max_rows: 4 * s.max_constraints + s.max_elements + 4,
     }
 }
@@ -644,6 +791,19 @@ impl Sketch {
             } => (iterations, residual, dof),
         };
         // a solution: round it, and keep it only if it is a sketch
+        // a point of contact beyond the ends of its span is not on the curve
+        for (k, at) in model.contacts.iter().enumerate() {
+            let Some(at) = *at else { continue };
+            let span = model.contact_of(k).is_some_and(|f| {
+                matches!(model.sketch.element(f.curve), Some(Element::Spline { .. }))
+            });
+            if span && !(-1e-9..=1.0 + 1e-9).contains(&x[at]) {
+                return Ok(Outcome::NotConverged {
+                    iterations,
+                    residual,
+                });
+            }
+        }
         let mut points: Vec<(ElementId, Length, Length)> = Vec::new();
         let mut radii: Vec<(ElementId, Length)> = Vec::new();
         for (id, i) in &model.pidx {
@@ -2215,10 +2375,10 @@ mod tests {
         ];
         let spline = k.add_spline(controls).unwrap();
         for bad in [
-            Constraint::Tangent(ellipse, circle),
+            Constraint::Tangent(ellipse, spline),
             Constraint::Equal(ellipse, circle),
-            Constraint::Tangent(spline, circle),
-            Constraint::Concentric(ellipse, circle),
+            Constraint::Equal(spline, ellipse),
+            Constraint::Concentric(spline, circle),
         ] {
             assert_eq!(k.add_constraint(bad).unwrap_err().code(), "PHOENIX-CAD-032");
         }

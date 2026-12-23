@@ -467,7 +467,9 @@ impl Sketch {
                     if (ic, ie) == (center, axis_end) {
                         None
                     } else {
-                        Some(self.add_ellipse(ic, ie, semi_minor)?)
+                        let new = self.add_ellipse(ic, ie, semi_minor)?;
+                        self.add_constraint(Constraint::EqualSemiAxis(*id, new))?;
+                        Some(new)
                     }
                 }
                 Element::Spline { controls } => {

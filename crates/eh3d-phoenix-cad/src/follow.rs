@@ -70,6 +70,7 @@ pub fn reference_value(sketch: &Sketch, id: ConstraintId) -> Result<Length, CadE
         | Constraint::DistanceY { dim, .. }
         | Constraint::LineLength { dim, .. }
         | Constraint::PointLineDistance { dim, .. }
+        | Constraint::SemiAxis { dim, .. }
         | Constraint::Radius { dim, .. }
         | Constraint::Diameter { dim, .. } => Ok(dim.value),
         _ => Err(CadError::SketchConstraint(format!(
@@ -87,6 +88,7 @@ pub fn sketch_uses(sketch: &Sketch, variable: &str, settings: &Settings) -> bool
             | Constraint::DistanceY { dim, .. }
             | Constraint::LineLength { dim, .. }
             | Constraint::PointLineDistance { dim, .. }
+            | Constraint::SemiAxis { dim, .. }
             | Constraint::Radius { dim, .. }
             | Constraint::Diameter { dim, .. } => dim.expr.as_deref(),
             Constraint::AngleBetween { dim, .. } | Constraint::LineAngle { dim, .. } => {

@@ -48,7 +48,13 @@ use crate::units::Angle;
 use crate::{CadError, Length};
 
 /// The newest version of the format that this program reads.
-pub const FILE_VERSION: u32 = 4;
+pub const FILE_VERSION: u32 = 5;
+
+/// The version that came with the constraints of an ellipse and of a span of a spline.
+pub const CURVE_KINDS_VERSION: u32 = 5;
+
+/// The kinds of constraint that came with the fifth version of the format.
+const VERSION_5_KINDS: [&str; 3] = ["equal_semi_axis", "semi_axis_1", "semi_axis_2"];
 
 /// The version that came with the reference dimensions.
 pub const REF_VERSION: u32 = 3;
@@ -77,6 +83,24 @@ const VERSION_2_KINDS: [&str; 6] = [
 /// with that version and 1 otherwise, so that a sketch that does not need what is newer can still
 /// be read by a program that reads the older versions.
 pub fn version_of(sketch: &Sketch) -> u32 {
+    let on_a_curve = |id: &ElementId| {
+        matches!(
+            sketch.element(*id),
+            Some(Element::Ellipse { .. } | Element::Spline { .. })
+        )
+    };
+    if sketch.constraints().iter().any(|c| {
+        VERSION_5_KINDS.contains(&c.constraint.kind_name())
+            || (matches!(
+                c.constraint,
+                Constraint::Tangent(..)
+                    | Constraint::Equal(..)
+                    | Constraint::Concentric(..)
+                    | Constraint::SymmetricCircles { .. }
+            ) && c.constraint.elements().iter().any(on_a_curve))
+    }) {
+        return CURVE_KINDS_VERSION;
+    }
     if sketch
         .elements()
         .iter()
@@ -132,7 +156,11 @@ fn constraint_text(c: &Constraint) -> String {
         | Constraint::Tangent(a, b)
         | Constraint::Collinear(a, b)
         | Constraint::Concentric(a, b)
+        | Constraint::EqualSemiAxis(a, b)
         | Constraint::Equal(a, b) => format!("{name} {a} {b}"),
+        Constraint::SemiAxis { ellipse, dim, .. } => {
+            format!("{name} {ellipse} {}{}", dim.value.get(), dim_tail(dim))
+        }
         Constraint::PointOnObject { point, object } => format!("{name} {point} {object}"),
         Constraint::CollinearPoints(a, b, c) => format!("{name} {a} {b} {c}"),
         Constraint::EqualDistance { a, b, c, d } | Constraint::EqualAngle { a, b, c, d } => {
@@ -278,6 +306,8 @@ fn parse_constraint(
             | "angle"
             | "point_line_distance"
             | "line_angle"
+            | "semi_axis_1"
+            | "semi_axis_2"
     );
     if expr.is_some() && !has_expr_ok {
         return Err(bad(line, format!("{kind} has no expression")));
@@ -290,7 +320,8 @@ fn parse_constraint(
     };
     let c = match kind {
         "coincident" | "horizontal_points" | "vertical_points" | "parallel" | "perpendicular"
-        | "tangent" | "equal" | "point_on_object" | "midpoint" | "collinear" | "concentric" => {
+        | "tangent" | "equal" | "point_on_object" | "midpoint" | "collinear" | "concentric"
+        | "equal_semi_axis" => {
             exactly(line, kind, words, 2)?;
             let (a, b) = (id(0)?, id(1)?);
             match kind {
@@ -303,6 +334,7 @@ fn parse_constraint(
                 "equal" => Constraint::Equal(a, b),
                 "collinear" => Constraint::Collinear(a, b),
                 "concentric" => Constraint::Concentric(a, b),
+                "equal_semi_axis" => Constraint::EqualSemiAxis(a, b),
                 "point_on_object" => Constraint::PointOnObject {
                     point: a,
                     object: b,
@@ -430,6 +462,14 @@ fn parse_constraint(
             exactly(line, kind, words, 2)?;
             Constraint::LineLength {
                 line: id(0)?,
+                dim: len_dim(1)?,
+            }
+        }
+        "semi_axis_1" | "semi_axis_2" => {
+            exactly(line, kind, words, 2)?;
+            Constraint::SemiAxis {
+                ellipse: id(0)?,
+                second: kind == "semi_axis_2",
                 dim: len_dim(1)?,
             }
         }
@@ -661,6 +701,12 @@ pub fn from_text(text: &str) -> Result<Sketch, CadError> {
                         format!("{kind} needs a file of version {KINDS_VERSION}"),
                     ));
                 }
+                if version < CURVE_KINDS_VERSION && VERSION_5_KINDS.contains(kind) {
+                    return Err(bad(
+                        line,
+                        format!("{kind} needs a file of version {CURVE_KINDS_VERSION}"),
+                    ));
+                }
                 let constraint = parse_constraint(line, kind, args, expr)?;
                 constraints.push(ConstraintEntry {
                     id,
@@ -853,7 +899,7 @@ mod tests {
         let cases: Vec<(String, &str)> = vec![
             ("".into(), "not a sketch file"),
             ("hello 1\n".into(), "not a sketch file"),
-            ("phoenix-sketch 5\n".into(), "version 5"),
+            ("phoenix-sketch 6\n".into(), "version 6"),
             ("phoenix-sketch 0\n".into(), "1 or more"),
             ("phoenix-sketch x\n".into(), "version is missing"),
             ("phoenix-sketch 1\n".into(), "name is missing"),
