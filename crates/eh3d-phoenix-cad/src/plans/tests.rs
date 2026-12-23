@@ -1781,7 +1781,7 @@ fn section_of(n: u16, kind: ViewKind, parent: u16, at_mm: i64, label: &str) -> V
         at_nm: at_mm * 1_000_000,
         label: label.to_string(),
         steps: Vec::new(),
-    half_nm: None,
+        half_nm: None,
     });
     v
 }

@@ -1563,7 +1563,9 @@ impl Plan {
             }
             for text in [&n.marks.tail, &n.marks.allowance] {
                 if !text.is_empty() && !valid_text(text, s.note.max_chars) {
-                    return Err(note("a text of a symbol is one line within the limit of a note"));
+                    return Err(note(
+                        "a text of a symbol is one line within the limit of a note",
+                    ));
                 }
             }
             if n.symbol.is_some() && n.centre {
@@ -1672,7 +1674,9 @@ impl Plan {
         }
         for t in &self.stacks {
             if !valid_text(&t.name, s.max_text) {
-                return Err(bad("the name of a stack is one line within the limit of a text"));
+                return Err(bad(
+                    "the name of a stack is one line within the limit of a text",
+                ));
             }
             if t.links.is_empty() || t.links.len() > MAX_STACK_LINKS {
                 return Err(bad("a stack has from 1 to 32 links"));
@@ -1709,11 +1713,7 @@ impl Plan {
                 .max()
                 .unwrap_or(0),
             self.notes.iter().map(|v| v.extra.len()).max().unwrap_or(0),
-            self.stacks
-                .iter()
-                .map(|v| v.extra.len())
-                .max()
-                .unwrap_or(0),
+            self.stacks.iter().map(|v| v.extra.len()).max().unwrap_or(0),
             self.parts
                 .values()
                 .map(|v| v.extra.len())
@@ -2132,7 +2132,11 @@ impl Plan {
         for t in &self.stacks {
             line(format!("stack {} {}", t.id, t.name));
             for l in &t.links {
-                line(format!("link {} {}", if l.minus { '-' } else { '+' }, l.dim));
+                line(format!(
+                    "link {} {}",
+                    if l.minus { '-' } else { '+' },
+                    l.dim
+                ));
             }
             if t.min_nm.is_some() || t.max_nm.is_some() {
                 let side = |v: Option<i64>| v.map_or_else(|| "-".to_string(), |v| v.to_string());
@@ -2778,9 +2782,7 @@ impl Plan {
                                 n.marks.around = true;
                             }
                         }
-                        "contour" => {
-                            n.marks.contour = Some(Contour::parse(rest).ok_or_else(what)?)
-                        }
+                        "contour" => n.marks.contour = Some(Contour::parse(rest).ok_or_else(what)?),
                         "lay" => n.marks.lay = Some(Lay::parse(rest).ok_or_else(what)?),
                         "tail" => n.marks.tail = rest.to_string(),
                         _ => n.marks.allowance = rest.to_string(),
@@ -2853,9 +2855,9 @@ impl Plan {
                     cur = Cur::Stack;
                 }
                 (Cur::Stack, "link") => {
-                    let (sign, d) = rest
-                        .split_once(' ')
-                        .ok_or_else(|| bad(format!("line {at}: link needs a sign and a dimension")))?;
+                    let (sign, d) = rest.split_once(' ').ok_or_else(|| {
+                        bad(format!("line {at}: link needs a sign and a dimension"))
+                    })?;
                     let minus = match sign {
                         "+" => false,
                         "-" => true,

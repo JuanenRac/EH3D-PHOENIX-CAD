@@ -3616,11 +3616,7 @@ impl App {
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut form.marks.lay, None, "-");
                                     for l in crate::symbols::Lay::ALL {
-                                        ui.selectable_value(
-                                            &mut form.marks.lay,
-                                            Some(l),
-                                            l.name(),
-                                        );
+                                        ui.selectable_value(&mut form.marks.lay, Some(l), l.name());
                                     }
                                 });
                             ui.checkbox(&mut form.marks.around, "\u{25CE}");
