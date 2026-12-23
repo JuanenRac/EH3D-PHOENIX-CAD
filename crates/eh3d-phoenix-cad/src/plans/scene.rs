@@ -447,8 +447,15 @@ fn half_section(v: &View, solid: &Solid, half: i64, s: &SheetSettings) -> Result
     let (kept, faces) =
         clip_cut(solid, v.kind, c, &limits).map_err(|e| (BAD_SECTION, e.to_string()))?;
     let segments = |of: &Solid, hidden: bool| {
-        view_segments(of, v.kind, hidden, s.max_cells, s.max_edges, s.max_iso_tests)
-            .map_err(|e| (BAD_VIEW, e.to_string()))
+        view_segments(
+            of,
+            v.kind,
+            hidden,
+            s.max_cells,
+            s.max_edges,
+            s.max_iso_tests,
+        )
+        .map_err(|e| (BAD_VIEW, e.to_string()))
     };
     let outside = segments(solid, v.hidden)?;
     // the hidden lines of the half that is cut open are left out, as usual
@@ -1739,10 +1746,13 @@ fn stack_of(
                     .tol
                     .as_ref()
                     .ok_or_else(|| format!("{}: the dimension has no tolerance", d.name))?;
-                let applied = super::tol::apply(tol, value, table)
-                    .map_err(|e| format!("{}: {e}", d.name))?;
+                let applied =
+                    super::tol::apply(tol, value, table).map_err(|e| format!("{}: {e}", d.name))?;
                 let [(upper, lower)] = applied.devs[..] else {
-                    return Err(format!("{}: a fit is not the tolerance of one size", d.name));
+                    return Err(format!(
+                        "{}: a fit is not the tolerance of one size",
+                        d.name
+                    ));
                 };
                 Ok(crate::tolstack::Link {
                     name: d.name.clone(),
@@ -1775,9 +1785,10 @@ fn stack_of(
             f(l.nominal)
         ));
     }
-    report
-        .rows
-        .push(crate::lang::fill(Msg::StackNominal.tr(lang), &[&f(gap.nominal)]));
+    report.rows.push(crate::lang::fill(
+        Msg::StackNominal.tr(lang),
+        &[&f(gap.nominal)],
+    ));
     report.rows.push(crate::lang::fill(
         Msg::StackWorst.tr(lang),
         &[&f(gap.worst_min), &f(gap.worst_max)],
@@ -1846,9 +1857,7 @@ fn symbol_prims(
             other_side,
             all_around,
             field,
-        } => d.add_weld_symbol_with(
-            t, a, kind, other_side, text, all_around, field, marks, hm,
-        )?,
+        } => d.add_weld_symbol_with(t, a, kind, other_side, text, all_around, field, marks, hm)?,
     }
     let um = |p: (f64, f64)| super::prim::pt(p.0 * MM, p.1 * MM);
     for (_, e) in &d.entities {

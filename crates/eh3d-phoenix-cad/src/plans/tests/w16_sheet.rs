@@ -23,7 +23,10 @@ fn toleranced() -> Plan {
         let mut d = dim(
             n,
             DimKind::Linear,
-            vec![face(node, Axis::X, Side::Min), face(node, Axis::X, Side::Max)],
+            vec![
+                face(node, Axis::X, Side::Min),
+                face(node, Axis::X, Side::Max),
+            ],
             id(100),
         );
         d.name = name.to_string();
@@ -105,7 +108,11 @@ fn a_gap_that_is_not_met_and_a_link_that_cannot_be_read_are_problems() {
     lost.links[1].dim = id(999);
     bare.add_stack(gap(None), &s).unwrap();
     let ev = run(&bare, &d);
-    assert!(ev.issues[0].detail.contains("no tolerance"), "{:?}", ev.issues);
+    assert!(
+        ev.issues[0].detail.contains("no tolerance"),
+        "{:?}",
+        ev.issues
+    );
     assert!(ev.stacks[0].stack.is_none() && ev.stacks[0].rows.is_empty());
     let mut p = toleranced();
     p.add_stack(lost, &s).unwrap();
@@ -174,7 +181,10 @@ fn a_half_section_hatches_one_half_and_has_a_centre_line_and_no_cut_line() {
             continue;
         };
         let inside = |x: i64, y: i64| {
-            x >= r.origin.0 && x <= r.origin.0 + r.size.0 && y >= r.origin.1 && y <= r.origin.1 + r.size.1
+            x >= r.origin.0
+                && x <= r.origin.0 + r.size.0
+                && y >= r.origin.1
+                && y <= r.origin.1 + r.size.1
         };
         if !inside(a.0, a.1) || !inside(b.0, b.1) {
             continue;

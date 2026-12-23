@@ -357,7 +357,7 @@ fn brk_cut_line() {
         at_nm: 10_000_000,
         label: "A".into(),
         steps: Vec::new(),
-    half_nm: None,
+        half_nm: None,
     });
     p.add_view(sec, &s).unwrap();
     let e = eval_of(&p, &d);

@@ -630,7 +630,14 @@ mod tests {
             assert_eq!(Weld::parse(kind.name()), Some(kind), "{k}");
             for other in [false, true] {
                 let mut parts = Vec::new();
-                sign(&mut parts, kind, 0.0, 0.0, if other { 1.0 } else { -1.0 }, 1.0);
+                sign(
+                    &mut parts,
+                    kind,
+                    0.0,
+                    0.0,
+                    if other { 1.0 } else { -1.0 },
+                    1.0,
+                );
                 assert!(!parts.is_empty(), "{}", kind.name());
                 for (_, e) in &parts {
                     let ys: Vec<f64> = match *e {
@@ -643,11 +650,7 @@ mod tests {
                     };
                     for y in ys {
                         let y = if other { y } else { -y };
-                        assert!(
-                            (-1.0e-9..=1.0 + 1.0e-9).contains(&y),
-                            "{} {y}",
-                            kind.name()
-                        );
+                        assert!((-1.0e-9..=1.0 + 1.0e-9).contains(&y), "{} {y}", kind.name());
                     }
                 }
             }
@@ -730,7 +733,12 @@ mod tests {
                 lay,
                 Lay::Multi | Lay::Circular | Lay::Radial | Lay::Particulate
             );
-            assert_eq!(d.entities.len(), if letters { 4 } else { 6 }, "{}", lay.name());
+            assert_eq!(
+                d.entities.len(),
+                if letters { 4 } else { 6 },
+                "{}",
+                lay.name()
+            );
             assert_eq!(d.notes.len(), if letters { 3 } else { 2 });
         }
         // the marks of one kind of symbol are refused on the other

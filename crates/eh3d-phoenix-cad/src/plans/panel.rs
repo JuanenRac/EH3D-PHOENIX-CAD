@@ -456,8 +456,7 @@ impl PlanForm {
                             "the view shows no axis across which a cut can be made".to_string(),
                         )
                     })?;
-                let label =
-                    st.add_half_section(view, kind, &self.position, &self.steps, lang)?;
+                let label = st.add_half_section(view, kind, &self.position, &self.steps, lang)?;
                 done(format!("{label}-{label}"))
             }
             FormAction::Note => {
@@ -489,10 +488,7 @@ impl PlanForm {
             }
             FormAction::Weld => {
                 use crate::symbols::Weld;
-                let kind = Weld::ALL
-                    .get(self.weld)
-                    .copied()
-                    .unwrap_or(Weld::Fillet);
+                let kind = Weld::ALL.get(self.weld).copied().unwrap_or(Weld::Fillet);
                 let symbol = SheetSymbol::Weld {
                     kind,
                     other_side: self.other_side,
@@ -1010,9 +1006,9 @@ impl PlanState {
             let r = e.views.iter().find(|r| r.id == added.id)?;
             Some((r.picture.0 .0 + r.picture.1 .0) / 2)
         });
-        let half = split_nm.or(middle).ok_or_else(|| {
-            CadError::PlanSection("the section could not be made".to_string())
-        })?;
+        let half = split_nm
+            .or(middle)
+            .ok_or_else(|| CadError::PlanSection("the section could not be made".to_string()))?;
         if let Some(c) = self
             .plan
             .as_mut()

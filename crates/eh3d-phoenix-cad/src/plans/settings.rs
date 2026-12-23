@@ -587,7 +587,11 @@ impl SheetSettings {
                 "deviation" => TolDisplay::Deviation,
                 "both" => TolDisplay::Both,
                 "limits" => TolDisplay::Limits,
-                _ => return Err(bad("sheet.dim.tol_style is class, deviation, both or limits".into())),
+                _ => {
+                    return Err(bad(
+                        "sheet.dim.tol_style is class, deviation, both or limits".into(),
+                    ))
+                }
             },
             tol_decimals: count(c, "sheet.dim.tol_decimals", 0, 6)?,
         };
