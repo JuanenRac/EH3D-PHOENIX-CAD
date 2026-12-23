@@ -1781,6 +1781,7 @@ fn section_of(n: u16, kind: ViewKind, parent: u16, at_mm: i64, label: &str) -> V
         at_nm: at_mm * 1_000_000,
         label: label.to_string(),
         steps: Vec::new(),
+    half_nm: None,
     });
     v
 }
@@ -2954,3 +2955,4 @@ mod attrs_history;
 mod broken_section;
 mod cc23;
 mod w16_export;
+mod w16_sheet;

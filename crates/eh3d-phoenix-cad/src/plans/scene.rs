@@ -333,6 +333,9 @@ fn build_view(
     if solid.is_empty() {
         return Err(bad("the solid is empty".to_string()));
     }
+    if let Some(half) = v.section.as_ref().and_then(|c| c.half_nm) {
+        return half_section(v, solid, half, s);
+    }
     let clipped;
     let mut cut = Vec::new();
     let solid = if let Some(c) = &v.section {
@@ -427,6 +430,101 @@ fn build_view(
         hidden,
         cut,
         warp,
+    })
+}
+
+/// A half section: before the coordinate `half` of the first axis of the picture the solid seen
+/// from outside, from it on the section, and a centre line between the two.
+fn half_section(v: &View, solid: &Solid, half: i64, s: &SheetSettings) -> Result<Built, Fail> {
+    let c = v
+        .section
+        .as_ref()
+        .ok_or((BAD_SECTION, "not a section".to_string()))?;
+    let limits = Limits {
+        max_cells: s.max_cells,
+        max_prisms: 100_000,
+    };
+    let (kept, faces) =
+        clip_cut(solid, v.kind, c, &limits).map_err(|e| (BAD_SECTION, e.to_string()))?;
+    let segments = |of: &Solid, hidden: bool| {
+        view_segments(of, v.kind, hidden, s.max_cells, s.max_edges, s.max_iso_tests)
+            .map_err(|e| (BAD_VIEW, e.to_string()))
+    };
+    let outside = segments(solid, v.hidden)?;
+    // the hidden lines of the half that is cut open are left out, as usual
+    let inside = segments(&kept, false)?;
+    let (lo, hi) = bounds_of(&outside)
+        .ok_or_else(|| (BAD_VIEW, "nothing to draw in this view".to_string()))?;
+    if half <= lo.0 || half >= hi.0 {
+        return Err((
+            BAD_SECTION,
+            format!(
+                "the half section at {} mm is not inside the picture ({} to {} mm)",
+                nm_text(half, 3),
+                nm_text(lo.0, 3),
+                nm_text(hi.0, 3)
+            ),
+        ));
+    }
+    let cut: Vec<Rect> = faces
+        .into_iter()
+        .filter(|(_, b)| b.0 > half)
+        .map(|(a, b)| ((a.0.max(half), a.1), b))
+        .collect();
+    if cut.is_empty() {
+        return Err((
+            BAD_SECTION,
+            "the plane does not cut the solid in that half".to_string(),
+        ));
+    }
+    let mut items: Vec<Item> = Vec::new();
+    let (mut visible, mut hidden) = (0, 0);
+    for (segs, left) in [(outside, true), (inside, false)] {
+        for g in segs {
+            // an edge along the axis of the half section is the centre line's place
+            if g.a.0 == half && g.b.0 == half {
+                continue;
+            }
+            let (mut a, mut b) = (g.a, g.b);
+            let within = |u: i64| if left { u <= half } else { u >= half };
+            if !within(a.0) && !within(b.0) {
+                continue;
+            }
+            // the edges of a view of prisms run along its axes, or are cut at the coordinate
+            for p in [&mut a, &mut b] {
+                if !within(p.0) {
+                    p.0 = half;
+                }
+            }
+            if a == b {
+                continue;
+            }
+            if g.hidden {
+                hidden += 1;
+            } else {
+                visible += 1;
+            }
+            items.push((
+                if g.hidden { "HIDDEN" } else { "OUTLINE" },
+                Shape::Line { a, b },
+            ));
+        }
+    }
+    items.push((
+        "CENTER",
+        Shape::Line {
+            a: (half, lo.1),
+            b: (half, hi.1),
+        },
+    ));
+    Ok(Built {
+        items,
+        lo,
+        hi,
+        visible,
+        hidden,
+        cut,
+        warp: None,
     })
 }
 
@@ -949,7 +1047,7 @@ pub fn evaluate(
             }
         }
         let caption = match (&v.section, &v.detail) {
-            (Some(c), _) => Some(format!("{0}-{0}", c.label)),
+            (Some(c), _) if c.half_nm.is_none() => Some(format!("{0}-{0}", c.label)),
             (_, Some(d)) => Some(format!("{} ({}:{})", d.label, p.scale.0, p.scale.1)),
             _ => None,
         };
@@ -982,7 +1080,7 @@ pub fn evaluate(
     // the lines of the cuts and the marks of the details, in the views they are drawn in
     let mut cut_lines: Vec<CutLine> = Vec::new();
     for (_, v, _) in &built {
-        if let Some(c) = &v.section {
+        if let Some(c) = v.section.as_ref().filter(|c| c.half_nm.is_none()) {
             if let Some(pf) = frames.get(&c.parent) {
                 if let (Some(a), Some((u, _)), false) = (
                     v.kind.depth_axis().map(Axis::index),

@@ -324,6 +324,9 @@ pub enum FormAction {
     Section,
     /// Add a broken section (planes joined by steps) from the chosen view.
     BrokenSection,
+    /// Add a half section: the position is the plane, the steps field the coordinate where the
+    /// cut half begins (empty: the middle of the chosen view).
+    HalfSection,
     /// Add a note to the chosen view.
     Note,
     /// Add a roughness symbol to the chosen view.
@@ -440,6 +443,21 @@ impl PlanForm {
                 } else {
                     st.add_section(view, kind, &self.position, lang)?
                 };
+                done(format!("{label}-{label}"))
+            }
+            FormAction::HalfSection => {
+                let kinds = self.kinds(st);
+                let kind = kinds
+                    .get(self.kind)
+                    .or_else(|| kinds.first())
+                    .copied()
+                    .ok_or_else(|| {
+                        CadError::PlanSection(
+                            "the view shows no axis across which a cut can be made".to_string(),
+                        )
+                    })?;
+                let label =
+                    st.add_half_section(view, kind, &self.position, &self.steps, lang)?;
                 done(format!("{label}-{label}"))
             }
             FormAction::Note => {
@@ -970,6 +988,43 @@ impl PlanState {
         self.add_cut(parent, kind, position, steps, lang)
     }
 
+    /// Adds a half section from a view: `position` is the plane in millimetres and `split` the
+    /// coordinate along the picture where the cut half begins (empty: the middle of the picture
+    /// that the section has).
+    pub fn add_half_section(
+        &mut self,
+        parent: Id,
+        kind: ViewKind,
+        position: &str,
+        split: &str,
+        lang: Lang,
+    ) -> Result<String, CadError> {
+        let split_nm = match split.trim() {
+            "" => None,
+            t => Some(parse_mm(t)?),
+        };
+        let label = self.add_cut(parent, kind, position, Vec::new(), lang)?;
+        let middle = self.eval.as_ref().and_then(|e| {
+            let plan = self.plan.as_ref()?;
+            let added = plan.views.last()?;
+            let r = e.views.iter().find(|r| r.id == added.id)?;
+            Some((r.picture.0 .0 + r.picture.1 .0) / 2)
+        });
+        let half = split_nm.or(middle).ok_or_else(|| {
+            CadError::PlanSection("the section could not be made".to_string())
+        })?;
+        if let Some(c) = self
+            .plan
+            .as_mut()
+            .and_then(|p| p.views.last_mut())
+            .and_then(|v| v.section.as_mut())
+        {
+            c.half_nm = Some(half);
+        }
+        self.evaluate(lang)?;
+        Ok(label)
+    }
+
     fn add_cut(
         &mut self,
         parent: Id,
@@ -1002,6 +1057,7 @@ impl PlanState {
             at_nm,
             label: label.clone(),
             steps,
+            half_nm: None,
         });
         let plan = self
             .plan
