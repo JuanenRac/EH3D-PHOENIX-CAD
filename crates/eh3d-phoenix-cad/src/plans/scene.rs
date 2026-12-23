@@ -64,6 +64,14 @@ pub struct Scene {
     pub dash_dot: DashPattern,
 }
 
+impl Scene {
+    /// Keeps only the layers that `keep` accepts.
+    pub fn keep_layers(&mut self, keep: impl Fn(&str) -> bool) {
+        self.prims.retain(|p| keep(&p.layer));
+        self.layers.retain(|name, _| keep(name));
+    }
+}
+
 /// What became of a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewReport {
