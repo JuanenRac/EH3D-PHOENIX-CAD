@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.4] - Curve constraints, concave and chamfered edges, multi-start threads and curved sweeps (not tried outside tests)
 
 ### Fixed
 
