@@ -358,6 +358,8 @@ words! {
     TAILW = ["Tail text", "Texto de la cola", "Testo della coda", "Text in der Gabel", "Texte de la queue", "Texto da cauda", "尾部文字", "尾部の文字"];
     LAYW = ["Surface lay", "Dirección de las huellas", "Orientamento dei solchi", "Rillenrichtung", "Orientation des stries", "Orientação das estrias", "表面纹理方向", "筋目方向"];
     ALLOWANCEW = ["Machining allowance", "Sobremedida de mecanizado", "Sovrametallo di lavorazione", "Bearbeitungszugabe", "Surépaisseur d'usinage", "Sobremetal de maquinagem", "加工余量", "削り代"];
+    MINGAPW = ["Smallest gap required (mm)", "Holgura mínima exigida (mm)", "Gioco minimo richiesto (mm)", "Geforderter Mindestspalt (mm)", "Jeu minimal exigé (mm)", "Folga mínima exigida (mm)", "要求最小间隙 (mm)", "要求最小隙間 (mm)"];
+    MAXGAPW = ["Largest gap required (mm)", "Holgura máxima exigida (mm)", "Gioco massimo richiesto (mm)", "Geforderter Höchstspalt (mm)", "Jeu maximal exigé (mm)", "Folga máxima exigida (mm)", "要求最大间隙 (mm)", "要求最大隙間 (mm)"];
     SIZEW = ["Size", "Tamaño", "Dimensione", "Größe", "Taille", "Tamanho", "尺寸", "サイズ"];
     OTHERSIDE = ["Sign on the other side", "Signo en el otro lado", "Segno sull'altro lato", "Zeichen auf der anderen Seite", "Signe de l'autre côté", "Sinal do outro lado", "符号在另一侧", "反対側に記号"];
     ALLAROUND = ["All round", "Todo alrededor", "Tutto intorno", "Ringsum", "Sur tout le pourtour", "Em todo o redor", "环绕", "全周"];
@@ -3046,6 +3048,8 @@ pub const COMMANDS: &[Command] = &[
         ],
         [
             need("", LINKSW, Kind::Several),
+            arg("--min", MINGAPW, Kind::Text),
+            arg("--max", MAXGAPW, Kind::Text),
             arg("--csv", ASCSV, Kind::Flag(false))
         ]
     ),
