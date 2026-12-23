@@ -220,7 +220,9 @@ fn layer_list(text: Option<&str>, s: &SheetSettings) -> Result<Vec<String>, Stri
             if s.layer(&name).is_some() {
                 Ok(name)
             } else {
-                Err(format!("{w}: there is no layer of that name in the settings"))
+                Err(format!(
+                    "{w}: there is no layer of that name in the settings"
+                ))
             }
         })
         .collect()
@@ -229,7 +231,9 @@ fn layer_list(text: Option<&str>, s: &SheetSettings) -> Result<Vec<String>, Stri
 fn export(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--config", "--format", "--sheet", "--scale", "--hide", "--only", "--view"],
+        &[
+            "--config", "--format", "--sheet", "--scale", "--hide", "--only", "--view",
+        ],
         &["--overwrite", "--create", "--portrait", "--force"],
     )?;
     let (file, target) = match a.words.as_slice() {
@@ -254,7 +258,9 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
     let hide = layer_list(a.value("--hide"), &e.sheet)?;
     let only = layer_list(a.value("--only"), &e.sheet)?;
     if (!hide.is_empty() || !only.is_empty()) && matches!(fmt.as_str(), "csv" | "bom") {
-        return Err("the bill has no layers: --hide and --only are for svg, pdf and dxf".to_owned());
+        return Err(
+            "the bill has no layers: --hide and --only are for svg, pdf and dxf".to_owned(),
+        );
     }
     if o.plan.is_none() {
         if !a.has("--create") {
@@ -650,6 +656,59 @@ mod tests {
         // the project file was not touched
         let doc = Document::from_bytes(&fs::read(&path).unwrap(), 1 << 20).unwrap();
         assert!(doc.get("drawing").is_none());
+    }
+
+    #[test]
+    fn layers_are_left_out_or_kept_alone() {
+        let path = project("40 mm", true, false);
+        let target = beside(&path, "h.svg");
+        let (_, ok) = run(
+            "drawing-export",
+            &s(&[&path, &target, "--hide", "hidden, DIMENSION"]),
+        )
+        .unwrap();
+        assert!(ok);
+        let svg = fs::read_to_string(&target).unwrap();
+        assert!(svg.contains("layer-OUTLINE") && !svg.contains("layer-HIDDEN"));
+        assert!(!svg.contains("layer-DIMENSION") && !svg.contains("text-DIMENSION"));
+        let target = beside(&path, "o.svg");
+        run("drawing-export", &s(&[&path, &target, "--only", "outline"])).unwrap();
+        let svg = fs::read_to_string(&target).unwrap();
+        assert_eq!(svg.matches("<g id=\"").count(), 1, "one group of one layer");
+        // a layer that is not there and a format without layers are refused
+        let bad = beside(&path, "b.svg");
+        let e = run("drawing-export", &s(&[&path, &bad, "--hide", "NOPE"])).unwrap_err();
+        assert!(e.contains("NOPE"), "{e}");
+        let csv = beside(&path, "b.csv");
+        assert!(run("drawing-export", &s(&[&path, &csv, "--only", "OUTLINE"])).is_err());
+        assert!(!Path::new(&bad).exists() && !Path::new(&csv).exists());
+    }
+
+    #[test]
+    fn one_view_is_written_in_the_true_size_of_the_part() {
+        let path = project("40 mm", true, false);
+        let target = beside(&path, "front.dxf");
+        let (_, ok) = run("drawing-export", &s(&[&path, &target, "--view", "front"])).unwrap();
+        assert!(ok);
+        let dxf = fs::read_to_string(&target).unwrap();
+        // the plate is 40 mm along x and 10 mm high
+        assert!(
+            dxf.contains("9\n$EXTMAX\n10\n40.000\n20\n10.000\n"),
+            "{dxf}"
+        );
+        assert!(!dxf.contains("\nDIMENSION\n") && !dxf.contains("\nTEXT\n"));
+        assert_eq!(dxf.matches("0\nLINE\n").count(), 4);
+        let svg = beside(&path, "top.svg");
+        run("drawing-export", &s(&[&path, &svg, "--view", "top"])).unwrap();
+        assert!(fs::read_to_string(&svg)
+            .unwrap()
+            .contains("width=\"40mm\" height=\"20mm\""));
+        let none = beside(&path, "n.dxf");
+        let e = run("drawing-export", &s(&[&path, &none, "--view", "back"])).unwrap_err();
+        assert!(e.contains("PHOENIX-CAD-054"), "{e}");
+        let pdf = beside(&path, "n.pdf");
+        assert!(run("drawing-export", &s(&[&path, &pdf, "--view", "front"])).is_err());
+        assert!(!Path::new(&none).exists() && !Path::new(&pdf).exists());
     }
 
     #[test]

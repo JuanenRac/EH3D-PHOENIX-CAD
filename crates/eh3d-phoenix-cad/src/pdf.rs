@@ -401,7 +401,10 @@ impl Canvas {
             .map(|k| format!("{} 0 R", first_layer + k))
             .collect();
         let (catalog, properties) = if layer_ids.is_empty() {
-            ("<< /Type /Catalog /Pages 2 0 R >>".to_owned(), String::new())
+            (
+                "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+                String::new(),
+            )
         } else {
             let all = layer_ids.join(" ");
             let names: Vec<String> = layer_ids
@@ -439,9 +442,7 @@ impl Canvas {
             }
         }
         for name in &self.layers {
-            objects.push(
-                format!("<< /Type /OCG /Name {} >>", document_string(name)).into_bytes(),
-            );
+            objects.push(format!("<< /Type /OCG /Name {} >>", document_string(name)).into_bytes());
         }
         // optional content needs version 1.5 of the format
         let mut out = if self.layers.is_empty() {
