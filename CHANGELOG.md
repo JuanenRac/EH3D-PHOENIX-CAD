@@ -13,6 +13,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **One view can be written in the true size of the part (`drawing-export ... OUT.dxf --view NAME`, DXF or SVG):** the edges of the view alone, a millimetre of the part being a millimetre of the file and the lower left corner of the picture at the origin, with no frame, dimensions or words, for a program of laser cutting or milling; a broken view and a detail are refused because they are not the true geometry. No such program has opened the file.
 - **`drawing-export` writes chosen layers (`--hide LAYER,...`, `--only LAYER,...`):** an SVG, PDF or DXF file of a sheet can leave layers out or keep only some (for example the outlines alone); a name that is not a layer of the settings is refused. In the form of the window in the eight languages.
 - **The layers of a PDF drawing sheet can be switched off in the viewer:** every layer of the sheet (outline, hidden lines, dimensions, hatching and the others) is an optional content group of the file, listed by name; the sheet looks the same with all of them on (the files were read by the tests only).
 - **A DXF drawing sheet says its extents:** the header carries `$EXTMIN`, `$EXTMAX`, `$LIMMIN` and `$LIMMAX` with the size of the paper, so that a viewer can open the file on the sheet (no drawing program has opened it).

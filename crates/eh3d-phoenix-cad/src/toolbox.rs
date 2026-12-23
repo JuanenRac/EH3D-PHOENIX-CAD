@@ -352,6 +352,7 @@ words! {
     WELDFROM = ["Reference line from X:Y", "Línea de referencia desde X:Y", "Linea di riferimento da X:Y", "Bezugslinie ab X:Y", "Ligne de référence depuis X:Y", "Linha de referência desde X:Y", "基准线起点 X:Y", "基準線の始点 X:Y"];
     HIDELAYERS = ["Layers left out (A,B)", "Capas que se omiten (A,B)", "Livelli esclusi (A,B)", "Ausgelassene Ebenen (A,B)", "Calques omis (A,B)", "Camadas omitidas (A,B)", "忽略的图层 (A,B)", "除外するレイヤー (A,B)"];
     ONLYLAYERS = ["Only these layers (A,B)", "Solo estas capas (A,B)", "Solo questi livelli (A,B)", "Nur diese Ebenen (A,B)", "Seulement ces calques (A,B)", "Apenas estas camadas (A,B)", "仅这些图层 (A,B)", "このレイヤーのみ (A,B)"];
+    ONEVIEW = ["One view in true size (name)", "Una vista a tamaño real (nombre)", "Una vista in scala reale (nome)", "Eine Ansicht in wahrer Größe (Name)", "Une vue en vraie grandeur (nom)", "Uma vista em tamanho real (nome)", "单个视图按实际尺寸（名称）", "1つの図を実寸で（名前）"];
     SIZEW = ["Size", "Tamaño", "Dimensione", "Größe", "Taille", "Tamanho", "尺寸", "サイズ"];
     OTHERSIDE = ["Sign on the other side", "Signo en el otro lado", "Segno sull'altro lato", "Zeichen auf der anderen Seite", "Signe de l'autre côté", "Sinal do outro lado", "符号在另一侧", "反対側に記号"];
     ALLAROUND = ["All round", "Todo alrededor", "Tutto intorno", "Ringsum", "Sur tout le pourtour", "Em todo o redor", "环绕", "全周"];
@@ -1925,6 +1926,7 @@ pub const COMMANDS: &[Command] = &[
             arg("--sheet", NAME, Kind::Text),
             arg("--portrait", PORTRAIT, Kind::Flag(false)),
             arg("--scale", DRAWSCALE, Kind::Text),
+            arg("--view", ONEVIEW, Kind::Text),
             arg("--hide", HIDELAYERS, Kind::Text),
             arg("--only", ONLYLAYERS, Kind::Text),
             arg("--force", FORCEW, Kind::Flag(false)),
