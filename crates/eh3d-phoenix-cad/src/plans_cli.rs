@@ -209,10 +209,27 @@ fn check(args: &[String]) -> Result<(String, bool), String> {
     Ok((out, ok))
 }
 
+/// The names of layers of `A,B`, each one a layer of the settings (the case does not matter).
+fn layer_list(text: Option<&str>, s: &SheetSettings) -> Result<Vec<String>, String> {
+    let Some(text) = text else {
+        return Ok(Vec::new());
+    };
+    text.split(',')
+        .map(|w| {
+            let name = w.trim().to_ascii_uppercase();
+            if s.layer(&name).is_some() {
+                Ok(name)
+            } else {
+                Err(format!("{w}: there is no layer of that name in the settings"))
+            }
+        })
+        .collect()
+}
+
 fn export(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--config", "--format", "--sheet", "--scale"],
+        &["--config", "--format", "--sheet", "--scale", "--hide", "--only"],
         &["--overwrite", "--create", "--portrait", "--force"],
     )?;
     let (file, target) = match a.words.as_slice() {
@@ -234,6 +251,11 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         ));
     }
     let fail = |x: CadError| format!("{file}: {}", error_text(&x, a.lang));
+    let hide = layer_list(a.value("--hide"), &e.sheet)?;
+    let only = layer_list(a.value("--only"), &e.sheet)?;
+    if (!hide.is_empty() || !only.is_empty()) && matches!(fmt.as_str(), "csv" | "bom") {
+        return Err("the bill has no layers: --hide and --only are for svg, pdf and dxf".to_owned());
+    }
     if o.plan.is_none() {
         if !a.has("--create") {
             return Err(format!(
@@ -293,7 +315,10 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         dag: o.dag.as_ref(),
         sketches: &o.sketches,
     };
-    let eval = evaluate(&plan, &model, &e.lib, &e.sheet, a.lang).map_err(fail)?;
+    let mut eval = evaluate(&plan, &model, &e.lib, &e.sheet, a.lang).map_err(fail)?;
+    eval.scene.keep_layers(|name| {
+        (only.is_empty() || only.iter().any(|l| l == name)) && !hide.iter().any(|l| l == name)
+    });
     let mut out = String::new();
     if !eval.is_clean() && !a.has("--force") {
         for i in &eval.issues {
