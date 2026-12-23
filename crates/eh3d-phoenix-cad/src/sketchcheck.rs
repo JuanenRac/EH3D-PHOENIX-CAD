@@ -236,7 +236,9 @@ fn root(joined: &[(ElementId, usize)], parents: &mut [usize], id: ElementId) -> 
 
 fn centre_of(sketch: &Sketch, id: ElementId) -> Option<ElementId> {
     match sketch.element(id)? {
-        Element::Circle { center, .. } | Element::Arc { center, .. } => Some(*center),
+        Element::Circle { center, .. }
+        | Element::Arc { center, .. }
+        | Element::Ellipse { center, .. } => Some(*center),
         _ => None,
     }
 }

@@ -42,6 +42,7 @@ use crate::units::{div_round_half_away, Angle};
 use crate::vars::{VarValue, Variables};
 use crate::{CadError, Length};
 
+mod contact;
 pub mod curve;
 pub mod domain;
 pub mod file;
@@ -291,13 +292,16 @@ pub enum Constraint {
     /// Two lines are perpendicular.
     Perpendicular(ElementId, ElementId),
     /// A line touches a circle or an arc, or two circles or arcs touch, from outside or inside
-    /// as they are when the sketch is solved.
+    /// as they are when the sketch is solved. A line, a circle or an arc can also touch an ellipse
+    /// or a span of a spline. A line and an arc, or two arcs, that share an end point are tangent
+    /// at that point.
     Tangent(ElementId, ElementId),
-    /// Two lines have the same length, or two circles or arcs the same radius.
+    /// Two lines have the same length, two circles or arcs the same radius, or two ellipses the
+    /// same two semi-axes (the first to the first).
     Equal(ElementId, ElementId),
     /// Two lines lie on one and the same line (they are parallel and one is on the other).
     Collinear(ElementId, ElementId),
-    /// Two circles or arcs have the same centre.
+    /// Two circles, arcs or ellipses have the same centre.
     Concentric(ElementId, ElementId),
     /// Three points lie on one line.
     CollinearPoints(ElementId, ElementId, ElementId),
@@ -375,7 +379,8 @@ pub enum Constraint {
         axis: ElementId,
     },
     /// Two circles or arcs are mirror images across a line: their centres are, and their radii
-    /// are equal.
+    /// are equal. Two ellipses are too: their centres and the ends of their first semi-axes are
+    /// mirror images, and their second semi-axes are equal.
     SymmetricCircles {
         /// The first circle or arc.
         a: ElementId,
@@ -457,6 +462,18 @@ pub enum Constraint {
         /// The diameter.
         dim: Dim<Length>,
     },
+    /// Two ellipses have the same second semi-axis (the points of their first semi-axes are
+    /// tied by other constraints, as a mirror image or a copy of a pattern does).
+    EqualSemiAxis(ElementId, ElementId),
+    /// The length of one of the two semi-axes of an ellipse.
+    SemiAxis {
+        /// The ellipse.
+        ellipse: ElementId,
+        /// False for the semi-axis towards the point of the ellipse, true for the other one.
+        second: bool,
+        /// The length.
+        dim: Dim<Length>,
+    },
     /// The angle from the direction of the first line to the direction of the second, counted
     /// counter-clockwise. A line has no preferred sense, so an angle and the same angle plus a half
     /// turn are the same constraint; the solver keeps the one the sketch is nearer to.
@@ -527,6 +544,9 @@ impl Constraint {
             Constraint::AngleBetween { .. } => "angle",
             Constraint::PointLineDistance { .. } => "point_line_distance",
             Constraint::LineAngle { .. } => "line_angle",
+            Constraint::EqualSemiAxis(..) => "equal_semi_axis",
+            Constraint::SemiAxis { second: false, .. } => "semi_axis_1",
+            Constraint::SemiAxis { second: true, .. } => "semi_axis_2",
         }
     }
 
@@ -542,6 +562,7 @@ impl Constraint {
             | Constraint::Equal(a, b)
             | Constraint::Collinear(a, b)
             | Constraint::Concentric(a, b)
+            | Constraint::EqualSemiAxis(a, b)
             | Constraint::Distance { a, b, .. }
             | Constraint::DistanceX { a, b, .. }
             | Constraint::DistanceY { a, b, .. }
@@ -565,6 +586,7 @@ impl Constraint {
                 vec![*line]
             }
             Constraint::PointLineDistance { point, line, .. } => vec![*point, *line],
+            Constraint::SemiAxis { ellipse, .. } => vec![*ellipse],
             Constraint::Radius { round, .. } | Constraint::Diameter { round, .. } => {
                 vec![*round]
             }
@@ -579,6 +601,7 @@ impl Constraint {
             | Constraint::DistanceY { dim, .. }
             | Constraint::LineLength { dim, .. }
             | Constraint::PointLineDistance { dim, .. }
+            | Constraint::SemiAxis { dim, .. }
             | Constraint::Radius { dim, .. }
             | Constraint::Diameter { dim, .. } => dim.expr.is_some(),
             Constraint::AngleBetween { dim, .. } | Constraint::LineAngle { dim, .. } => {
@@ -601,6 +624,7 @@ impl Constraint {
                 | Constraint::AngleBetween { .. }
                 | Constraint::PointLineDistance { .. }
                 | Constraint::LineAngle { .. }
+                | Constraint::SemiAxis { .. }
         )
     }
 }
@@ -1193,7 +1217,11 @@ impl Sketch {
                     if (ic, ie) == (center, axis_end) {
                         None
                     } else {
-                        Some(self.add_ellipse(ic, ie, semi_minor)?)
+                        let new = self.add_ellipse(ic, ie, semi_minor)?;
+                        if constrain {
+                            self.add_constraint(Constraint::EqualSemiAxis(*id, new))?;
+                        }
+                        Some(new)
                     }
                 }
                 Element::Spline { controls } => {
@@ -1226,9 +1254,8 @@ impl Sketch {
 
     /// Rounds the corner where two lines meet with an arc of `radius`: the lines are shortened to
     /// the points where the arc touches them, and a new arc joins those points with a radius
-    /// dimension of its own, so the radius can be edited later (the arc starts and ends on the
-    /// lines, so it is tangent to them as it is made, but no tangent constraint is added: the
-    /// solver finds one at the end of a line redundant). The lines must share exactly one
+    /// dimension of its own, so the radius can be edited later, and a tangent constraint with each
+    /// line, so the arc stays tangent when it is edited. The lines must share exactly one
     /// point, the corner; that point must belong to nothing else and no constraint may be about
     /// it. A line that has a constraint other than horizontal, vertical, parallel, perpendicular
     /// or collinear is refused (shortening it would break the others), and so are two lines that
@@ -1291,6 +1318,7 @@ impl Sketch {
                     | Constraint::Parallel(..)
                     | Constraint::Perpendicular(..)
                     | Constraint::Collinear(..)
+                    | Constraint::Tangent(..)
             );
             if on_corner || (on_lines && !keeps) {
                 return Err(bad_constraint(
@@ -1372,6 +1400,9 @@ impl Sketch {
         };
         let arc = self.add_arc(c_id, start, end)?;
         self.elements.retain(|e| e.id != corner);
+        for line in [a, b] {
+            self.add_constraint(Constraint::Tangent(line, arc))?;
+        }
         let dimension = self.add_constraint(Constraint::Radius {
             round: arc,
             dim: Dim::fixed(radius),
@@ -1432,21 +1463,39 @@ impl Sketch {
             }
             Constraint::Tangent(a, b) => {
                 Self::check_distinct(*a, *b)?;
-                let ka = self.need(*a, &[Line, Circle, Arc], "a line, a circle or an arc")?;
-                let kb = self.need(*b, &[Line, Circle, Arc], "a line, a circle or an arc")?;
+                let all = [Line, Circle, Arc, Ellipse, Spline];
+                let what = "a line, a circle, an arc, an ellipse or a spline";
+                let ka = self.need(*a, &all, what)?;
+                let kb = self.need(*b, &all, what)?;
                 if ka == Line && kb == Line {
                     return Err(bad_constraint("two lines cannot be tangent"));
+                }
+                if matches!(ka, Ellipse | Spline) && matches!(kb, Ellipse | Spline) {
+                    return Err(bad_constraint(
+                        "an ellipse or a spline is tangent to a line, a circle or an arc",
+                    ));
                 }
             }
             Constraint::Equal(a, b) => {
                 Self::check_distinct(*a, *b)?;
-                let ka = self.need(*a, &[Line, Circle, Arc], "a line, a circle or an arc")?;
-                let kb = self.need(*b, &[Line, Circle, Arc], "a line, a circle or an arc")?;
-                if (ka == Line) != (kb == Line) {
+                let all = [Line, Circle, Arc, Ellipse];
+                let what = "a line, a circle, an arc or an ellipse";
+                let ka = self.need(*a, &all, what)?;
+                let kb = self.need(*b, &all, what)?;
+                if (ka == Line) != (kb == Line) || (ka == Ellipse) != (kb == Ellipse) {
                     return Err(bad_constraint(
-                        "equal ties two lines or two circles or arcs, not one of each",
+                        "equal ties two lines, two circles or arcs, or two ellipses",
                     ));
                 }
+            }
+            Constraint::EqualSemiAxis(a, b) => {
+                Self::check_distinct(*a, *b)?;
+                self.need(*a, &[Ellipse], "an ellipse")?;
+                self.need(*b, &[Ellipse], "an ellipse")?;
+            }
+            Constraint::SemiAxis { ellipse, dim, .. } => {
+                self.need(*ellipse, &[Ellipse], "an ellipse")?;
+                self.check_dim_length(dim, true)?;
             }
             Constraint::Proportional { a, b, num, den } => {
                 Self::check_distinct(*a, *b)?;
@@ -1474,8 +1523,9 @@ impl Sketch {
             }
             Constraint::Concentric(a, b) => {
                 Self::check_distinct(*a, *b)?;
-                self.need(*a, &[Circle, Arc], "a circle or an arc")?;
-                self.need(*b, &[Circle, Arc], "a circle or an arc")?;
+                let what = "a circle, an arc or an ellipse";
+                self.need(*a, &[Circle, Arc, Ellipse], what)?;
+                self.need(*b, &[Circle, Arc, Ellipse], what)?;
             }
             Constraint::CollinearPoints(a, b, c) => {
                 Self::check_distinct(*a, *b)?;
@@ -1533,8 +1583,14 @@ impl Sketch {
             }
             Constraint::SymmetricCircles { a, b, axis } => {
                 Self::check_distinct(*a, *b)?;
-                self.need(*a, &[Circle, Arc], "a circle or an arc")?;
-                self.need(*b, &[Circle, Arc], "a circle or an arc")?;
+                let what = "a circle, an arc or an ellipse";
+                let ka = self.need(*a, &[Circle, Arc, Ellipse], what)?;
+                let kb = self.need(*b, &[Circle, Arc, Ellipse], what)?;
+                if (ka == Ellipse) != (kb == Ellipse) {
+                    return Err(bad_constraint(
+                        "symmetry ties two circles or arcs, or two ellipses",
+                    ));
+                }
                 self.need(*axis, &[Line], "a line")?;
             }
             Constraint::SymmetricPoint { a, b, center } => {
@@ -1693,6 +1749,28 @@ impl Sketch {
                 round,
                 dim: length(radius(round)?)?,
             },
+            Constraint::SemiAxis {
+                ellipse, second, ..
+            } => {
+                let Some(Element::Ellipse {
+                    center,
+                    axis_end,
+                    semi_minor,
+                }) = self.element(ellipse)
+                else {
+                    return Err(bad_element(format!("{ellipse} is not an ellipse")));
+                };
+                let nm = if second {
+                    semi_minor.get() as f64
+                } else {
+                    distance(at(*center)?, at(*axis_end)?)
+                };
+                Constraint::SemiAxis {
+                    ellipse,
+                    second,
+                    dim: length(nm)?,
+                }
+            }
             Constraint::Diameter { round, .. } => Constraint::Diameter {
                 round,
                 dim: length(2.0 * radius(round)?)?,
@@ -1783,6 +1861,7 @@ impl Sketch {
             | Constraint::DistanceY { dim, .. }
             | Constraint::LineLength { dim, .. }
             | Constraint::PointLineDistance { dim, .. }
+            | Constraint::SemiAxis { dim, .. }
             | Constraint::Radius { dim, .. }
             | Constraint::Diameter { dim, .. } => {
                 if positive && value <= Length::ZERO {
@@ -1818,6 +1897,7 @@ impl Sketch {
             | Constraint::DistanceY { dim, .. }
             | Constraint::LineLength { dim, .. }
             | Constraint::PointLineDistance { dim, .. }
+            | Constraint::SemiAxis { dim, .. }
             | Constraint::Radius { dim, .. }
             | Constraint::Diameter { dim, .. } => &mut dim.expr,
             Constraint::AngleBetween { dim, .. } | Constraint::LineAngle { dim, .. } => {
@@ -1866,6 +1946,7 @@ impl Sketch {
                 | Constraint::DistanceY { dim, .. }
                 | Constraint::LineLength { dim, .. }
                 | Constraint::PointLineDistance { dim, .. }
+                | Constraint::SemiAxis { dim, .. }
                 | Constraint::Radius { dim, .. }
                 | Constraint::Diameter { dim, .. } => (dim.expr.as_deref(), false),
                 Constraint::AngleBetween { dim, .. } | Constraint::LineAngle { dim, .. } => {
@@ -1931,6 +2012,7 @@ impl Sketch {
                     | Constraint::DistanceY { dim, .. }
                     | Constraint::LineLength { dim, .. }
                     | Constraint::PointLineDistance { dim, .. }
+                    | Constraint::SemiAxis { dim, .. }
                     | Constraint::Radius { dim, .. }
                     | Constraint::Diameter { dim, .. },
                     New::Length(v),

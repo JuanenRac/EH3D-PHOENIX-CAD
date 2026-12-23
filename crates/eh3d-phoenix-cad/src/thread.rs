@@ -40,6 +40,11 @@ pub struct Spec {
     pub length_mm: f64,
     /// The columns round the axis and the rows for each pitch (a multiple of eight).
     pub segments: u32,
+    /// How many threads run round the rod side by side; the lead, how far a turn advances along
+    /// the axis, is that many pitches. At most an eighth of `segments`.
+    pub starts: u32,
+    /// A left hand thread.
+    pub left: bool,
 }
 
 /// The thread that was made.
@@ -90,6 +95,12 @@ pub fn rod(spec: &Spec) -> Result<Rod, String> {
             return Err(format!("the {what} must be above zero and under 10 m"));
         }
     }
+    if spec.starts == 0 || spec.starts > n / 8 {
+        return Err(format!(
+            "the starts are from 1 to an eighth of the segments ({})",
+            n / 8
+        ));
+    }
     let crest = n / 8;
     let flank = (n * 11 + 16) / 32;
     if n < crest + 2 * flank + 1 {
@@ -121,7 +132,13 @@ pub fn rod(spec: &Spec) -> Result<Rod, String> {
     let mut vertices: Vec<P3> = Vec::with_capacity(columns * (rows + 1) + 2);
     for j in 0..=rows {
         for i in 0..columns {
-            let phase = (j + columns - i % columns) % columns;
+            // a turn advances a lead: `starts` pitches, the other way for a left hand
+            let turned = i * spec.starts as usize % columns;
+            let phase = if spec.left {
+                (j + turned) % columns
+            } else {
+                (j + columns - turned) % columns
+            };
             let r = radii[phase] * NM;
             let angle = std::f64::consts::TAU * i as f64 / columns as f64;
             vertices.push([r * angle.cos(), r * angle.sin(), j as f64 * row_mm * NM]);
@@ -164,6 +181,8 @@ mod tests {
             pitch_mm: 1.25,
             length_mm: 10.0,
             segments,
+            starts: 1,
+            left: false,
         }
     }
 
@@ -216,6 +235,42 @@ mod tests {
     #[test]
     fn the_same_spec_gives_the_same_rod() {
         assert_eq!(rod(&spec(32)).unwrap(), rod(&spec(32)).unwrap());
+    }
+
+    #[test]
+    fn a_left_hand_thread_is_the_mirror_image_and_several_starts_keep_the_volume() {
+        let right = rod(&spec(32)).unwrap();
+        let left = rod(&Spec {
+            left: true,
+            ..spec(32)
+        })
+        .unwrap();
+        assert!(closed(&left.mesh));
+        assert_ne!(left.mesh, right.mesh);
+        // the crest at height zero goes down going round one way and up the other
+        let radius = |m: &Mesh, i: usize, j: usize| {
+            let p = m.vertices[j * 32 + i];
+            p[0].hypot(p[1])
+        };
+        for j in 0..64 {
+            for i in 0..32 {
+                let mirrored = radius(&left.mesh, (32 - i) % 32, j);
+                assert!((radius(&right.mesh, i, j) - mirrored).abs() < 1.0e-3);
+            }
+        }
+        let two = rod(&Spec {
+            starts: 2,
+            ..spec(32)
+        })
+        .unwrap();
+        assert!(closed(&two.mesh));
+        // two pitches along the axis for each turn: half a turn is a whole pitch
+        assert!((radius(&two.mesh, 16, 0) - radius(&two.mesh, 0, 0)).abs() < 1.0e-3);
+        let (a, b) = (two.mesh.volume_nm3(), right.mesh.volume_nm3());
+        assert!((a - b).abs() < 0.03 * b, "{a} {b}");
+        for starts in [0, 5] {
+            assert!(rod(&Spec { starts, ..spec(32) }).is_err());
+        }
     }
 
     #[test]

@@ -86,13 +86,29 @@ fn point_of(sketch: &Sketch, id: ElementId) -> Result<Pt, CadError> {
     Ok((x.get(), y.get()))
 }
 
-/// The path a sketch draws: its lines and arcs (construction geometry left out) joined end to end,
-/// or one circle. The walk starts at the free end of the first element that has one (the start of
+/// The path a sketch draws: its lines, arcs and spans of splines (construction geometry left out)
+/// joined end to end, or one circle or ellipse. A span or an ellipse is walked as straight chords
+/// that sag from it by no more than `chord_nm`. The walk starts at the free end of the first element that has one (the start of
 /// the first element when the path is closed).
-pub fn path_of(sketch: &Sketch) -> Result<Path, CadError> {
+pub fn path_of(sketch: &Sketch, chord_nm: i64) -> Result<Path, CadError> {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut circle: Option<(Pt, i64)> = None;
     let mut circles = 0usize;
+    let mut ellipses: Vec<Vec<Pt>> = Vec::new();
+    let mut spans: Vec<Vec<Pt>> = Vec::new();
+    let chords = |id: ElementId| -> Result<Vec<Pt>, CadError> {
+        let flat = sketch
+            .curve_polyline_nm(id, chord_nm.max(1) as f64)
+            .ok_or_else(|| bad("a curve of the sketch has points that are not there"))?;
+        let mut out: Vec<Pt> = Vec::with_capacity(flat.len());
+        for p in flat {
+            let q = (p.0.round() as i64, p.1.round() as i64);
+            if out.last() != Some(&q) {
+                out.push(q);
+            }
+        }
+        Ok(out)
+    };
     for entry in sketch.elements() {
         if entry.construction {
             continue;
@@ -113,10 +129,48 @@ pub fn path_of(sketch: &Sketch) -> Result<Path, CadError> {
                 circles += 1;
                 circle = Some((point_of(sketch, center)?, radius.get()));
             }
-            Element::Ellipse { .. } | Element::Spline { .. } => {
-                return Err(bad(
-                    "a path is made of lines and arcs (or one circle): an ellipse or a spline is not one of them",
-                ));
+            Element::Ellipse { .. } => ellipses.push(chords(entry.id)?),
+            Element::Spline { .. } => spans.push(chords(entry.id)?),
+        }
+    }
+    // the ends of a span are worked out: they are the end of the piece they meet to the nanometre
+    let mut ends_so_far: Vec<Pt> = pieces
+        .iter()
+        .flat_map(|p| match *p {
+            Piece::Line { from, to } | Piece::Arc { from, to, .. } => [from, to],
+        })
+        .collect();
+    for mut span in spans {
+        let last = span.len().saturating_sub(1);
+        for i in [0, last] {
+            let p = span[i];
+            match ends_so_far
+                .iter()
+                .find(|q| (q.0 - p.0).abs() <= 2 && (q.1 - p.1).abs() <= 2)
+            {
+                Some(q) => span[i] = *q,
+                None => ends_so_far.push(p),
+            }
+        }
+        for pair in span.windows(2) {
+            if pair[0] != pair[1] {
+                pieces.push(Piece::Line {
+                    from: pair[0],
+                    to: pair[1],
+                });
+            }
+        }
+    }
+    if !ellipses.is_empty() {
+        if ellipses.len() > 1 || circles > 0 || !pieces.is_empty() {
+            return Err(bad("an ellipse cannot be joined to other pieces of a path"));
+        }
+        let corners = &ellipses[0];
+        let n = corners.len();
+        for i in 0..n {
+            let (from, to) = (corners[i], corners[(i + 1) % n]);
+            if from != to {
+                pieces.push(Piece::Line { from, to });
             }
         }
     }
@@ -131,7 +185,7 @@ pub fn path_of(sketch: &Sketch) -> Result<Path, CadError> {
         });
     }
     if pieces.is_empty() {
-        return Err(bad("the sketch of the path has no line or arc"));
+        return Err(bad("the sketch of the path has no line, arc or curve"));
     }
     let ends = |p: &Piece| match *p {
         Piece::Line { from, to } | Piece::Arc { from, to, .. } => (from, to),
@@ -682,7 +736,7 @@ mod tests {
     }
 
     fn figures(profile: &Sketch, path: &Sketch) -> Swept {
-        sweep(&self::profile(profile), &path_of(path).unwrap()).unwrap()
+        sweep(&self::profile(profile), &path_of(path, 5000).unwrap()).unwrap()
     }
 
     fn text(profile: &Sketch, path: &Sketch) -> String {
@@ -690,7 +744,7 @@ mod tests {
     }
 
     fn refused(profile: &Sketch, path: &Sketch) -> String {
-        let e = path_of(path)
+        let e = path_of(path, 5000)
             .and_then(|p| sweep(&self::profile(profile), &p))
             .unwrap_err();
         assert_eq!(e.code(), "PHOENIX-CAD-036");
@@ -806,7 +860,7 @@ mod tests {
         let a = other.add_point(mm(10), mm(0)).unwrap();
         let b = other.add_point(mm(0), mm(0)).unwrap();
         other.add_line(a, b).unwrap();
-        let p = path_of(&other).unwrap();
+        let p = path_of(&other, 5000).unwrap();
         assert_eq!(
             p.pieces,
             vec![Piece::Line {
@@ -854,14 +908,14 @@ mod tests {
         let q = two.add_point(mm(10), mm(20)).unwrap();
         two.add_line(p, q).unwrap();
         assert!(refused(&circle(0, 1), &two).contains("not one chain"));
-        assert!(refused(&circle(0, 1), &new("path")).contains("no line or arc"));
+        assert!(refused(&circle(0, 1), &new("path")).contains("no line, arc or curve"));
         let mut mixed = circle(0, 5);
         let p = mixed.add_point(mm(0), mm(20)).unwrap();
         let q = mixed.add_point(mm(10), mm(20)).unwrap();
         mixed.add_line(p, q).unwrap();
         assert!(refused(&circle(0, 1), &mixed).contains("cannot be joined"));
         // and the straight line itself is fine
-        assert!(path_of(&line).is_ok());
+        assert!(path_of(&line, 5000).is_ok());
     }
 
     #[test]
@@ -884,7 +938,7 @@ mod tests {
     fn solid(profile: &Sketch, path: &Sketch) -> Mesh {
         mesh(
             &self::profile(profile),
-            &path_of(path).unwrap(),
+            &path_of(path, 5000).unwrap(),
             128,
             1_000_000,
         )
@@ -960,10 +1014,10 @@ mod tests {
     #[test]
     fn the_mesh_keeps_the_refusals_and_the_limit_of_triangles() {
         let pr = self::profile(&circle(0, 3));
-        let line = path_of(&polyline(&[(0, 0), (0, 100)], false)).unwrap();
+        let line = path_of(&polyline(&[(0, 0), (0, 100)], false), 5000).unwrap();
         let e = mesh(&pr, &line, 128, 100).unwrap_err();
         assert_eq!(e.code(), "PHOENIX-CAD-050");
-        let back = path_of(&polyline(&[(0, 0), (50, 0), (0, 0)], false)).unwrap();
+        let back = path_of(&polyline(&[(0, 0), (50, 0), (0, 0)], false), 5000).unwrap();
         assert_eq!(
             mesh(&pr, &back, 128, 1_000_000).unwrap_err().code(),
             "PHOENIX-CAD-036"
@@ -971,5 +1025,42 @@ mod tests {
         let a = mesh(&pr, &line, 16, 1_000_000).unwrap();
         assert_eq!(a, mesh(&pr, &line, 16, 1_000_000).unwrap());
         assert!(a.triangles.len() < 128 * 2);
+    }
+
+    #[test]
+    fn a_chain_of_spans_and_an_ellipse_are_paths() {
+        let mut k =
+            Sketch::new("way", crate::sketch::SketchPlane::on_face(crate::Face::Top)).unwrap();
+        let points: Vec<ElementId> = [(0, 0), (10, 8), (20, -8), (30, 0), (40, 8)]
+            .iter()
+            .map(|&(x, y)| {
+                k.add_point(
+                    crate::Length::new(x * 1_000_000).unwrap(),
+                    crate::Length::new(y * 1_000_000).unwrap(),
+                )
+                .unwrap()
+            })
+            .collect();
+        k.add_spline([points[0], points[1], points[2], points[3]])
+            .unwrap();
+        k.add_spline([points[1], points[2], points[3], points[4]])
+            .unwrap();
+        let p = path_of(&k, 5000).unwrap();
+        assert!(!p.closed && p.pieces.len() > 8);
+        let mut o = Sketch::new(
+            "oval",
+            crate::sketch::SketchPlane::on_face(crate::Face::Top),
+        )
+        .unwrap();
+        let c = o
+            .add_point(crate::Length::ZERO, crate::Length::ZERO)
+            .unwrap();
+        let e = o
+            .add_point(crate::Length::new(30_000_000).unwrap(), crate::Length::ZERO)
+            .unwrap();
+        o.add_ellipse(c, e, crate::Length::new(20_000_000).unwrap())
+            .unwrap();
+        let p = path_of(&o, 5000).unwrap();
+        assert!(p.closed && p.pieces.len() >= 32);
     }
 }

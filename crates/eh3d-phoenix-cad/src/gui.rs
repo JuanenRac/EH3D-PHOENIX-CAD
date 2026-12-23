@@ -4347,7 +4347,7 @@ fn dimension_icon(tool: DimTool) -> Icon {
         DimTool::DistanceX => Icon::DimX,
         DimTool::DistanceY => Icon::DimY,
         DimTool::Length => Icon::DimLength,
-        DimTool::Radius => Icon::DimRadius,
+        DimTool::Radius | DimTool::SemiAxisFirst | DimTool::SemiAxisSecond => Icon::DimRadius,
         DimTool::Diameter => Icon::DimDiameter,
         DimTool::Angle => Icon::DimAngle,
         DimTool::LineAngle => Icon::DimLineAngle,
