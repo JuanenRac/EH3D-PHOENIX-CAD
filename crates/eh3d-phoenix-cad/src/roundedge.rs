@@ -343,8 +343,26 @@ pub fn chamfer_edge(
     edge.fits(d, "distance")?;
     let (axis, lo, hi) = (edge.axis, edge.lo, edge.hi);
     let beyond = if edge.concave { -INTO * d } else { d };
-    let tool = prism_over(&edge.wedge(d, 0.41 * d), axis, lo - beyond, hi + beyond);
-    let tool = sunk(&edge, tool, d);
+    let wedge = edge.wedge(d, 0.41 * d);
+    let tool = if edge.concave {
+        // a triangle whose long side is the flat face, run on a little into the material
+        // through both faces, so that it crosses them and ends on neither
+        let [t1, _, corner, _, t2] = wedge;
+        let on = |from: [f64; 2], to: [f64; 2]| {
+            [
+                to[0] + 0.1 * (to[0] - from[0]),
+                to[1] + 0.1 * (to[1] - from[1]),
+            ]
+        };
+        prism_over(
+            &[on(t2, t1), corner, on(t1, t2)],
+            axis,
+            lo - beyond,
+            hi + beyond,
+        )
+    } else {
+        prism_over(&wedge, axis, lo - beyond, hi + beyond)
+    };
     let out = meshbool::boolean(solid, &tool, joined(edge.concave), max_triangles)?;
     Ok(Rounded {
         mesh: out.mesh,
