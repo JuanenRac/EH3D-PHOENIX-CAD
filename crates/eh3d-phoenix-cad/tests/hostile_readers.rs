@@ -228,6 +228,22 @@ fn a_dxf_drawing_and_an_svg_drawing_survive_the_same_damage() {
 }
 
 #[test]
+fn ellipses_splines_and_blocks_of_a_dxf_drawing_survive_the_same_damage() {
+    let dxf = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nA\n10\n1\n20\n1\n0\nARC\n40\n5\n50\n0\n51\n90\n0\nINSERT\n2\nA\n10\n9\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nA\n41\n2\n50\n30\n70\n3\n71\n2\n44\n20\n45\n20\n0\nELLIPSE\n10\n0\n20\n0\n11\n30\n21\n0\n40\n0.4\n41\n0\n42\n3\n0\nSPLINE\n71\n3\n40\n0\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n40\n1\n10\n0\n20\n0\n10\n10\n20\n20\n10\n20\n20\n-20\n10\n30\n20\n0\n0\nENDSEC\n0\nEOF\n";
+    hold("dxf-curves", dxf.as_bytes(), |b| {
+        let _ = dxf_import::from_dxf(
+            &String::from_utf8_lossy(b),
+            "drawn",
+            SketchPlane::on_face(Face::Front),
+            1_000_000,
+            1_000,
+            2000,
+        );
+        let _ = dxf_import::layers(&String::from_utf8_lossy(b));
+    });
+}
+
+#[test]
 fn a_time_limit_of_nothing_stops_the_reading_of_a_step_file_with_its_own_message() {
     let mut limits = StepLimits::from_settings(&Settings::defaults().mesh);
     limits.max_ms = 0;
