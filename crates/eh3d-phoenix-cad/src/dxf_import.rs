@@ -1943,6 +1943,7 @@ mod tests {
     fn places(i: &Import) -> Vec<(i64, i64)> {
         i.sketch
             .elements()
+            .iter()
             .filter_map(|e| match e.element {
                 crate::sketch::Element::Point { x, y } => Some((x.get(), y.get())),
                 _ => None,
