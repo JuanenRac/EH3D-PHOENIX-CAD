@@ -2,7 +2,7 @@
 
 A project of the suite is one `.eh3d` file with a branch for each program (the format is described in the shared repository, `docs/FORMAT_EH3D.md`). This page says what this program keeps in its branch, what it reads from the branch of the board program and what it hands back.
 
-**State:** the files below are defined and read by this repository only. The board program does not write `outline2d.json` yet, so everything has been tried with boards made up by tests. The contract should move to the shared repository when the board program adopts it.
+**State:** the files below are defined and read by this repository only. The board program writes `outline2d.json`, but no file written by it has been read here: everything has been tried with boards made up by tests. The contract should move to the shared repository.
 
 ## What this program writes
 
