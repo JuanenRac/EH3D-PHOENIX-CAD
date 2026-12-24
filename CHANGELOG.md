@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **One word for one thing in the translations:** Spanish says "archivo" (it said "fichero" in places); Japanese says "スピンドル" for the spindle; Chinese says "机器" for the machine. The term the suite already used most was taken; no native speaker reviewed it.
 - **One word for one thing, as the glossary of translations of the suite says:** "Delete" and the count of what was deleted say Borrar in Spanish and Apagar in Portuguese.
 
 ### Added

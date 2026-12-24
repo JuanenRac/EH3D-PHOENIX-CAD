@@ -463,7 +463,7 @@ const TEXTS: &[Row] = &[
         "PHOENIX-CAD-035",
         [
             "Sketch file not valid",
-            "Fichero del croquis no válido",
+            "Archivo del croquis no válido",
             "Skizzendatei ungültig",
             "Fichier de l'esquisse non valide",
             "File dello schizzo non valido",
@@ -528,7 +528,7 @@ const TEXTS: &[Row] = &[
         "PHOENIX-CAD-040",
         [
             "File exists and was not written over",
-            "El fichero existe y no se sobrescribió",
+            "El archivo existe y no se sobrescribió",
             "Datei vorhanden und nicht überschrieben",
             "Le fichier existe et n'a pas été écrasé",
             "Il file esiste e non è stato sovrascritto",
