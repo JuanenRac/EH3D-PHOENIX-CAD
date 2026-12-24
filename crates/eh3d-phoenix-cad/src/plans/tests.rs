@@ -1530,16 +1530,8 @@ fn panel_flow() {
     );
 }
 
-static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-fn temp_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "cad21_plans_{}_{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir() -> crate::testfolder::TestFolder {
+    crate::testfolder::TestFolder::new("plans")
 }
 
 #[test]

@@ -721,18 +721,9 @@ mod tests {
     use crate::mesh::stl_binary;
     use crate::meshprint::tests::block;
     use std::fs;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-
-    fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cad_shopcli_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn folder() -> crate::testfolder::TestFolder {
+        crate::testfolder::TestFolder::new("shopcli")
     }
 
     fn args(list: &[&str]) -> Vec<String> {

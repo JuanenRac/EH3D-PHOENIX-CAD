@@ -225,6 +225,8 @@ pub mod sweep;
 pub mod swept;
 pub mod symbols;
 pub mod templates;
+#[cfg(test)]
+mod testfolder;
 pub mod thread;
 pub mod threemf;
 pub mod titleblock;
