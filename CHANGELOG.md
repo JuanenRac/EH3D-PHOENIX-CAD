@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **One word for one thing, as the glossary of translations of the suite says:** "Delete" and the count of what was deleted say Borrar in Spanish and Apagar in Portuguese.
+
 ### Added
 
 - **More readers are given damaged files with a fixed seed:** settings, libraries of parts, the domains of a project file (sketches, variable links, variants, the recipe of the enclosure), the table of limits and fits, the limits of the parameters and the links of a chain of tolerances. The tests also remove the folders they make in the temporary folder of the system, which some left behind. 2 new tests.
