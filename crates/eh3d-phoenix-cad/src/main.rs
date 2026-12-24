@@ -2002,7 +2002,11 @@ fn main() -> ExitCode {
 /// The exit code of the convention of the suite for an error: 2 when the command line was used wrongly (an unknown command, option or language, a value that does
 /// not make sense or something a command needs that is missing) and 1 for a failure of the work (a file that cannot be read or written, a script that is refused).
 fn exit_code(message: &str) -> u8 {
-    const USAGE: [&str; 14] = [
+    const USAGE: [&str; 18] = [
+        "only one ",
+        "takes no arguments",
+        "takes only options",
+        "takes distance or angle",
         "unknown ",
         "(see help)",
         "unexpected argument",

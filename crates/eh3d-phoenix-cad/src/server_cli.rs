@@ -134,14 +134,22 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     if command == "server-contract" {
         return contract_text(&o, &settings);
     }
+    // a word too many is a wrong use whether or not a server is set, so it is said before connecting
+    let surplus = match (command, o.words.len()) {
+        ("server-status", 1..) => Some("server-status takes no arguments"),
+        ("server-list", 2..) => Some("only one text to look for can be given"),
+        ("server-load" | "server-report", 2..) => Some("only one project name can be given"),
+        ("server-save" | "server-check", 2..) => Some("only one project file can be given"),
+        _ => None,
+    };
+    if let Some(why) = surplus {
+        return Err(why.to_string());
+    }
     let mut store = connect(&o, &settings, lang)?;
     store.set_contract(servercad::ContractOptions::from_settings(&settings));
     let failed = |e: crate::server::ServerError| e.text;
     match command {
         "server-status" => {
-            if !o.words.is_empty() {
-                return Err("server-status takes no arguments".to_string());
-            }
             let h = store.health().map_err(failed)?;
             let mut out = format!(
                 "{}\n",
@@ -155,11 +163,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
             Ok(out)
         }
         "server-list" => {
-            let query = match o.words.as_slice() {
-                [] => "",
-                [q] => q,
-                _ => return Err("only one text to look for can be given".to_string()),
-            };
+            let query = o.words.first().map_or("", String::as_str);
             let mut out = String::new();
             for p in store.projects(query).map_err(failed)? {
                 out.push_str(&fill(
