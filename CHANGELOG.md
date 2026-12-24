@@ -12,6 +12,10 @@ All notable changes to this project are documented here.
 - **A binary glTF file is read and written as solids (`mesh-info`, `mesh-convert`, the other commands of files of triangles and the view and import of the window):** every node with a mesh is a solid, placed by its transforms and those of its parents, turned from `y` up to `z` up, so a file that this program wrote comes back in its own coordinates; `mesh-convert ... OUT.glb` writes any solids that were read. Colours and textures are not kept, and no file of another program has been read.
 - **A DXF drawing with ellipses, splines and blocks is read as a sketch:** `sketch-import` and the window read `ELLIPSE` and `SPLINE` (by degree, knots, control points and weights) as chords within `sketch.profile_chord`, and place the blocks of `INSERT` (scaled, turned, mirrored, in rows and columns, nested down to eight levels); how many curves were drawn as chords is told in the eight languages. A spline with fit points only is still left out. No drawing of another program has been read.
 
+### Fixed
+
+- **The documentation matches the code:** the board program writes `outline2d.json` (none of its files has been read here), the 45 requirements are counted, sections and PDF sheets are no longer listed as missing, and the status no longer says that there is no STL or DXF file.
+
 ## [0.2.4] - Curve constraints, concave and chamfered edges, multi-start threads and curved sweeps (not tried outside tests)
 
 ### Fixed
