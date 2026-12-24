@@ -8,10 +8,12 @@
 //!
 //! Each piece of the outline of the profile is one face: a line at a right angle to the axis is a
 //! plane (a disc or a ring), a line along the axis a cylinder, any other line a cone, an arc about
-//! a centre on the axis a sphere (a cap or a belt) and any other arc a surface of revolution of a
-//! circle, with the arc itself as the seam. The circles where two faces meet are circular edges
-//! that both faces use, once each way, so the shell is closed. Everything is written in whole
-//! nanometres about the axis of the body, so the same body always gives the same text.
+//! a centre on the axis a sphere (a cap, a belt or the whole ball, whose only bound is its seam)
+//! and any other arc a surface of revolution of a circle, with the arc itself as the seam. An
+//! outline that is one circle beside the axis is a torus, bounded by its two seam circles. The
+//! circles where two faces meet are circular edges that both faces use, once each way, so the
+//! shell is closed. Everything is written in whole nanometres about the axis of the body, so the
+//! same body always gives the same text.
 //!
 //! A body turned by less than a full turn is written too ([`Part`]): the same faces, each one
 //! bounded by two seam edges (the piece of the profile where the turn starts and where it ends)
@@ -20,8 +22,8 @@
 //! A full turn of a profile with a hole in it has that hole as a void of the solid.
 //!
 //! What is not written exactly is refused (`Err`) and the caller writes the faceted solid
-//! instead: any profile that is a circle, a whole ball, and an arc that is not about a centre on
-//! the axis and ends on it.
+//! instead: a circle that touches the axis, and an arc that is not about a centre on the axis and
+//! ends on it.
 
 use std::collections::BTreeMap;
 
@@ -187,19 +189,21 @@ fn solids(b: &mut Builder, turned: &Turned) -> Result<Vec<usize>, String> {
             out.push(part.region(&region.outer, &region.holes, &name, mirrored, &at_of)?);
             continue;
         }
-        if region.outer.circle_of().is_some() || region.outer.pieces().is_empty() {
-            return Err("a profile that is a circle".into());
-        }
-        let shell = full_shell(&mut frame, region.outer.pieces(), &at_of, mirrored)?;
+        let shell = match region.outer.circle_of() {
+            Some((centre, radius)) => torus_shell(&mut frame, at_of(centre), radius)?,
+            None => full_shell(&mut frame, region.outer.pieces(), &at_of, mirrored)?,
+        };
         // a hole goes all round the axis, so it is a space inside the solid: its shell is built
         // looking out of the space (the outline walked the other way) and turned round
         let mut voids = Vec::new();
         for hole in &region.holes {
-            if hole.circle_of().is_some() || hole.pieces().is_empty() {
-                return Err("a hole that is a circle".into());
-            }
-            let back: Vec<Piece> = hole.pieces().iter().rev().map(reversed).collect();
-            let inner = full_shell(&mut frame, &back, &at_of, mirrored)?;
+            let inner = match hole.circle_of() {
+                Some((centre, radius)) => torus_shell(&mut frame, at_of(centre), radius)?,
+                None => {
+                    let back: Vec<Piece> = hole.pieces().iter().rev().map(reversed).collect();
+                    full_shell(&mut frame, &back, &at_of, mirrored)?
+                }
+            };
             voids.push(
                 frame
                     .b
@@ -229,6 +233,7 @@ fn full_shell(
     mirrored: bool,
 ) -> Result<usize, String> {
     let mut faces: Vec<usize> = Vec::new();
+    let mut ball = false;
     for piece in pieces {
         match *piece {
             Piece::Line { from, to } => {
@@ -244,15 +249,66 @@ fn full_shell(
                 ccw,
             } => {
                 let (s, e, c) = (at_of(from), at_of(to), at_of(center));
+                ball |= c.1 == 0 && s.1 == 0 && e.1 == 0;
                 faces.push(arc_face(frame, s, e, c, ccw != mirrored)?);
             }
         }
     }
-    if faces.len() < 2 {
+    // a whole ball is one face; any other solid has two at least
+    if faces.len() < 2 && !(ball && faces.len() == 1) {
         return Err("a profile with fewer than two faces".into());
     }
     let ids: Vec<String> = faces.iter().map(|f| format!("#{f}")).collect();
     Ok(frame.b.add(format!("CLOSED_SHELL('',({}))", ids.join(","))))
+}
+
+/// The distance from the axis of the circle of the tube of a torus, checked: the circle of the
+/// profile must stay clear of the axis by more than the ten microns that a reader tells apart.
+fn tube_is_clear(centre: Pt, radius: i64) -> Result<(), String> {
+    if radius <= 10_000 || centre.1 - radius <= 10_000 {
+        return Err("a circle that touches the axis".into());
+    }
+    Ok(())
+}
+
+/// The closed shell of one whole torus, swept in a full turn by a circle of the profile with its
+/// centre at `c` (along the axis, distance): one face whose bound is its two seam circles, the one
+/// round the axis and the one round the tube, each walked there and back.
+fn torus_shell(f: &mut Frame, c: Pt, radius: i64) -> Result<usize, String> {
+    tube_is_clear(c, radius)?;
+    let (along, across) = (f.along, f.across);
+    let outermost = f.place(c.0, c.1 + radius);
+    let vertex = f.b.vertex(outermost);
+    let centre = f.place(c.0, 0);
+    let place = f.b.axis(centre, along, across);
+    let around = f.b.add(format!(
+        "CIRCLE('',#{place},{})",
+        real2(2 * i128::from(c.1 + radius))
+    ));
+    let middle = f.place(c.0, c.1);
+    let tube_place = f.b.axis(middle, crossed(across, along), across);
+    let tube = f.b.add(format!(
+        "CIRCLE('',#{tube_place},{})",
+        real2(2 * i128::from(radius))
+    ));
+    let mut seam = |circle: usize| {
+        f.b.add(format!("EDGE_CURVE('',#{vertex},#{vertex},#{circle},.T.)"))
+    };
+    let (around, tube) = (seam(around), seam(tube));
+    let surface_place = f.b.axis(centre, along, across);
+    let surface = f.b.add(format!(
+        "TOROIDAL_SURFACE('',#{surface_place},{},{})",
+        real2(2 * i128::from(c.1)),
+        real2(2 * i128::from(radius))
+    ));
+    let loops = [vec![
+        (around, true),
+        (tube, true),
+        (around, false),
+        (tube, false),
+    ]];
+    let face = face_of(f.b, &loops, surface, true);
+    Ok(f.b.add(format!("CLOSED_SHELL('',(#{face}))")))
 }
 
 /// The face of a line of the profile from `s` to `e`, none for a line on the axis.
@@ -324,16 +380,28 @@ fn arc_face(f: &mut Frame, s: Pt, e: Pt, c: Pt, ccw: bool) -> Result<usize, Stri
     let hand = f.hand as f64;
     let out = (hand * tangent.1, -hand * tangent.0);
     if c.1 == 0 {
-        if s.1 == 0 && e.1 == 0 {
-            return Err("a whole ball".into());
-        }
         let centre = f.place(c.0, 0);
         let placement = f.b.axis(centre, f.along, f.across);
         let ball = f.b.add(format!(
             "SPHERICAL_SURFACE('',#{placement},{})",
             real2(radius2)
         ));
-        let loops = f.bounds(s, e, false);
+        let loops = if s.1 == 0 && e.1 == 0 {
+            // a whole ball: its only bound is the half circle from pole to pole, there and back
+            let (start, end) = (f.place(s.0, 0), f.place(e.0, 0));
+            let (from, to) = (f.b.vertex(start), f.b.vertex(end));
+            let plane_normal = crossed(f.along, f.across);
+            let meridian = f.b.axis(centre, plane_normal, f.along);
+            let circle =
+                f.b.add(format!("CIRCLE('',#{meridian},{})", real2(radius2)));
+            let seam = f.b.add(format!(
+                "EDGE_CURVE('',#{from},#{to},#{circle},{})",
+                if ccw { ".T." } else { ".F." }
+            ));
+            vec![vec![(seam, true), (seam, false)]]
+        } else {
+            f.bounds(s, e, false)
+        };
         return Ok(face_of(f.b, &loops, ball, Frame::faces(out, (rx, ry))));
     }
     let (Some(from), Some(to)) = (f.ring(s.0, s.1), f.ring(e.0, e.1)) else {
@@ -676,6 +744,58 @@ impl<'a> Part<'a> {
         Ok(Some(face_of(self.b, &loops, surface, sense)))
     }
 
+    /// The part of a torus that a circle of the profile sweeps: the face, and the circle of the
+    /// profile where the turn starts and where it ends, walked with the material on the left as
+    /// the other edges of an outline are. The face is bounded by those two circles and by the
+    /// seam, the arc round the axis from the outermost point of one to that of the other.
+    fn torus_part(
+        &mut self,
+        c: Pt,
+        radius: i64,
+        hole: bool,
+    ) -> Result<(usize, usize, usize), String> {
+        tube_is_clear(c, radius)?;
+        let outermost = (c.0, c.1 + radius);
+        let mut ends = [0usize; 2];
+        for (edge, end) in ends.iter_mut().zip([false, true]) {
+            let vertex = self.vertex(outermost, end);
+            let centre = self.place(c, end);
+            let along = (
+                f64::from(self.along.0),
+                f64::from(self.along.1),
+                f64::from(self.along.2),
+            );
+            let normal = self.third_at(end);
+            let placement = self.b.axis_f(centre, normal, along);
+            let circle = self.b.add(format!(
+                "CIRCLE('',#{placement},{})",
+                real2(2 * i128::from(radius))
+            ));
+            // the material of an outer circle is inside it, that of a hole outside
+            *edge = self.b.add(format!(
+                "EDGE_CURVE('',#{vertex},#{vertex},#{circle},{})",
+                if hole { ".F." } else { ".T." }
+            ));
+        }
+        let [start, end] = ends;
+        let Some(around) = self.ring(outermost) else {
+            return Err("a circle that touches the axis".into());
+        };
+        let at = self.place((c.0, 0), false);
+        let placement = self.b.axis(at, self.along, self.across);
+        let torus = self.b.add(format!(
+            "TOROIDAL_SURFACE('',#{placement},{},{})",
+            real2(2 * i128::from(c.1)),
+            real2(2 * i128::from(radius))
+        ));
+        let walk = if hole {
+            vec![(start, true), (around, true), (end, false), (around, false)]
+        } else {
+            vec![(around, true), (end, false), (around, false), (start, true)]
+        };
+        Ok((face_of(self.b, &[walk], torus, !hole), start, end))
+    }
+
     /// The solid of one region of the profile: a face for each piece of its outlines and a plane
     /// at each end of the turn that holds the outline with its holes.
     fn region(
@@ -686,15 +806,16 @@ impl<'a> Part<'a> {
         mirrored: bool,
         at_of: &dyn Fn(Pt) -> Pt,
     ) -> Result<usize, String> {
-        if outer.circle_of().is_some() || outer.pieces().is_empty() {
-            return Err("a profile that is a circle".into());
-        }
         let mut faces: Vec<usize> = Vec::new();
         let mut starts: Vec<Vec<usize>> = Vec::new();
         let mut ends: Vec<Vec<usize>> = Vec::new();
-        for outline in std::iter::once(outer).chain(holes.iter()) {
-            if outline.circle_of().is_some() || outline.pieces().is_empty() {
-                return Err("a hole that is a circle".into());
+        for (index, outline) in std::iter::once(outer).chain(holes.iter()).enumerate() {
+            if let Some((centre, radius)) = outline.circle_of() {
+                let (face, start, end) = self.torus_part(at_of(centre), radius, index > 0)?;
+                faces.push(face);
+                starts.push(vec![start]);
+                ends.push(vec![end]);
+                continue;
             }
             let mut first = Vec::new();
             let mut last = Vec::new();

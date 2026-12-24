@@ -10,12 +10,14 @@
 //!
 //! The reader takes the vertices (`x`, `y`, `z`) and the faces (the list `vertex_indices` or
 //! `vertex_index`, a face of more than three corners being cut into a fan of triangles) and says,
-//! as a warning with a name, every element it leaves out (colours, normals and texture
-//! coordinates of the vertices are skipped without a word: they are not shape). Coordinates are in
-//! millimetres, as in the other formats. It checks every count against the bytes that are left
-//! before it reserves anything, refuses indices that do not exist and never panics.
+//! as a warning with a name, every element it leaves out. The colours (`red`, `green` and `blue`
+//! of a face, or of the vertices: a triangle has the colour that its three corners share) are
+//! read, as bytes, as words of 16 bits or as numbers from 0 to 1; normals and texture coordinates
+//! are skipped without a word. Coordinates are in millimetres, as in the other formats. It checks
+//! every count against the bytes that are left before it reserves anything, refuses indices that
+//! do not exist and never panics.
 
-use crate::interchange::Body;
+use crate::interchange::{corner_colours, Body, Paint};
 use crate::mesh::Mesh;
 use crate::stlread::ReadWarning;
 
@@ -82,6 +84,47 @@ struct Element {
     name: String,
     count: usize,
     properties: Vec<Property>,
+}
+
+/// Where the three parts of a colour are among the properties of an element.
+struct Colour([usize; 3]);
+
+impl Colour {
+    fn of(element: &Element) -> Option<Colour> {
+        let find = |n: &str| {
+            element
+                .properties
+                .iter()
+                .position(|p| p.name == n && p.list.is_none())
+        };
+        Some(Colour([find("red")?, find("green")?, find("blue")?]))
+    }
+
+    /// Puts the value of the property `k` of an element into its place in `parts`, as a byte;
+    /// `None` for a type or a value that is not a colour.
+    fn take(&self, k: usize, kind: Scalar, value: f64, parts: &mut [Option<u8>; 3]) {
+        let byte = match kind {
+            Scalar::U8 => Some(value),
+            Scalar::U16 => Some(value / 257.0),
+            Scalar::F32 | Scalar::F64 => Some(value * 255.0),
+            _ => None,
+        }
+        .map(f64::round)
+        .filter(|v| (0.0..=255.0).contains(v))
+        .map(|v| v as u8);
+        for (part, at) in parts.iter_mut().zip(self.0) {
+            if at == k {
+                *part = byte;
+            }
+        }
+    }
+
+    fn whole(parts: [Option<u8>; 3]) -> Option<[u8; 3]> {
+        match parts {
+            [Some(r), Some(g), Some(b)] => Some([r, g, b]),
+            _ => None,
+        }
+    }
 }
 
 /// A reader of the values after the header.
@@ -216,6 +259,9 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
     let mut mesh = Mesh::default();
     let mut warnings = Vec::new();
     let mut saw_vertex = false;
+    let mut vertex_colours: Vec<Option<[u8; 3]>> = Vec::new();
+    // the colour that the face of each triangle says
+    let mut face_colours: Vec<Option<[u8; 3]>> = Vec::new();
     for element in &elements {
         let smallest = element
             .properties
@@ -246,8 +292,10 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                     return Err("the vertices have no x, y and z".to_owned());
                 };
                 mesh.vertices.reserve(element.count.min(1 << 20));
+                let colour = Colour::of(element);
                 for _ in 0..element.count {
                     let mut p = [0.0f64; 3];
+                    let mut parts = [None; 3];
                     for (k, property) in element.properties.iter().enumerate() {
                         if let Some(kind_count) = property.list {
                             let n = values.next(kind_count)?;
@@ -257,6 +305,9 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                             continue;
                         }
                         let v = values.next(property.kind)?;
+                        if let Some(colour) = &colour {
+                            colour.take(k, property.kind, v, &mut parts);
+                        }
                         if k == ix {
                             p[0] = v;
                         } else if k == iy {
@@ -271,6 +322,7 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                     }
                     mesh.vertices
                         .push([nm[0].round(), nm[1].round(), nm[2].round()]);
+                    vertex_colours.push(Colour::whole(parts));
                 }
             }
             "face" => {
@@ -279,9 +331,11 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                 }) else {
                     return Err("the faces have no list of vertices".to_owned());
                 };
+                let colour = Colour::of(element);
                 for _ in 0..element.count {
                     let mut corners: Vec<u32> = Vec::new();
-                    for property in &element.properties {
+                    let mut parts = [None; 3];
+                    for (at, property) in element.properties.iter().enumerate() {
                         match property.list {
                             Some(kind_count) => {
                                 let n = values.next(kind_count)?;
@@ -308,7 +362,10 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                                 }
                             }
                             None => {
-                                values.next(property.kind)?;
+                                let v = values.next(property.kind)?;
+                                if let Some(colour) = &colour {
+                                    colour.take(at, property.kind, v, &mut parts);
+                                }
                             }
                         }
                     }
@@ -323,6 +380,7 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                         }
                         mesh.triangles
                             .push([corners[0], corners[k], corners[k + 1]]);
+                        face_colours.push(Colour::whole(parts));
                     }
                 }
             }
@@ -353,7 +411,15 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
     if !saw_vertex {
         return Err("the file has no vertices".to_owned());
     }
-    Ok((Body::new("ply", mesh), warnings))
+    // the colour of a face comes before that of its corners
+    let colours = corner_colours(&mesh.triangles, &vertex_colours)
+        .into_iter()
+        .zip(&face_colours)
+        .map(|(corners, face)| face.or(corners))
+        .collect();
+    let mut body = Body::new("ply", mesh);
+    body.paint = Paint::new(None, colours);
+    Ok((body, warnings))
 }
 
 fn number(v: f64) -> String {
@@ -474,6 +540,35 @@ mod tests {
             vec![ReadWarning::Ignored("the element edge".to_owned())]
         );
         assert_eq!(warnings[0].name(), "ignored");
+    }
+
+    #[test]
+    fn the_colours_of_faces_and_of_corners_are_read() {
+        // a square of two triangles: the colour of its face, over that of its corners
+        let text = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\n\
+                    property float z\nproperty uchar red\nproperty uchar green\n\
+                    property uchar blue\nelement face 2\nproperty list uchar int vertex_indices\n\
+                    end_header\n0 0 0 10 20 30\n1 0 0 10 20 30\n1 1 0 10 20 30\n0 1 0 1 2 3\n\
+                    3 0 1 2\n3 0 2 3\n";
+        let (body, _) = read(text.as_bytes(), 10).unwrap();
+        let paint = body.paint.expect("colours");
+        // the second triangle has corners of two colours, so none
+        assert_eq!(paint.triangles, vec![Some([10, 20, 30]), None]);
+        let faces = text
+            .replace(
+                "vertex_indices\n",
+                "vertex_indices\nproperty float red\nproperty float green\nproperty float blue\n",
+            )
+            .replace("3 0 1 2\n3 0 2 3\n", "3 0 1 2 1 0 0\n3 0 2 3 0 0 1\n");
+        let (body, _) = read(faces.as_bytes(), 10).unwrap();
+        let paint = body.paint.expect("colours");
+        assert_eq!(paint.triangles, vec![Some([255, 0, 0]), Some([0, 0, 255])]);
+        // values that are no colour, and a file with none
+        let far = faces.replace(" 1 0 0\n", " 7 0 0\n");
+        let (body, _) = read(far.as_bytes(), 10).unwrap();
+        assert_eq!(body.paint.unwrap().triangles[0], Some([10, 20, 30]));
+        let (body, _) = read(&write_binary(&[("t", &tetra())]), 10).unwrap();
+        assert_eq!(body.paint, None);
     }
 
     #[test]

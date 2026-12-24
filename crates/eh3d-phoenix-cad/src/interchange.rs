@@ -683,6 +683,19 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
     Ok(bodies)
 }
 
+/// The colour of each triangle of a surface whose vertices have colours: the colour that its three
+/// corners share, or none when they differ (a colour is never mixed from others).
+pub(crate) fn corner_colours(
+    triangles: &[[u32; 3]],
+    vertices: &[Option<[u8; 3]>],
+) -> Vec<Option<[u8; 3]>> {
+    let of = |v: u32| vertices.get(v as usize).copied().flatten();
+    triangles
+        .iter()
+        .map(|t| of(t[0]).filter(|c| t.iter().all(|v| of(*v) == Some(*c))))
+        .collect()
+}
+
 /// The colour of a vertex line of six numbers (`v x y z r g b`, the colours from 0 to 1); a line
 /// with another count or with a number outside that range has none and is not an error.
 fn vertex_colour(words: &[&str]) -> Option<[u8; 3]> {

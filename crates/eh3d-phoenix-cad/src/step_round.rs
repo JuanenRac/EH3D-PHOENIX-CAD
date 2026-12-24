@@ -647,6 +647,208 @@ mod reading_tests {
         assert!(why.contains("triangles"), "{why}");
     }
 
+    /// A solid of a round wall between a disc at the height zero of the radius `low` and one at
+    /// the height `high.1` of the radius `high.0`: the face on `surface`, bounded by the two
+    /// circles and by its seam, the arc from one to the other whose centre is at `arc.0` along the
+    /// reference direction and whose radius is `arc.1`. With `high.0` zero the wall ends at a
+    /// point of the axis and there is no top disc.
+    fn walled(
+        place: &Place,
+        surface: &str,
+        low: f64,
+        high: (f64, f64),
+        arc: (f64, f64),
+        sense: &str,
+    ) -> String {
+        let mut data = placement(place);
+        let (top_r, top_z) = high;
+        data.extend([
+            format!("#24={surface};"),
+            format!("#10=CARTESIAN_POINT('',{});", pt(place.at(low, 0.0))),
+            "#11=VERTEX_POINT('',#10);".to_owned(),
+            format!("#40=CARTESIAN_POINT('',{});", pt(place.at(top_r, top_z))),
+            "#41=VERTEX_POINT('',#40);".to_owned(),
+            format!("#8=CIRCLE('',#5,{low:.6});"),
+            "#14=EDGE_CURVE('',#11,#11,#8,.T.);".to_owned(),
+            format!("#12=CARTESIAN_POINT('',{});", pt(place.at(arc.0, 0.0))),
+            format!("#13=DIRECTION('',{});", dir(place.y().map(|v| -v))),
+            "#7=AXIS2_PLACEMENT_3D('',#12,#13,#4);".to_owned(),
+            format!("#9=CIRCLE('',#7,{:.6});", arc.1),
+            "#15=EDGE_CURVE('',#11,#41,#9,.T.);".to_owned(),
+            "#16=ORIENTED_EDGE('',*,*,#14,.T.);".to_owned(),
+            "#17=ORIENTED_EDGE('',*,*,#15,.T.);".to_owned(),
+            "#19=ORIENTED_EDGE('',*,*,#15,.F.);".to_owned(),
+            // the bottom disc looks against the axis
+            "#50=ORIENTED_EDGE('',*,*,#14,.F.);".to_owned(),
+            "#51=EDGE_LOOP('',(#50));".to_owned(),
+            "#52=FACE_OUTER_BOUND('',#51,.T.);".to_owned(),
+            "#53=PLANE('',#5);".to_owned(),
+            "#54=ADVANCED_FACE('',(#52),#53,.F.);".to_owned(),
+        ]);
+        let mut faces = "#25,#54".to_owned();
+        if top_r > 0.0 {
+            data.extend([
+                format!("#60=CARTESIAN_POINT('',{});", pt(place.at(0.0, top_z))),
+                "#61=AXIS2_PLACEMENT_3D('',#60,#3,#4);".to_owned(),
+                format!("#62=CIRCLE('',#61,{top_r:.6});"),
+                "#63=EDGE_CURVE('',#41,#41,#62,.T.);".to_owned(),
+                "#18=ORIENTED_EDGE('',*,*,#63,.F.);".to_owned(),
+                "#64=ORIENTED_EDGE('',*,*,#63,.T.);".to_owned(),
+                "#65=EDGE_LOOP('',(#64));".to_owned(),
+                "#66=FACE_OUTER_BOUND('',#65,.T.);".to_owned(),
+                "#67=PLANE('',#61);".to_owned(),
+                "#68=ADVANCED_FACE('',(#66),#67,.T.);".to_owned(),
+                "#22=EDGE_LOOP('',(#16,#17,#18,#19));".to_owned(),
+            ]);
+            faces.push_str(",#68");
+        } else {
+            data.push("#22=EDGE_LOOP('',(#16,#17,#19));".to_owned());
+        }
+        data.extend([
+            "#23=FACE_OUTER_BOUND('',#22,.T.);".to_owned(),
+            format!("#25=ADVANCED_FACE('',(#23),#24,{sense});"),
+            format!("#26=CLOSED_SHELL('',({faces}));"),
+            "#27=MANIFOLD_SOLID_BREP('round',#26);".to_owned(),
+        ]);
+        file(&data)
+    }
+
+    #[test]
+    fn a_part_of_a_torus_between_two_circles_and_its_seam_is_read_as_that_part() {
+        let mut state = 0x6C07_8965_2F1B_4A3Du64;
+        for round in 0..12 {
+            let place = if round == 0 {
+                Place::upright()
+            } else {
+                random_place(&mut state)
+            };
+            let (big, small) = if round == 0 {
+                (20.0, 5.0)
+            } else {
+                (
+                    between(&mut state, 8.0, 30.0),
+                    between(&mut state, 1.0, 6.0),
+                )
+            };
+            // the rounded rim of a disc: a quarter of the tube all round the axis
+            let torus = format!("TOROIDAL_SURFACE('',#5,{big:.6},{small:.6})");
+            let text = walled(
+                &place,
+                &torus,
+                big + small,
+                (big, small),
+                (big, small),
+                ".T.",
+            );
+            let (mesh, exact) = read_one(&text).unwrap_or_else(|e| panic!("round {round}: {e}"));
+            assert!(mesh.check_closed().is_ok(), "round {round}");
+            assert!(exact.is_none(), "a part has no exact values");
+            let want = PI
+                * (big * big * small
+                    + PI * big * small * small / 2.0
+                    + 2.0 * small * small * small / 3.0)
+                * 1.0e18;
+            let got = mesh.volume_nm3();
+            assert!(
+                near(got, want, 5.0e-3),
+                "round {round}: {got} against {want}"
+            );
+            // the other side of the outline is the rest of the torus, which is not guessed
+            let turned = walled(
+                &place,
+                &torus,
+                big + small,
+                (big, small),
+                (big, small),
+                ".F.",
+            );
+            let why = read_step(&turned, &limits()).unwrap_err();
+            assert!(
+                why.contains("[PHOENIX-CAD-071]") && why.contains("the other way round"),
+                "round {round}: {why}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cap_and_a_belt_of_a_sphere_cut_open_along_their_seam_are_read() {
+        let mut state = 0x1D87_2B41_A2C5_F96Bu64;
+        for round in 0..8 {
+            let place = if round == 0 {
+                Place::upright()
+            } else {
+                random_place(&mut state)
+            };
+            let r = if round == 0 {
+                10.0
+            } else {
+                between(&mut state, 3.0, 30.0)
+            };
+            let sphere = format!("SPHERICAL_SURFACE('',#5,{r:.6})");
+            // half a ball, and the part of it below the height of half the radius
+            let dome = walled(&place, &sphere, r, (0.0, r), (0.0, r), ".T.");
+            let flat_top = (r * 3f64.sqrt() / 2.0, r / 2.0);
+            let belt = walled(&place, &sphere, r, flat_top, (0.0, r), ".T.");
+            let h = r / 2.0;
+            for (text, want) in [
+                (dome, 2.0 / 3.0 * PI * r * r * r),
+                (belt, PI * (r * r * h - h * h * h / 3.0)),
+            ] {
+                let (mesh, exact) =
+                    read_one(&text).unwrap_or_else(|e| panic!("round {round}: {e}"));
+                assert!(mesh.check_closed().is_ok(), "round {round}");
+                assert!(exact.is_none());
+                let got = mesh.volume_nm3();
+                assert!(
+                    near(got, want * 1.0e18, 1.0e-2),
+                    "round {round}: {got} against {want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sphere_written_in_two_halves_with_an_equator_is_read_as_two_caps() {
+        let place = Place::upright();
+        let r = 10.0;
+        let north = walled(
+            &place,
+            &format!("SPHERICAL_SURFACE('',#5,{r:.6})"),
+            r,
+            (0.0, r),
+            (0.0, r),
+            ".T.",
+        );
+        // the disc at the bottom gives way to the other half of the ball
+        let south = [
+            format!(
+                "#70=CARTESIAN_POINT('',{});\n#71=VERTEX_POINT('',#70);",
+                pt(place.at(0.0, -r))
+            ),
+            format!("#72=DIRECTION('',{});", dir(place.y())),
+            "#73=AXIS2_PLACEMENT_3D('',#1,#72,#4);".to_owned(),
+            format!("#74=CIRCLE('',#73,{r:.6});"),
+            "#75=EDGE_CURVE('',#11,#71,#74,.T.);".to_owned(),
+            "#76=ORIENTED_EDGE('',*,*,#75,.T.);".to_owned(),
+            "#77=ORIENTED_EDGE('',*,*,#75,.F.);".to_owned(),
+            "#51=EDGE_LOOP('',(#50,#76,#77));".to_owned(),
+        ]
+        .join("\n");
+        let text = north.replace("#51=EDGE_LOOP('',(#50));", &south).replace(
+            "#54=ADVANCED_FACE('',(#52),#53,.F.);",
+            "#54=ADVANCED_FACE('',(#52),#24,.T.);",
+        );
+        let (mesh, exact) = read_one(&text).unwrap();
+        assert!(mesh.check_closed().is_ok(), "{:?}", mesh.check_closed());
+        assert!(exact.is_none());
+        let want = ball_mm3(r) * 1.0e18;
+        assert!(
+            near(mesh.volume_nm3(), want, 1.0e-2),
+            "{}",
+            mesh.volume_nm3()
+        );
+    }
+
     /// The next number of a fixed sequence (xorshift), so that a failure can be repeated.
     fn next(state: &mut u64) -> u64 {
         *state ^= *state << 13;

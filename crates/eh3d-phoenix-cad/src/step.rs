@@ -3013,6 +3013,87 @@ mod tests {
         }
     }
 
+    /// A sketch of circles with one centre, the first the outline and the rest inside it.
+    fn discs(centre: (i64, i64), radii: &[i64]) -> Sketch {
+        let mut k = on_lid("disc-profile");
+        for &r in radii {
+            let c = k.add_point(mm(centre.0), mm(centre.1)).unwrap();
+            k.add_circle(c, mm(r)).unwrap();
+        }
+        k
+    }
+
+    /// A rectangle beside both axes with a round hole in it.
+    fn drilled() -> Sketch {
+        let mut k = on_lid("drilled-profile");
+        k.add_rectangle((mm(5), mm(5)), (mm(25), mm(25))).unwrap();
+        let c = k.add_point(mm(15), mm(15)).unwrap();
+        k.add_circle(c, mm(4)).unwrap();
+        k
+    }
+
+    #[test]
+    fn a_circle_turned_beside_the_axis_is_a_torus_whole_or_a_part_of_it() {
+        for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+            for degrees in [30, 200, 360] {
+                // the two ends of a part of a turn are two more faces
+                let ends = if degrees == 360 { 0 } else { 2 };
+                for (sketch, faces, tori) in [
+                    (discs((15, 12), &[4]), 1, 1),
+                    (discs((15, -12), &[4]), 1, 1),
+                    (discs((15, 12), &[4, 2]), 2, 2),
+                    (drilled(), 5, 1),
+                ] {
+                    let what = format!("{axis:?} {degrees} {faces}");
+                    // a circle below the first axis is beside the second one too, but a ring
+                    // that crosses an axis is not a model
+                    let e = with_turned_by(sketch, axis, degrees);
+                    eprintln!("CASE {what}");
+                    let text = exact_turned(&e, faces + ends);
+                    assert_eq!(count(&text, "TOROIDAL_SURFACE"), tori, "{what}");
+                    assert_eq!(text, export_step(&e).unwrap(), "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_half_disc_on_the_axis_turns_into_a_whole_ball() {
+        for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+            let mut half = on_lid("ball-profile");
+            let at = |a: i64, r: i64| match axis {
+                crate::revolve::Axis::X => (mm(a), mm(r)),
+                crate::revolve::Axis::Y => (mm(r), mm(a)),
+            };
+            let p: Vec<_> = [at(0, 0), at(20, 0), at(10, 0)]
+                .iter()
+                .map(|&(x, y)| half.add_point(x, y).unwrap())
+                .collect();
+            half.add_line(p[0], p[1]).unwrap();
+            // counter-clockwise from the first end to the second
+            if axis == crate::revolve::Axis::X {
+                half.add_arc(p[2], p[1], p[0]).unwrap();
+            } else {
+                half.add_arc(p[2], p[0], p[1]).unwrap();
+            }
+            let e = with_turned(half, axis);
+            let text = exact_turned(&e, 1);
+            assert_eq!(count(&text, "SPHERICAL_SURFACE"), 1, "{axis:?}");
+        }
+    }
+
+    #[test]
+    fn a_circle_that_all_but_touches_the_axis_is_written_as_triangles() {
+        let mut k = on_lid("near-profile");
+        let c = k
+            .add_point(mm(15), Length::new(4_005_000).unwrap())
+            .unwrap();
+        k.add_circle(c, mm(4)).unwrap();
+        let text = export_step(&with_turned(k, crate::revolve::Axis::X)).unwrap();
+        assert_eq!(count(&text, "TOROIDAL_SURFACE"), 0);
+        read_back(&text);
+    }
+
     /// A model with a profile swept along a path, away from the box.
     fn with_swept(profile: Sketch, path: Sketch) -> Enclosure {
         let spec = crate::swept::SweptSpec {
