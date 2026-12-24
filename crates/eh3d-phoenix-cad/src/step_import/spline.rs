@@ -587,7 +587,7 @@ pub(super) fn add_spline_face(
     limits: &StepLimits,
 ) -> Result<(), String> {
     let surf = r.spline_surface(surface)?;
-    add_surface_face(r, b, id, &surf, bounds, sense, limits)
+    add_surface_face(r, b, id, &surf, bounds, sense, limits, 0.0)
 }
 
 /// Adds the triangles of a face on a surface of revolution (`SURFACE_OF_REVOLUTION`) or of linear
@@ -603,11 +603,38 @@ pub(super) fn add_swept_face(
     limits: &StepLimits,
 ) -> Result<(), String> {
     let surf = r.swept_surface(surface)?;
-    add_surface_face(r, b, id, &surf, bounds, sense, limits)
+    add_surface_face(r, b, id, &surf, bounds, sense, limits, 0.0)
 }
 
-/// The face on a surface of the file, cut into triangles (see [`add_spline_face`]).
-fn add_surface_face(
+/// How far apart (in nanometres along the surface) two corners may be in one parameter and
+/// still be on one line of it.
+const SAME_LINE_NM: f64 = 100.0;
+
+/// Gives the corners whose parameter differs by no more than `close` the same parameter.
+fn line_up(outer: &mut [Corner], holes: &mut [Vec<Corner>], close: [f64; 2]) {
+    for (k, close) in close.into_iter().enumerate() {
+        let mut all: Vec<&mut f64> = outer
+            .iter_mut()
+            .chain(holes.iter_mut().flatten())
+            .map(|c| &mut c.uv[k])
+            .collect();
+        all.sort_by(|a, b| a.total_cmp(b));
+        let mut base = f64::NEG_INFINITY;
+        for value in all {
+            if *value - base <= close {
+                *value = base;
+            } else {
+                base = *value;
+            }
+        }
+    }
+}
+
+/// The face on a surface of the file, cut into triangles (see [`add_spline_face`]). The chords
+/// keep to the tolerance of the settings, or to `coarsest_nm` when that is larger: a surface whose
+/// outline is already cut more coarsely cannot be followed closer than its outline.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_surface_face(
     r: &Reader<'_>,
     b: &mut Builder,
     id: usize,
@@ -615,6 +642,7 @@ fn add_surface_face(
     bounds: &[usize],
     sense: bool,
     limits: &StepLimits,
+    coarsest_nm: f64,
 ) -> Result<(), String> {
     let lim = &r.spline;
     let grid = surf.grid(48);
@@ -749,11 +777,18 @@ fn add_surface_face(
             }
         }
     }
+    // corners that the rounding of the file left a hair apart in one parameter are on one line of
+    // the surface: a sliver between them would fold the mesh over itself
+    line_up(
+        &mut outer,
+        &mut holes,
+        [SAME_LINE_NM / scale_u, SAME_LINE_NM / scale_v],
+    );
     let triangles = sp::cut_face(
         surf,
         &outer,
         &holes,
-        lim.tolerance_nm(),
+        lim.tolerance_nm().max(coarsest_nm),
         limits.max_triangles,
         &mut |p| b.vertex(p),
     )

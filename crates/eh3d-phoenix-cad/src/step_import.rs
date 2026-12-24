@@ -9,8 +9,9 @@
 //! `FACETED_BREP`) and gives the triangles of each one, as the readers of the other interchange
 //! formats do. It reads what a turned or milled part is mostly made of: planes (`PLANE`),
 //! cylinders (`CYLINDRICAL_SURFACE`), cones (`CONICAL_SURFACE`) and spheres
-//! (`SPHERICAL_SURFACE`, as a cap, a belt or a whole ball) and whole tori (`TOROIDAL_SURFACE`) bounded by loops of straight
-//! edges (`LINE`) and arcs of circles (`CIRCLE`) or by a `POLY_LOOP`, with holes in the planes as
+//! (`SPHERICAL_SURFACE`, as a cap, a belt or a whole ball, with or without the seam of a cap or
+//! a belt) and tori (`TOROIDAL_SURFACE`, whole or the part inside an outline) bounded by loops of
+//! straight edges (`LINE`) and arcs of circles (`CIRCLE`) or by a `POLY_LOOP`, with holes as
 //! further bounds and with the voids of a `BREP_WITH_VOIDS`. The unit of the file (millimetre,
 //! centimetre, metre, micron or inch) is read from its length unit and every coordinate is rounded
 //! to a whole nanometre. A curve becomes straight pieces (`mesh.step_segments_per_turn` for each
@@ -20,6 +21,9 @@
 //! ball or the four seam edges of the torus) is only read when the sense of the face and of the
 //! shell put the material inside; the other side is refused with `PHOENIX-CAD-070` (see the module
 //! `step_round`, which also gives the exact volume, centre of mass and inertia of such a solid).
+//! A part of a torus is the region inside its outline in the two angles of the torus, cut like a
+//! face on a B-spline surface (the torus is one); an outline that goes round the torus with no
+//! seam edge is refused, and so is one that runs the wrong way for the sense of its face.
 //!
 //! Faces on B-spline surfaces (`B_SPLINE_SURFACE_WITH_KNOTS`, with the weights of a
 //! `RATIONAL_B_SPLINE_SURFACE`) and edges on B-spline curves (`B_SPLINE_CURVE_WITH_KNOTS`, with the
@@ -40,7 +44,7 @@
 //! on, applied (see the module `place`).
 //!
 //! Everything else is refused, in order, with the number and the name of the first entity that
-//! cannot be read: a part of a torus, a surface of revolution or of linear extrusion of a line or of
+//! cannot be read: a surface of revolution or of linear extrusion of a line or of
 //! a curve that is neither a B-spline nor a circle or an ellipse, an edge on a hyperbola or a
 //! parabola, a B-spline without its knots, an open shell, and the solids that are not a boundary representation. Nothing is guessed
 //! and nothing is left out, so a file that is read is the whole of what it holds.
@@ -893,7 +897,7 @@ impl Reader<'_> {
             };
             return Err(format!(
                 "#{face}: the face lies on {kind} (#{surface}), and only planes, cylinders, \
-                 cones, spheres and whole tori are read"
+                 cones, spheres and tori are read"
             ));
         }
         let placement = Self::reference(&e.args, 1, surface, "PLANE")?;
@@ -961,7 +965,7 @@ fn add_face(
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
         if kind == "TOROIDAL_SURFACE" {
-            return add_torus_face(r, b, id, s, &bounds, sense, side)
+            return add_torus_face(r, b, id, s, &bounds, sense, side, limits)
                 .map_err(|e| format!("#{id}: the face on a {kind} (#{s}): {e}"));
         }
         if kind == "SURFACE_OF_REVOLUTION" || kind == "SURFACE_OF_LINEAR_EXTRUSION" {
@@ -1134,16 +1138,26 @@ fn add_sphere_face(
             return whole_ball(r, b, &frame, radius, start, sense, side);
         }
     }
-    let mut loops: Vec<Vec<Corner>> = Vec::with_capacity(bounds.len());
-    let mut places: Vec<Vec<P3>> = Vec::with_capacity(bounds.len());
+    let mut rings: Vec<Vec<P3>> = Vec::with_capacity(bounds.len());
     for &bound in bounds {
         let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
         let l = Reader::reference(&be.args, 1, bound, &be.name)?;
-        let mut points = r.loop_points(l)?;
-        // the side of a circle that the face takes depends on the way it is walked
-        if !Reader::flag(&be.args, 2) {
-            points.reverse();
+        let forward = Reader::flag(&be.args, 2);
+        let found = match rings_between_seams(r, &frame, l)? {
+            Some(found) => found,
+            None => vec![r.loop_points(l)?],
+        };
+        for mut points in found {
+            // the side of a circle that the face takes depends on the way it is walked
+            if !forward {
+                points.reverse();
+            }
+            rings.push(points);
         }
+    }
+    let mut loops: Vec<Vec<Corner>> = Vec::with_capacity(rings.len());
+    let mut places: Vec<Vec<P3>> = Vec::with_capacity(rings.len());
+    for mut points in rings {
         if points.len() > 1 && points.first() == points.last() {
             points.pop();
         }
@@ -1191,6 +1205,148 @@ fn add_sphere_face(
     Ok(())
 }
 
+/// How many more times each edge of a face is walked the way it runs than against it, over all
+/// its bounds. An edge that comes out as zero is a seam: the face lies on both sides of it.
+fn walked_edges(r: &Reader<'_>, loops: &[usize]) -> BTreeMap<usize, i64> {
+    let mut walked = BTreeMap::new();
+    for &l in loops {
+        // a loop that is not made of edges has no seam
+        for (edge, forward) in r.loop_edges(l).unwrap_or_default() {
+            *walked.entry(edge).or_insert(0) += if forward { 1 } else { -1 };
+        }
+    }
+    walked
+}
+
+/// The outlines of a loop of a face on a sphere that is cut open along a seam: the runs of its
+/// edges between the edges that it walks there and back along a meridian, each closed on itself
+/// (the circle of a cap, or the two circles of a zone). `None` for a loop with no such seam, or
+/// with nothing but it.
+fn rings_between_seams(
+    r: &Reader<'_>,
+    frame: &Frame,
+    l: usize,
+) -> Result<Option<Vec<Vec<P3>>>, String> {
+    let Ok(edges) = r.loop_edges(l) else {
+        return Ok(None);
+    };
+    let walked = walked_edges(r, &[l]);
+    let seam = |edge: usize| walked.get(&edge) == Some(&0);
+    let (seams, others) = (
+        edges.iter().filter(|(e, _)| seam(*e)).count(),
+        edges.iter().filter(|(e, _)| !seam(*e)).count(),
+    );
+    if seams == 0 || others == 0 {
+        return Ok(None);
+    }
+    for &(edge, _) in edges.iter().filter(|(e, _)| seam(*e)) {
+        let mut meridian: Option<f64> = None;
+        for p in r.edge_points(edge)? {
+            let (angle, radial, _) = frame.coordinates(p);
+            if radial <= ON_NM {
+                continue;
+            }
+            let first = *meridian.get_or_insert(angle);
+            let apart = (angle - first).rem_euclid(TAU);
+            if apart.min(TAU - apart) * radial > ON_NM {
+                return Ok(None);
+            }
+        }
+    }
+    // the corners of the whole loop, which checks that its edges meet and close
+    r.loop_points(l)?;
+    // start right after a seam, so that no run is split in two by the start of the list
+    let after = edges.iter().position(|(e, _)| seam(*e)).unwrap_or(0) + 1;
+    let mut runs: Vec<Vec<P3>> = Vec::new();
+    let mut run: Vec<P3> = Vec::new();
+    let mut end: Option<P3> = None;
+    for k in 0..edges.len() {
+        let (edge, forward) = edges[(after + k) % edges.len()];
+        if !seam(edge) {
+            let mut along = r.edge_points(edge)?;
+            if !forward {
+                along.reverse();
+            }
+            end = along.pop();
+            run.append(&mut along);
+        }
+        if seam(edge) && !run.is_empty() {
+            if run.first().copied() != end {
+                return Err(format!("#{l}: the edges between two seams do not close"));
+            }
+            runs.push(std::mem::take(&mut run));
+        }
+    }
+    Ok(Some(runs))
+}
+
+/// Adds the triangles of a face on a part of a torus: the region inside its outline, laid flat by
+/// the angle about the axis and the angle about the tube. The outline goes counter-clockwise there
+/// when the face looks out of the tube and clockwise when it looks into it, which is checked, so
+/// that the other piece of the torus is never taken for this one.
+#[allow(clippy::too_many_arguments)]
+fn add_torus_part(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    id: usize,
+    frame: &Frame,
+    (major, minor): (f64, f64),
+    bounds: &[usize],
+    sense: bool,
+    limits: &StepLimits,
+) -> Result<(), String> {
+    let (x, _) = frame.plane_axes();
+    let (origin, axis) = (frame.origin(), frame.axis());
+    let middle = [0, 1, 2].map(|k| origin[k] + major * x[k]);
+    let surface = crate::step_spline::Curve::circle(middle, x, axis, minor)
+        .revolved(origin, axis)
+        .ok_or_else(|| step_round::round_refused("the torus has no axis"))?
+        .with_closure(r.spline.on_nm());
+    // the outline is cut at the segments of the settings, so the inside of the face is cut to
+    // match it: twice what a chord of one segment leaves the widest circle by
+    let coarsest = 2.0 * (major + minor) * (1.0 - (TAU / 2.0 / f64::from(r.segments.max(3))).cos());
+    spline::add_surface_face(r, b, id, &surface, bounds, sense, limits, coarsest)?;
+    // the outline with the most area is the outer one
+    let mut outer = 0.0f64;
+    for &bound in bounds {
+        let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
+        let l = Reader::reference(&be.args, 1, bound, &be.name)?;
+        let mut points = r.loop_points(l)?;
+        if !Reader::flag(&be.args, 2) {
+            points.reverse();
+        }
+        let mut flat: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+        for p in points {
+            let (angle, radial, height) = frame.coordinates(p);
+            let tube = height.atan2(radial - major);
+            let at = match flat.last() {
+                None => [angle, tube],
+                // carried by whole turns to the place nearest to the corner before
+                Some(last) => {
+                    let near = |a: f64, to: f64| a + ((to - a) / TAU).round() * TAU;
+                    [near(angle, last[0]), near(tube, last[1])]
+                }
+            };
+            flat.push(at);
+        }
+        let area: f64 = (0..flat.len())
+            .map(|k| {
+                let (c, d) = (flat[k], flat[(k + 1) % flat.len()]);
+                c[0] * d[1] - d[0] * c[1]
+            })
+            .sum();
+        if area.abs() > outer.abs() {
+            outer = area;
+        }
+    }
+    if (outer > 0.0) != sense {
+        return Err(step_round::round_refused(
+            "the outline of the face runs the other way round for the side that the face looks to, so which part of the torus it bounds is not told",
+        ));
+    }
+    Ok(())
+}
+
 /// Adds the triangles of a whole ball, if the sense of its face and of its shell put the material
 /// inside it.
 fn whole_ball(
@@ -1227,7 +1383,7 @@ fn torus_seam(
     let edges = r.loop_edges(l).map_err(|e| step_round::round_refused(&e))?;
     let &[(a, fa), (c, fc), (a2, fa2), (c2, fc2)] = edges.as_slice() else {
         return Err(step_round::round_refused(&format!(
-            "the bound has {} edges and only the four seam edges of a whole torus are read, so a part of a torus is refused (it has two sides that the file does not tell apart)",
+            "the bound has {} edges and no outline, and a whole torus has four seam edges",
             edges.len()
         )));
     };
@@ -1291,9 +1447,11 @@ fn torus_seam(
         .ok_or_else(|| step_round::round_refused("the bound has no corners"))
 }
 
-/// Adds the triangles of a whole torus (a face on a `TOROIDAL_SURFACE` whose only bound is a vertex
-/// of the surface or its four seam edges) if the sense of its face and of its shell put the
-/// material inside the tube.
+/// Adds the triangles of a face on a `TOROIDAL_SURFACE`. A face whose only bound is a vertex of
+/// the surface or its four seam edges is the whole torus, read if the sense of its face and of its
+/// shell put the material inside the tube; a face with an outline is a part of it
+/// (see [`add_torus_part`]).
+#[allow(clippy::too_many_arguments)]
 fn add_torus_face(
     r: &Reader<'_>,
     b: &mut Builder,
@@ -1302,6 +1460,7 @@ fn add_torus_face(
     bounds: &[usize],
     sense: bool,
     side: Side,
+    limits: &StepLimits,
 ) -> Result<(), String> {
     let e = r.entity(surface)?;
     let placement = Reader::reference(&e.args, 1, surface, &e.name)?;
@@ -1318,9 +1477,18 @@ fn add_torus_face(
         ));
     }
     let frame = r.frame(placement)?;
+    let mut loops = Vec::with_capacity(bounds.len());
+    for &bound in bounds {
+        let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
+        loops.push(Reader::reference(&be.args, 1, bound, &be.name)?);
+    }
+    // an edge that the face does not walk back is a piece of its outline
+    if walked_edges(r, &loops).values().any(|&n| n != 0) {
+        return add_torus_part(r, b, id, &frame, (major, minor), bounds, sense, limits);
+    }
     let [bound] = bounds else {
         return Err(step_round::round_refused(&format!(
-            "the face has {} bounds, and only a torus whose face has the one bound of the whole surface (a vertex on it, or its four seam edges) is read: a part of a torus has two sides that the file does not tell apart",
+            "the face has {} bounds and no outline, and a whole torus has the one bound of the whole surface (a vertex on it, or its four seam edges)",
             bounds.len()
         )));
     };

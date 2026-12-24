@@ -298,7 +298,7 @@ fn a_face_that_cannot_be_read_is_refused_by_name_and_a_stp_file_is_read() {
     assert_eq!(code, 1);
     assert!(
         err.contains("OFFSET_SURFACE")
-            && err.contains("only planes, cylinders, cones, spheres and whole tori"),
+            && err.contains("only planes, cylinders, cones, spheres and tori"),
         "{err}"
     );
     assert!(err.contains("curved.step"), "{err}");

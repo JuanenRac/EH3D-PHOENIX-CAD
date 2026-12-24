@@ -9,12 +9,14 @@
 //! faces (`3 a b c`, a face of more than three corners being cut into a fan of triangles).
 //!
 //! The variants `COFF` (colours), `NOFF` (normals) and `STOFF` (texture coordinates) are read by
-//! taking the extra numbers of each vertex for what they are and leaving them out; the colours at
-//! the end of a face are left out too. Coordinates are in millimetres. Comments (`#`) are skipped,
+//! taking the extra numbers of each vertex for what they are. The colours of a `COFF` or `CNOFF`
+//! vertex are read (whole numbers from 0 to 255, or numbers with a point from 0 to 1), and a
+//! triangle has the colour that its three corners share; the other extra numbers and the colours
+//! at the end of a face are left out. Coordinates are in millimetres. Comments (`#`) are skipped,
 //! the counts are checked against the words of the file before anything is reserved, and the
 //! reader never panics.
 
-use crate::interchange::Body;
+use crate::interchange::{corner_colours, Body, Paint};
 use crate::mesh::Mesh;
 
 /// The nanometres of a millimetre.
@@ -57,6 +59,13 @@ pub fn read(text: &str, max_triangles: usize) -> Result<Body, String> {
     }
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(vertices);
+    // where the four numbers of a colour start among the extra ones of a vertex
+    let colour_at = match head.as_str() {
+        "COFF" => Some(0),
+        "CNOFF" => Some(3),
+        _ => None,
+    };
+    let mut colours: Vec<Option<[u8; 3]>> = Vec::with_capacity(vertices);
     for n in 0..vertices {
         let mut p = [0.0f64; 3];
         for (k, slot) in p.iter_mut().enumerate() {
@@ -73,9 +82,20 @@ pub fn read(text: &str, max_triangles: usize) -> Result<Body, String> {
                 ));
             }
         }
-        for _ in 0..extra {
-            words.next().ok_or("the file ends inside the vertices")?;
+        let mut parts = [None; 3];
+        for k in 0..extra {
+            let w = words.next().ok_or("the file ends inside the vertices")?;
+            if let Some(part) = colour_at
+                .and_then(|at| k.checked_sub(at))
+                .and_then(|i| parts.get_mut(i))
+            {
+                *part = colour_part(w);
+            }
         }
+        colours.push(match parts {
+            [Some(r), Some(g), Some(b)] => Some([r, g, b]),
+            _ => None,
+        });
         mesh.vertices
             .push([p[0].round(), p[1].round(), p[2].round()]);
     }
@@ -107,7 +127,21 @@ pub fn read(text: &str, max_triangles: usize) -> Result<Body, String> {
         // the colour of a face (the numbers up to the end of the line are not told apart from the next
         // face in a file of words, so only the plain files and the coloured vertices are read)
     }
-    Ok(Body::new("off", mesh))
+    let painted = corner_colours(&mesh.triangles, &colours);
+    let mut body = Body::new("off", mesh);
+    body.paint = Paint::new(None, painted);
+    Ok(body)
+}
+
+/// One part of the colour of a vertex: a whole number from 0 to 255, or a number written with a
+/// point from 0 to 1; anything else is no colour.
+fn colour_part(word: &str) -> Option<u8> {
+    if word.contains('.') {
+        let v: f64 = word.parse().ok()?;
+        (0.0..=1.0).contains(&v).then(|| (v * 255.0).round() as u8)
+    } else {
+        word.parse().ok()
+    }
 }
 
 fn number(v: f64) -> String {
@@ -178,13 +212,28 @@ mod tests {
     }
 
     #[test]
-    fn coloured_vertices_are_read_and_their_colours_left_out() {
+    fn a_triangle_has_the_colour_that_its_three_corners_share() {
+        // corners of three colours: the triangle has none, and none is mixed for it
         let text =
             "COFF\n3 1 0\n0 0 0 255 0 0 255\n1 0 0 0 255 0 255\n0 1 0 0 0 255 255\n3 0 1 2\n";
         let body = read(text, 10).unwrap();
         assert_eq!(body.mesh.vertices.len(), 3);
         assert_eq!(body.mesh.vertices[1], [1.0e6, 0.0, 0.0]);
         assert_eq!(body.mesh.triangles, vec![[0, 1, 2]]);
+        assert_eq!(body.paint, None);
+        // one colour, written as bytes or as numbers from 0 to 1, after a normal too
+        for text in [
+            "COFF\n3 1 0\n0 0 0 255 128 0 255\n1 0 0 255 128 0 255\n0 1 0 255 128 0 255\n3 0 1 2\n",
+            "COFF\n3 1 0\n0 0 0 1.0 0.502 0.0 1.0\n1 0 0 1.0 0.502 0.0 1.0\n0 1 0 1.0 0.502 0.0 1.0\n3 0 1 2\n",
+            "CNOFF\n3 1 0\n0 0 0 0 0 1 255 128 0 255\n1 0 0 0 0 1 255 128 0 255\n0 1 0 0 0 1 255 128 0 255\n3 0 1 2\n",
+        ] {
+            let paint = read(text, 10).unwrap().paint.expect("a colour");
+            assert_eq!(paint.colour, Some([255, 128, 0]), "{text}");
+        }
+        // a number that is no colour leaves the vertex without one
+        let text =
+            "COFF\n3 1 0\n0 0 0 999 0 0 255\n1 0 0 999 0 0 255\n0 1 0 999 0 0 255\n3 0 1 2\n";
+        assert_eq!(read(text, 10).unwrap().paint, None);
     }
 
     #[test]
