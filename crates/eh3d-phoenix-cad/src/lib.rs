@@ -116,6 +116,7 @@ pub mod convert;
 pub mod coordentry;
 pub mod curves;
 pub mod datum;
+pub mod demould;
 pub mod dockui;
 pub mod draft;
 pub mod drag;
