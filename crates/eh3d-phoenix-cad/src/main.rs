@@ -1086,6 +1086,7 @@ fn run_sketch_import(args: &[String]) -> Result<bool, String> {
         eh3d_phoenix_cad::sketch::SketchPlane::on_face(face),
         unit_nm,
         join,
+        (solver.profile_chord * 1e6).round() as i64,
         settings.drawing.max_entities as usize,
         &chosen,
     )
@@ -1117,6 +1118,12 @@ fn run_sketch_import(args: &[String]) -> Result<bool, String> {
     );
     if let Some(note) = unit_note {
         println!("{note}");
+    }
+    if imported.curves > 0 {
+        println!(
+            "{}",
+            eh3d_phoenix_cad::lang::fill(Msg::DxfCurves.tr(lang), &[&imported.curves.to_string()])
+        );
     }
     for (what, count) in &imported.skipped {
         println!(

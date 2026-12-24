@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **A DXF drawing with ellipses, splines and blocks is read as a sketch:** `sketch-import` and the window read `ELLIPSE` and `SPLINE` (by degree, knots, control points and weights) as chords within `sketch.profile_chord`, and place the blocks of `INSERT` (scaled, turned, mirrored, in rows and columns, nested down to eight levels); how many curves were drawn as chords is told in the eight languages. A spline with fit points only is still left out. No drawing of another program has been read.
+
 ## [0.2.4] - Curve constraints, concave and chamfered edges, multi-start threads and curved sweeps (not tried outside tests)
 
 ### Fixed

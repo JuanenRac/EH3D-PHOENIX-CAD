@@ -4012,6 +4012,7 @@ impl Window {
                 crate::sketch::SketchPlane::on_face(face),
                 unit_nm,
                 ProfileLimits::from_settings(&self.sketch_settings).join_nm,
+                (self.sketch_settings.profile_chord * 1e6).round() as i64,
                 self.settings.drawing.max_entities as usize,
                 &chosen,
             )
@@ -4064,6 +4065,7 @@ impl Window {
                 crate::sketch::SketchPlane::on_face(Face::Front),
                 unit_nm,
                 ProfileLimits::from_settings(&self.sketch_settings).join_nm,
+                (self.sketch_settings.profile_chord * 1e6).round() as i64,
                 self.settings.drawing.max_entities as usize,
                 &chosen,
             )?;
