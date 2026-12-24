@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- The workflows build against the newest released versions of the sibling libraries of the suite.
+
 ### Fixed
 
 - **A surplus argument ends with 2 (fix, changes behaviour):** a second file where a command takes one, an argument to `config`, `templates` or `server-status`, a word to a command that takes only options and an unknown reading of `measure` were refused with 1, the code of a failure of the work. They are a wrong use and now end with 2.

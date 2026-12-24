@@ -21,7 +21,7 @@ concurrency:
 
 env:
   # The tag or commit of each sibling repository this one is built against (name=ref, separated by spaces).
-  SIBLING_REFS: "EH3D-COMMON=v0.5.0"
+  SIBLING_REFS: "EH3D-COMMON=v0.5.2"
 
 jobs:
   rust:
