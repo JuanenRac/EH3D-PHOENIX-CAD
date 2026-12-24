@@ -1025,14 +1025,8 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "eh3d-kernel-cli-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn folder() -> crate::testfolder::TestFolder {
+        crate::testfolder::TestFolder::new("kernelcli")
     }
 
     fn s(p: &Path) -> String {

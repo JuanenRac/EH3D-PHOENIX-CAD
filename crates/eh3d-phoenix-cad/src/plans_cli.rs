@@ -431,9 +431,6 @@ mod tests {
     use crate::enclosure::Id;
     use crate::featuredag::Op;
     use crate::plans::model::{Axis, Dim, DimKind, Ref, Side};
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static NEXT: AtomicU32 = AtomicU32::new(0);
 
     fn id(n: u16) -> Id {
         Id::from_parts(1_700_000_000_000, n, u64::from(n) + 3).unwrap()
@@ -441,7 +438,7 @@ mod tests {
 
     /// A project file in a folder of its own: a plate in a history, and, when asked, a sheet with
     /// the four views and a dimension of the plate (or of a node that is not there).
-    fn project(side: &str, sheet: bool, orphan: bool) -> String {
+    fn project(side: &str, sheet: bool, orphan: bool) -> crate::testfolder::TestFile {
         let c = Settings::defaults();
         let mut d = FeatureDag::new(HistorySettings::defaults());
         d.add_parameter(id(1), "side", side, &c).unwrap();
@@ -524,15 +521,7 @@ mod tests {
             .unwrap();
             doc.set_plan(&p).unwrap();
         }
-        let dir = std::env::temp_dir().join(format!(
-            "cad21_plancli_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("p.phoenixproj");
-        fs::write(&path, doc.to_bytes()).unwrap();
-        path.to_string_lossy().into_owned()
+        crate::testfolder::TestFolder::file("plancli", "p.phoenixproj", &doc.to_bytes())
     }
 
     fn s(v: &[&str]) -> Vec<String> {

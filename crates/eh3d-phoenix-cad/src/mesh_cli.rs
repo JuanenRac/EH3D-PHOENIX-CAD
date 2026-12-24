@@ -682,19 +682,10 @@ fn iso_fit(args: &[String]) -> Result<(String, bool), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static NEXT: AtomicU32 = AtomicU32::new(0);
 
     /// A folder of its own for one test.
-    fn folder() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cad19_meshcli_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn folder() -> crate::testfolder::TestFolder {
+        crate::testfolder::TestFolder::new("meshcli")
     }
 
     fn args(list: &[&str]) -> Vec<String> {

@@ -11,15 +11,24 @@
 //! library (STL, OBJ, OFF, PLY, 3MF, GLB, the project file and the history), so the test needs no
 //! file from another program.
 
+use crate::catalog::Library;
 use crate::config::Settings;
 use crate::featuredag::{FeatureDag, HistorySettings, Op};
+use crate::follow;
 use crate::glb;
 use crate::interchange;
+use crate::iso286::{Class, Table};
+use crate::mechanical::{Mechanical, MECHANICAL_DOMAIN};
 use crate::mesh::{read_stl, stl_ascii, stl_binary, Mesh};
+use crate::paramreport::parse_limits;
 use crate::prism::{Limits, Prism, Solid};
 use crate::project::Document;
+use crate::sketch::settings::SketchSettings;
+use crate::sketch::{domain as sketch_domain, file as sketch_file};
 use crate::stlsolid;
 use crate::threemf;
+use crate::tolstack::parse_link;
+use crate::variants::VariantSet;
 use crate::zipread::ZipLimits;
 use crate::{off, ply, stlread, Length};
 
@@ -343,4 +352,63 @@ fn the_damage_itself_is_the_same_on_every_system() {
     let a = damage(b"0123456789abcdef", &mut seed);
     let mut again = Seed(7);
     assert_eq!(a, damage(b"0123456789abcdef", &mut again));
+}
+
+/// The files a person writes or edits by hand and the domains of a project file that the test
+/// above does not reach: settings, libraries of parts, sketches, variable links, variants, the
+/// recipe of the enclosure, the table of limits and fits, the limits of the parameters and the
+/// links of a chain of tolerances.
+#[test]
+fn damaged_settings_libraries_and_domains_never_panic_a_reader() {
+    let c = Settings::defaults();
+    let ss = SketchSettings::defaults();
+    let sketch = sketch_file::from_text(include_str!("../examples/box.phoenixsketch"))
+        .expect("the example sketch");
+    let sketches = sketch_domain::to_bytes(&[sketch], &ss).unwrap();
+    let mechanical: Vec<Vec<u8>> = [
+        &include_bytes!("../examples/box.phoenixproj")[..],
+        &include_bytes!("../examples/plate.phoenixproj")[..],
+    ]
+    .into_iter()
+    .map(|bytes| {
+        let doc = Document::from_bytes(bytes, 1 << 20).unwrap();
+        doc.get(MECHANICAL_DOMAIN).unwrap().data.clone()
+    })
+    .collect();
+    let libraries: [&[u8]; 3] = [
+        include_bytes!("../examples/chassis.phoenixlib"),
+        include_bytes!("../examples/metric-screws.phoenixlib"),
+        include_bytes!("../examples/vslot.phoenixlib"),
+    ];
+    let settings = crate::config::DEFAULT_CONFIG.as_bytes();
+    let table_text = include_bytes!("../phoenix-cad-iso286.default.cfg");
+    let links = b"PHOENIX-CAD-LINKS 1\nfollow side plate 3\nfollow depth plate 4\n";
+    let variants =
+        b"PHOENIX-CAD-VARIANTS 3\nvariant wide\nset side 40000000\nnumber n 3000000000\nangle a 45000000000\noff base\n";
+    let limits = b"wall.min = 1 mm\nwall.max = 5 mm\nwall.step = 0.5 mm\n";
+    let chain: &[u8] = b"shaft=-20.5:+0.1:-0.05";
+    let table = Table::shipped();
+    let mut seed = Seed(0x7e97_f11e);
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    for _ in 0..200 {
+        let _ = Settings::with_user_config(&text(&damage(settings, &mut seed)));
+        for good in libraries {
+            let _ = Library::from_text(&text(&damage(good, &mut seed)), &c.design.catalog);
+        }
+        let _ = sketch_domain::from_bytes(&damage(&sketches, &mut seed), &ss);
+        for good in &mechanical {
+            let bad = damage(good, &mut seed);
+            if let Ok(m) = Mechanical::from_bytes(&bad, &c.expr, &c.mechanical) {
+                // a recipe that is read is built or refused
+                let _ = m.build(&c.constants, &c.expr);
+            }
+        }
+        let _ = follow::from_bytes(&damage(links, &mut seed));
+        let _ = VariantSet::from_bytes(&damage(variants, &mut seed), &c.variants);
+        let _ = Table::parse(&text(&damage(table_text, &mut seed)));
+        let _ = parse_limits(&text(&damage(limits, &mut seed)));
+        let bad = text(&damage(chain, &mut seed));
+        let _ = parse_link(&bad, &table);
+        let _ = Class::parse(&bad);
+    }
 }

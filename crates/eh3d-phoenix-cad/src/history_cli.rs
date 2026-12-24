@@ -747,16 +747,13 @@ mod tests {
     use super::*;
     use crate::enclosure::Id;
     use crate::featuredag::Op;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static NEXT: AtomicU32 = AtomicU32::new(0);
 
     fn id(n: u16) -> Id {
         Id::from_parts(1_700_000_000_000, n, u64::from(n) + 3).unwrap()
     }
 
     /// A project file with a history in a folder of its own for one test.
-    fn project(size: &str) -> String {
+    fn project(size: &str) -> crate::testfolder::TestFile {
         let c = Settings::defaults();
         let mut d = FeatureDag::new(HistorySettings::defaults());
         d.add_parameter(id(1), "side", size, &c).unwrap();
@@ -778,15 +775,7 @@ mod tests {
         .unwrap();
         let mut doc = Document::new();
         doc.set_history(&d).unwrap();
-        let dir = std::env::temp_dir().join(format!(
-            "cad20_histcli_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("p.phoenixproj");
-        fs::write(&path, doc.to_bytes()).unwrap();
-        path.to_string_lossy().into_owned()
+        crate::testfolder::TestFolder::file("histcli", "p.phoenixproj", &doc.to_bytes())
     }
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -908,7 +897,7 @@ mod tests {
 
     /// A project whose result is a cube of 10 mm with a cavity of 6 mm whose left wall is
     /// `left` mm thick (and the right one 4 - `left`).
-    fn hollow_project(left: &str) -> String {
+    fn hollow_project(left: &str) -> crate::testfolder::TestFile {
         let c = Settings::defaults();
         let mut d = FeatureDag::new(HistorySettings::defaults());
         d.add_parameter(id(1), "left", left, &c).unwrap();
@@ -949,15 +938,7 @@ mod tests {
         d.set_tip(Some(id(4)), &c).unwrap();
         let mut doc = Document::new();
         doc.set_history(&d).unwrap();
-        let dir = std::env::temp_dir().join(format!(
-            "cad24_histcli_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("p.phoenixproj");
-        fs::write(&path, doc.to_bytes()).unwrap();
-        path.to_string_lossy().into_owned()
+        crate::testfolder::TestFolder::file("histcli", "p.phoenixproj", &doc.to_bytes())
     }
 
     #[test]
@@ -1195,14 +1176,8 @@ mod tests {
     }
 
     /// A folder of its own for the files of one test of the script command.
-    fn script_dir() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cad20_scriptcli_{}_{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn script_dir() -> crate::testfolder::TestFolder {
+        crate::testfolder::TestFolder::new("scriptcli")
     }
 
     const SCRIPT: &str = "param wall = 4 mm\nbase = box(0 mm, 0 mm, 0 mm, 40 mm, 30 mm, 10 mm)\nhole = box(5 mm, 5 mm, -1 mm, wall, wall, 12 mm)\ncut = difference(base, hole)\ntip cut\n";
