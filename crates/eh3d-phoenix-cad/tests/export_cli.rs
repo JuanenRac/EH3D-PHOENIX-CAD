@@ -515,7 +515,7 @@ fn mesh_info_refuses_what_it_cannot_read_and_exits_with_one_for_an_open_surface(
     let (code, _, err) = run(&["mesh-info", &step]);
     assert_eq!(code, 1);
     assert!(
-        err.contains(".stl, .obj, .3mf, .step, .stp, .ply, .off or .dxf"),
+        err.contains(".stl, .obj, .3mf, .step, .stp, .ply, .off, .dxf or .glb"),
         "{err}"
     );
     let (code, _, err) = run(&["mesh-info"]);

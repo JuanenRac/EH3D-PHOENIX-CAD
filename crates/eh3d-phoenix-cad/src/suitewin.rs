@@ -32,7 +32,9 @@ use crate::window::{error_text, Status, Window};
 use crate::{signing, store, CadError};
 
 /// The extensions of the files of other programs whose original an import keeps.
-pub const IMPORT_EXTENSIONS: [&str; 8] = ["stl", "obj", "3mf", "step", "stp", "ply", "off", "dxf"];
+pub const IMPORT_EXTENSIONS: [&str; 9] = [
+    "stl", "obj", "3mf", "step", "stp", "ply", "off", "dxf", "glb",
+];
 
 /// The extensions of the files that the dialogs of the submenu open and write.
 pub const SUITE_EXTENSIONS: [&str; 1] = [EXTENSION];

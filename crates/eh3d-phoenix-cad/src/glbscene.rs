@@ -350,7 +350,7 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 /// The JSON and the binary chunk of a GLB file.
-fn chunks(bytes: &[u8]) -> Result<(&str, &[u8]), CadError> {
+pub(crate) fn chunks(bytes: &[u8]) -> Result<(&str, &[u8]), CadError> {
     if word(bytes, 0) != Some(MAGIC) {
         return Err(bad("the file does not start with glTF"));
     }
