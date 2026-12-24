@@ -737,7 +737,7 @@ pub(super) fn add_surface_face(
             .max_by(|&i, &j| outlines[i].1.total_cmp(&outlines[j].1))
             .unwrap_or(0)
     });
-    let outer = outlines[outer_at].2.clone();
+    let mut outer = outlines[outer_at].2.clone();
     let mut holes: Vec<Vec<Corner>> = outlines
         .iter()
         .enumerate()
