@@ -115,7 +115,7 @@ impl Group {
             ],
             Group::Export => &[
                 "Write files",
-                "Escribir ficheros",
+                "Escribir archivos",
                 "Scrivi file",
                 "Dateien schreiben",
                 "Écrire des fichiers",
@@ -250,10 +250,10 @@ words! {
     DXFW = ["Drawing to write", "Dibujo a escribir", "Disegno da scrivere", "Zeichnung schreiben", "Dessin à écrire", "Desenho a escrever", "要写出的图纸", "書き出す図面"];
     HOLEW = ["Hole diameter", "Diámetro del taladro", "Diametro del foro", "Bohrungsdurchmesser", "Diamètre du trou", "Diâmetro do furo", "孔径", "穴の直径"];
     FITW = ["Fit inside X:Y:Z", "Encajar en X:Y:Z", "Adatta a X:Y:Z", "Einpassen in X:Y:Z", "Ajuster dans X:Y:Z", "Ajustar a X:Y:Z", "缩放以放入 X:Y:Z", "X:Y:Z に収める"];
-    FROMUNITW = ["File is in", "El fichero está en", "Il file è in", "Datei ist in", "Le fichier est en", "O ficheiro está em", "文件单位", "ファイルの単位"];
+    FROMUNITW = ["File is in", "El archivo está en", "Il file è in", "Datei ist in", "Le fichier est en", "O ficheiro está em", "文件单位", "ファイルの単位"];
     PROJECT = ["Project", "Proyecto", "Progetto", "Projekt", "Projet", "Projeto", "项目", "プロジェクト"];
     SKETCHF = ["Sketch or project", "Croquis o proyecto", "Schizzo o progetto", "Skizze oder Projekt", "Esquisse ou projet", "Esboço ou projeto", "草图或项目", "スケッチまたはプロジェクト"];
-    FILEIN = ["File to read", "Fichero de entrada", "File da leggere", "Eingabedatei", "Fichier à lire", "Ficheiro a ler", "输入文件", "入力ファイル"];
+    FILEIN = ["File to read", "Archivo de entrada", "File da leggere", "Eingabedatei", "Fichier à lire", "Ficheiro a ler", "输入文件", "入力ファイル"];
     OUTF = ["Write to", "Escribir en", "Scrivi in", "Schreiben nach", "Écrire dans", "Escrever em", "写入到", "出力先"];
     OVER = ["Write over", "Sobrescribir", "Sovrascrivi", "Überschreiben", "Écraser", "Substituir", "覆盖", "上書き"];
     TEXTOUT = ["As readable text", "Como texto legible", "Come testo leggibile", "Als lesbarer Text", "En texte lisible", "Como texto legível", "以可读文本", "読める文章で"];
@@ -275,7 +275,7 @@ words! {
     USER = ["User", "Usuario", "Utente", "Benutzer", "Utilisateur", "Utilizador", "用户", "ユーザー"];
     PASSWORD = ["Password", "Contraseña", "Password", "Passwort", "Mot de passe", "Palavra-passe", "密码", "パスワード"];
     COMMENT = ["Comment", "Comentario", "Commento", "Kommentar", "Commentaire", "Comentário", "备注", "コメント"];
-    KEY = ["Key file", "Fichero de clave", "File della chiave", "Schlüsseldatei", "Fichier de clé", "Ficheiro da chave", "密钥文件", "鍵ファイル"];
+    KEY = ["Key file", "Archivo de clave", "File della chiave", "Schlüsseldatei", "Fichier de clé", "Ficheiro da chave", "密钥文件", "鍵ファイル"];
     KINDW = ["Kind", "Tipo", "Tipo", "Art", "Type", "Tipo", "类型", "種類"];
     TITLEW = ["Title", "Título", "Titolo", "Titel", "Titre", "Título", "标题", "タイトル"];
     DESCRIPTION = ["Description", "Descripción", "Descrizione", "Beschreibung", "Description", "Descrição", "说明", "説明"];
@@ -290,7 +290,7 @@ words! {
     SELECTOR = ["Selector", "Selector", "Selettore", "Auswahl", "Sélecteur", "Seletor", "选择器", "セレクター"];
     PERCENT = ["Percent", "Porcentaje", "Percentuale", "Prozent", "Pourcentage", "Percentagem", "百分比", "パーセント"];
     GROUPBY = ["Group by", "Agrupar por", "Raggruppa per", "Gruppieren nach", "Grouper par", "Agrupar por", "分组依据", "まとめ方"];
-    SECOND = ["Second file", "Segundo fichero", "Secondo file", "Zweite Datei", "Second fichier", "Segundo ficheiro", "第二个文件", "2番目のファイル"];
+    SECOND = ["Second file", "Segundo archivo", "Secondo file", "Zweite Datei", "Second fichier", "Segundo ficheiro", "第二个文件", "2番目のファイル"];
     PATHF = ["Path sketch", "Croquis del recorrido", "Schizzo del percorso", "Pfadskizze", "Esquisse du chemin", "Esboço do percurso", "路径草图", "経路のスケッチ"];
     BYASSEMBLY = ["By assembly", "Por conjunto", "Per assieme", "Nach Baugruppe", "Par assemblage", "Por conjunto", "按装配体", "アセンブリ別"];
     DRILLSNEEDED = ["Drills and cutters needed", "Brocas y fresas necesarias", "Punte e frese necessarie", "Benötigte Bohrer und Fräser", "Forets et fraises nécessaires", "Brocas e fresas necessárias", "所需钻头和铣刀", "必要なドリルとカッター"];
@@ -301,7 +301,7 @@ words! {
     LISTSTEPS = ["List the steps", "Listar los pasos", "Elenca i passi", "Schritte auflisten", "Lister les étapes", "Listar os passos", "列出步骤", "手順を一覧表示"];
     STEPSTATE = ["State of the step", "Estado del paso", "Stato del passo", "Zustand des Schritts", "État de l'étape", "Estado do passo", "步骤状态", "手順の状態"];
     VIEWW = ["View", "Vista", "Vista", "Ansicht", "Vue", "Vista", "视图", "ビュー"];
-    ASCIIW = ["ASCII text file", "Fichero de texto ASCII", "File di testo ASCII", "ASCII-Textdatei", "Fichier texte ASCII", "Ficheiro de texto ASCII", "ASCII 文本文件", "ASCII テキスト形式"];
+    ASCIIW = ["ASCII text file", "Archivo de texto ASCII", "File di testo ASCII", "ASCII-Textdatei", "Fichier texte ASCII", "Ficheiro de texto ASCII", "ASCII 文本文件", "ASCII テキスト形式"];
     CUTLINE = ["Section line", "Línea de corte", "Linea di sezione", "Schnittlinie", "Trait de coupe", "Linha de corte", "剖切线", "切断線"];
     CUTAT = ["Cut position", "Posición del corte", "Posizione del taglio", "Schnittposition", "Position de la coupe", "Posição do corte", "剖切位置", "切断位置"];
     CLEARUNITS = ["Remove the project units", "Quitar las unidades del proyecto", "Rimuovi le unità del progetto", "Projekteinheiten entfernen", "Retirer les unités du projet", "Remover as unidades do projeto", "清除项目单位", "プロジェクトの単位を削除"];
@@ -331,8 +331,8 @@ words! {
     CENTREW = ["Centre of the circle X:Y:Z", "Centro del círculo X:Y:Z", "Centro del cerchio X:Y:Z", "Mittelpunkt des Kreises X:Y:Z", "Centre du cercle X:Y:Z", "Centro do círculo X:Y:Z", "圆心 X:Y:Z", "円の中心 X:Y:Z"];
     CIRCLEW = ["Radius of the circle", "Radio del círculo", "Raggio del cerchio", "Kreisradius", "Rayon du cercle", "Raio do círculo", "圆的半径", "円の半径"];
     RIMAXISW = ["Axis of the circle", "Eje del círculo", "Asse del cerchio", "Achse des Kreises", "Axe du cercle", "Eixo do círculo", "圆的轴", "円の軸"];
-    EMNW = ["Board file (IDF)", "Fichero de placa (IDF)", "File di scheda (IDF)", "Platinendatei (IDF)", "Fichier de carte (IDF)", "Ficheiro de placa (IDF)", "电路板文件 (IDF)", "基板ファイル (IDF)"];
-    EMPW = ["Library file (IDF)", "Fichero de biblioteca (IDF)", "File di libreria (IDF)", "Bibliotheksdatei (IDF)", "Fichier de bibliothèque (IDF)", "Ficheiro de biblioteca (IDF)", "库文件 (IDF)", "ライブラリファイル (IDF)"];
+    EMNW = ["Board file (IDF)", "Archivo de placa (IDF)", "File di scheda (IDF)", "Platinendatei (IDF)", "Fichier de carte (IDF)", "Ficheiro de placa (IDF)", "电路板文件 (IDF)", "基板ファイル (IDF)"];
+    EMPW = ["Library file (IDF)", "Archivo de biblioteca (IDF)", "File di libreria (IDF)", "Bibliotheksdatei (IDF)", "Fichier de bibliothèque (IDF)", "Ficheiro de biblioteca (IDF)", "库文件 (IDF)", "ライブラリファイル (IDF)"];
     SUITEBOARDW = ["Board of the suite", "Placa de la suite", "Scheda della suite", "Platine der Suite", "Carte de la suite", "Placa da suite", "套件电路板", "スイートの基板"];
     IDFHOLESW = ["Holes to take", "Taladros que se toman", "Fori da prendere", "Zu lesende Bohrungen", "Perçages à prendre", "Furos a usar", "要读取的孔", "読み込む穴"];
     IDFBOXW = ["Also write the box to", "Escribir además la caja en", "Scrivi anche la scatola in", "Gehäuse auch schreiben nach", "Écrire aussi le boîtier dans", "Escrever também a caixa em", "同时将盒体写入", "箱も書き出す先"];
@@ -369,7 +369,7 @@ words! {
     OTHERSIDE = ["Sign on the other side", "Signo en el otro lado", "Segno sull'altro lato", "Zeichen auf der anderen Seite", "Signe de l'autre côté", "Sinal do outro lado", "符号在另一侧", "反対側に記号"];
     ALLAROUND = ["All round", "Todo alrededor", "Tutto intorno", "Ringsum", "Sur tout le pourtour", "Em todo o redor", "环绕", "全周"];
     FIELDW = ["Made on the site", "Hecha en obra", "Eseguita in cantiere", "Baustellenschweißung", "Faite sur chantier", "Feita em obra", "现场焊接", "現場溶接"];
-    SCRIPTF = ["Script file", "Fichero del guion", "File dello script", "Skriptdatei", "Fichier du script", "Ficheiro do guião", "脚本文件", "スクリプトファイル"];
+    SCRIPTF = ["Script file", "Archivo del guion", "File dello script", "Skriptdatei", "Fichier du script", "Ficheiro do guião", "脚本文件", "スクリプトファイル"];
     TEXTH = ["Text height", "Altura del texto", "Altezza del testo", "Texthöhe", "Hauteur du texte", "Altura do texto", "文字高度", "文字の高さ"];
 }
 
@@ -1400,7 +1400,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Chamfer a corner (file)",
-            "Achaflanar esquina (fichero)",
+            "Achaflanar esquina (archivo)",
             "Smussa angolo (file)",
             "Ecke fasen (Datei)",
             "Chanfreiner un coin (fichier)",
@@ -1425,7 +1425,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Trim a line (file)",
-            "Recortar línea (fichero)",
+            "Recortar línea (archivo)",
             "Taglia linea (file)",
             "Linie stutzen (Datei)",
             "Ajuster une ligne (fichier)",
@@ -1451,7 +1451,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Extend a line (file)",
-            "Alargar línea (fichero)",
+            "Alargar línea (archivo)",
             "Estendi linea (file)",
             "Linie verlängern (Datei)",
             "Prolonger une ligne (fichier)",
@@ -1476,7 +1476,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Linear pattern (file)",
-            "Patrón lineal (fichero)",
+            "Patrón lineal (archivo)",
             "Serie lineare (file)",
             "Lineares Muster (Datei)",
             "Répétition linéaire (fichier)",
@@ -1502,7 +1502,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Circular pattern (file)",
-            "Patrón circular (fichero)",
+            "Patrón circular (archivo)",
             "Serie circolare (file)",
             "Kreismuster (Datei)",
             "Répétition circulaire (fichier)",
@@ -1529,7 +1529,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Offset an outline (file)",
-            "Desfase de contorno (fichero)",
+            "Desfase de contorno (archivo)",
             "Offset di un contorno (file)",
             "Kontur versetzen (Datei)",
             "Décaler un contour (fichier)",
@@ -1554,7 +1554,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Dimension as reference (file)",
-            "Cota de referencia (fichero)",
+            "Cota de referencia (archivo)",
             "Quota di riferimento (file)",
             "Maß als Referenz (Datei)",
             "Cote de référence (fichier)",
@@ -1573,7 +1573,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Dimension that drives (file)",
-            "Cota motriz (fichero)",
+            "Cota motriz (archivo)",
             "Quota guida (file)",
             "Treibendes Maß (Datei)",
             "Cote pilotante (fichier)",
@@ -1954,7 +1954,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "What the suite file holds",
-            "Contenido del fichero de la suite",
+            "Contenido del archivo de la suite",
             "Contenuto del file della suite",
             "Inhalt der Suite-Datei",
             "Contenu du fichier de la suite",
@@ -1973,7 +1973,7 @@ pub const COMMANDS: &[Command] = &[
         false,
         [
             "Put the project in a suite file",
-            "Guardar en fichero de la suite",
+            "Guardar en archivo de la suite",
             "Salva nel file della suite",
             "In Suite-Datei speichern",
             "Mettre dans un fichier suite",
@@ -2135,7 +2135,7 @@ pub const COMMANDS: &[Command] = &[
         false,
         [
             "Keep a file of another program",
-            "Guardar fichero de otro programa",
+            "Guardar archivo de otro programa",
             "Conserva file di un altro programma",
             "Fremddatei aufnehmen",
             "Garder un fichier externe",
@@ -2177,7 +2177,7 @@ pub const COMMANDS: &[Command] = &[
         false,
         [
             "Sign the suite file",
-            "Firmar el fichero de la suite",
+            "Firmar el archivo de la suite",
             "Firma il file della suite",
             "Suite-Datei signieren",
             "Signer le fichier de la suite",
@@ -2222,7 +2222,7 @@ pub const COMMANDS: &[Command] = &[
         false,
         [
             "Encrypt a branch of the suite file",
-            "Cifrar una rama del fichero de la suite",
+            "Cifrar una rama del archivo de la suite",
             "Cifra un ramo del file della suite",
             "Zweig der Suite-Datei verschlüsseln",
             "Chiffrer une branche du fichier de la suite",
@@ -2246,7 +2246,7 @@ pub const COMMANDS: &[Command] = &[
         false,
         [
             "Decrypt a branch of the suite file",
-            "Descifrar una rama del fichero de la suite",
+            "Descifrar una rama del archivo de la suite",
             "Decifra un ramo del file della suite",
             "Zweig der Suite-Datei entschlüsseln",
             "Déchiffrer une branche du fichier de la suite",
@@ -2447,7 +2447,7 @@ pub const COMMANDS: &[Command] = &[
         true,
         [
             "Merge files into one",
-            "Unir ficheros en uno",
+            "Unir archivos en uno",
             "Unisci file in uno",
             "Dateien zusammenführen",
             "Fusionner des fichiers",
@@ -3253,7 +3253,7 @@ pub const COMMANDS: &[Command] = &[
         false,
         [
             "Compare a settings file",
-            "Comparar fichero de ajustes",
+            "Comparar archivo de ajustes",
             "Confronta file impostazioni",
             "Einstellungsdatei vergleichen",
             "Comparer un fichier de réglages",
@@ -3699,7 +3699,7 @@ pub const NOT_YET: &[Words] = &[
     ],
     [
         "IGES and JT files",
-        "Ficheros IGES y JT",
+        "Archivos IGES y JT",
         "File IGES e JT",
         "IGES- und JT-Dateien",
         "Fichiers IGES et JT",

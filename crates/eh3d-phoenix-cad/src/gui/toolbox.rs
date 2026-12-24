@@ -57,7 +57,7 @@ const RUN: Words = [
 ];
 const CONFIRM: Words = [
     "It writes the suite file and may take signatures away: run it",
-    "Escribe el fichero de la suite y puede quitar firmas: ejecutar",
+    "Escribe el archivo de la suite y puede quitar firmas: ejecutar",
     "Scrive il file della suite e può togliere firme: esegui",
     "Schreibt die Suite-Datei, Signaturen können wegfallen: ausführen",
     "Écrit le fichier de la suite et peut ôter des signatures : exécuter",
