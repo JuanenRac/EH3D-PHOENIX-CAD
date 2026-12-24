@@ -741,6 +741,9 @@ mod tests {
         for _ in 0..3000 {
             let mut bytes = good.clone().into_bytes();
             for _ in 0..4 {
+                if bytes.is_empty() {
+                    break;
+                }
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                 let at = (seed >> 33) as usize % bytes.len();
                 match seed % 3 {

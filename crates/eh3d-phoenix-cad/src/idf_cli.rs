@@ -16,9 +16,11 @@ use crate::idf::{self, Holes};
 use crate::lang::{fill, Lang, Msg};
 use crate::project::Document;
 use crate::sketch::settings::SketchSettings;
+use crate::store;
 use crate::tools_cli::{load_settings, Args};
 use crate::uiconfig::UiSettings;
 use crate::window::error_text;
+use crate::CadError;
 
 /// The commands of this module, for the program to know which words are theirs.
 pub const COMMANDS: [&str; 2] = ["idf-import", "idf-export"];
@@ -121,11 +123,13 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
         }
     };
     let target = PathBuf::from(output);
-    let mut all = vec![target.as_path()];
+    check_all(&[target.as_path()], a.has("--overwrite"), a.lang)?;
     if let Some((path, _)) = &project {
-        all.push(path);
+        if path.exists() && !a.has("--overwrite") {
+            let name = path.display().to_string();
+            return Err(error_text(&CadError::ExportExists(name), a.lang));
+        }
     }
-    check_all(&all, a.has("--overwrite"), a.lang)?;
     let mut out = fill(
         Msg::IdfRead.tr(a.lang),
         &[
@@ -151,7 +155,8 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
     }
     save(&target, &json, &a, &ui, &mut out)?;
     if let Some((path, bytes)) = &project {
-        save(path, bytes, &a, &ui, &mut out)?;
+        store::save_atomic(path, bytes, settings.backups).map_err(|e| error_text(&e, a.lang))?;
+        written(&mut out, path, a.lang);
     }
     Ok((out, true))
 }
