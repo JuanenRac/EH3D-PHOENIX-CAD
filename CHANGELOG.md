@@ -6,6 +6,8 @@ All notable changes to this project are documented here.
 
 ## [0.2.5] - Built against the current shared libraries
 
+**No macOS binaries in this release:** GitHub does not assign macOS machines at present. They come back when it does.
+
 - The workflows build against the newest released versions of the sibling libraries of the suite.
 
 ### Fixed
