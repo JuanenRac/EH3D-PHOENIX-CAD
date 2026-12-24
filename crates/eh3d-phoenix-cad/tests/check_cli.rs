@@ -375,8 +375,19 @@ fn the_interference_asks_for_a_project_and_refuses_a_file_that_is_not_one() {
         "{error}"
     );
     let (code, _, error) = run(&["interference", ASSEMBLY, EXAMPLE]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
     assert!(error.contains("only one project"), "{error}");
+    // a surplus argument is a wrong use in every command that refuses it
+    for args in [
+        &["check", ASSEMBLY, EXAMPLE][..],
+        &["config", "extra"],
+        &["templates", "extra"],
+        &["server-status", "extra"],
+        &["measure", "area"],
+    ] {
+        let (code, _, error) = run(args);
+        assert_eq!(code, 2, "{args:?}: {error}");
+    }
     let (code, _, error) = run(&["interference", "no/such/file.phoenixproj"]);
     assert_eq!(code, 1);
     assert!(error.contains("PHOENIX-CAD-012"), "{error}");
