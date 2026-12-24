@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use crate::assembly::Dim;
 use crate::brokensection;
 use crate::curves;
+use crate::demould;
 use crate::draft;
 use crate::export::write_bytes;
 use crate::interchange::Body;
@@ -39,11 +40,12 @@ use crate::tools_cli::{load_settings, Args};
 use crate::window::error_text;
 
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 11] = [
     "mesh-bool",
     "mesh-round",
     "mesh-round-rim",
     "mesh-draft",
+    "mesh-draft-check",
     "mesh-thread",
     "sketch-ellipse",
     "sketch-spline",
@@ -59,6 +61,7 @@ pub fn run(command: &str, args: &[String]) -> Result<(String, bool), String> {
         "mesh-round" => round(args),
         "mesh-round-rim" => round_rim(args),
         "mesh-draft" => draft_cmd(args),
+        "mesh-draft-check" => draft_check(args),
         "mesh-thread" => thread_rod(args),
         "sketch-ellipse" => ellipse(args),
         "sketch-spline" => spline(args),
@@ -263,6 +266,56 @@ fn round_rim(args: &[String]) -> Result<(String, bool), String> {
         &ui,
         schema_of(&a)?,
     )?);
+    Ok((text, ok))
+}
+
+/// `mesh-draft-check FILE --axis x|y|z [--angle DEGREES]`: exit 1 when a solid has an undercut or
+/// a face with less draft than asked.
+fn draft_check(args: &[String]) -> Result<(String, bool), String> {
+    let a = Args::parse(args, &["--config", "--axis", "--angle"], &[])?;
+    let input = a.only_word("file to read")?;
+    let axis = match a
+        .value("--axis")
+        .ok_or("mesh-draft-check needs --axis x, y or z")?
+    {
+        "x" => 0,
+        "y" => 1,
+        "z" => 2,
+        other => return Err(format!("{other}: the axis is x, y or z")),
+    };
+    let angle = match a.value("--angle") {
+        None => 1.0,
+        Some(t) => t
+            .parse::<f64>()
+            .map_err(|_| format!("{t}: --angle must be a number of degrees"))?,
+    };
+    let (bodies, mut text, _, _) = read_input(&PathBuf::from(input), a.value("--config"), a.lang)?;
+    let mut ok = true;
+    for body in &bodies {
+        let r = demould::check(&body.mesh, axis, angle)?;
+        let mm2 = |v: f64| format!("{v:.3}");
+        text.push_str(&fill(
+            Msg::MeshDraftCheck.tr(a.lang),
+            &[
+                &body.name,
+                &mm2(r.upper),
+                &mm2(r.lower),
+                &mm2(r.scraping),
+                &mm2(r.undercut),
+            ],
+        ));
+        text.push('\n');
+        // less than a hundredth of a square millimetre is not told as a fault
+        let passes = r.scraping < 0.01 && r.undercut < 0.01;
+        let verdict = if passes {
+            Msg::MeshDraftCheckOk
+        } else {
+            Msg::MeshDraftCheckBad
+        };
+        text.push_str(&fill(verdict.tr(a.lang), &[&body.name]));
+        text.push('\n');
+        ok &= passes;
+    }
     Ok((text, ok))
 }
 
@@ -1110,6 +1163,36 @@ mod tests {
             &args(&[&s(&a), &s(&mid), "--edge", "10:10:0", "--radius", "1"])
         )
         .is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_draft_check_reports_the_walls_of_a_box_in_the_language_asked() {
+        let dir = folder();
+        let a = cube_file(&dir, "a.stl", 0.0, 10.0);
+        let (text, ok) = run("mesh-draft-check", &args(&[&s(&a), "--axis", "z"])).unwrap();
+        assert!(!ok, "{text}");
+        assert!(
+            text.contains("400.000") && text.contains("100.000"),
+            "{text}"
+        );
+        let (text, ok) = run(
+            "mesh-draft-check",
+            &args(&[&s(&a), "--axis", "z", "--angle", "0", "--lang", "es"]),
+        )
+        .unwrap();
+        assert!(ok, "{text}");
+        assert!(text.contains("se desmoldea"), "{text}");
+        for extra in [
+            vec![],
+            vec!["--axis", "w"],
+            vec!["--axis", "z", "--angle", "ten"],
+            vec!["--axis", "z", "--angle", "80"],
+        ] {
+            let mut v = vec![s(&a)];
+            v.extend(extra.iter().map(|t| (*t).to_owned()));
+            assert!(run("mesh-draft-check", &v).is_err(), "{extra:?}");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

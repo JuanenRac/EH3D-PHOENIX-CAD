@@ -821,7 +821,7 @@ pub struct Read {
 }
 
 /// The solids of a file of an interchange format, by its extension (`stl`, `obj`, `3mf`, `step`,
-/// `stp`, `ply`, `off` or `dxf`), with the limits given and the warnings of the readers that have
+/// `stp`, `ply`, `off`, `dxf` or `glb`), with the limits given and the warnings of the readers that have
 /// them.
 pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Result<Read, String> {
     let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -866,6 +866,11 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             vec![body]
         }
         "off" => vec![crate::off::read(&text(bytes)?, limits.max_triangles)?],
+        "glb" => {
+            let (bodies, w) = crate::glbread::read(bytes, limits.max_triangles)?;
+            warnings = w;
+            bodies
+        }
         "dxf" => {
             let (bodies, w) = crate::dxf_mesh::read(&text(bytes)?, limits.max_triangles)?;
             warnings = w;
@@ -873,7 +878,8 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
         }
         _ => {
             return Err(
-                "the file must end in .stl, .obj, .3mf, .step, .stp, .ply, .off or .dxf".to_owned(),
+                "the file must end in .stl, .obj, .3mf, .step, .stp, .ply, .off, .dxf or .glb"
+                    .to_owned(),
             )
         }
     };

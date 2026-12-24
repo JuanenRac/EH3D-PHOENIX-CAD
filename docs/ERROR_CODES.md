@@ -73,7 +73,7 @@ The table repeats the `REGISTRY` of the crate `eh3d-phoenix-cad` (`src/lib.rs`);
 | PHOENIX-CAD-063 | Attribute not valid | an attribute of a part with a key that is empty, too long or made of characters that `sheet.attr.key_charset` does not allow, a value that is empty, of more than one line, with a space at either end, too long or not in `sheet.attr.value_charset`, a key twice in a part, or more attributes than `sheet.attr.max_per_node` |
 | PHOENIX-CAD-064 | Project file of the suite refused | A `.eh3d` file that is not valid, is sealed read-only, or refuses a write; the text carries the `EH3D-PKG` code of the shared format |
 | PHOENIX-CAD-065 | Branch of the suite file not usable | a branch that is needed and is not there, is encrypted or has a newer format |
-| PHOENIX-CAD-066 | Board data not valid | an artifact `outline2d` that is not JSON, of another version or units, or with a value out of its range |
+| PHOENIX-CAD-066 | Board data not valid | an artifact `outline2d` that is not JSON, of another version or units, or with a value out of its range; an IDF board or library file that is not one of version 3.0 or holds a value out of its range |
 | PHOENIX-CAD-067 | Selector not valid | a text that is not a selector of faces, edges or holes |
 | PHOENIX-CAD-068 | Board does not fit the box | sizes that cannot make a box round a board |
 | PHOENIX-CAD-069 | Flat layout not possible | a sheet narrower than a face of the box, or a negative gap |

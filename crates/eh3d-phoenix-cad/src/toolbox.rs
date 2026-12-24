@@ -331,6 +331,11 @@ words! {
     CENTREW = ["Centre of the circle X:Y:Z", "Centro del círculo X:Y:Z", "Centro del cerchio X:Y:Z", "Mittelpunkt des Kreises X:Y:Z", "Centre du cercle X:Y:Z", "Centro do círculo X:Y:Z", "圆心 X:Y:Z", "円の中心 X:Y:Z"];
     CIRCLEW = ["Radius of the circle", "Radio del círculo", "Raggio del cerchio", "Kreisradius", "Rayon du cercle", "Raio do círculo", "圆的半径", "円の半径"];
     RIMAXISW = ["Axis of the circle", "Eje del círculo", "Asse del cerchio", "Achse des Kreises", "Axe du cercle", "Eixo do círculo", "圆的轴", "円の軸"];
+    EMNW = ["Board file (IDF)", "Fichero de placa (IDF)", "File di scheda (IDF)", "Platinendatei (IDF)", "Fichier de carte (IDF)", "Ficheiro de placa (IDF)", "电路板文件 (IDF)", "基板ファイル (IDF)"];
+    EMPW = ["Library file (IDF)", "Fichero de biblioteca (IDF)", "File di libreria (IDF)", "Bibliotheksdatei (IDF)", "Fichier de bibliothèque (IDF)", "Ficheiro de biblioteca (IDF)", "库文件 (IDF)", "ライブラリファイル (IDF)"];
+    SUITEBOARDW = ["Board of the suite", "Placa de la suite", "Scheda della suite", "Platine der Suite", "Carte de la suite", "Placa da suite", "套件电路板", "スイートの基板"];
+    IDFHOLESW = ["Holes to take", "Taladros que se toman", "Fori da prendere", "Zu lesende Bohrungen", "Perçages à prendre", "Furos a usar", "要读取的孔", "読み込む穴"];
+    IDFBOXW = ["Also write the box to", "Escribir además la caja en", "Scrivi anche la scatola in", "Gehäuse auch schreiben nach", "Écrire aussi le boîtier dans", "Escrever também a caixa em", "同时将盒体写入", "箱も書き出す先"];
     PULLAXISW = ["Pull axis", "Eje de desmoldeo", "Asse di estrazione", "Entformungsachse", "Axe de démoulage", "Eixo de desmoldagem", "出模轴", "ドラフトの軸"];
     NEUTRALW = ["Neutral plane at", "Plano neutro en", "Piano neutro a", "Neutrale Ebene bei", "Plan neutre à", "Plano neutro em", "中性面位置", "中立面の位置"];
     DRAFTANGLEW = ["Angle in degrees", "Ángulo en grados", "Angolo in gradi", "Winkel in Grad", "Angle en degrés", "Ângulo em graus", "角度（度）", "角度（度）"];
@@ -2949,6 +2954,79 @@ pub const COMMANDS: &[Command] = &[
             need("--neutral", NEUTRALW, Kind::Quantity("mm")),
             need("--angle", DRAFTANGLEW, Kind::Text),
             OVERW
+        ]
+    ),
+    command!(
+        "idf-import",
+        "idf-import",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Read an IDF board",
+            "Leer una placa IDF",
+            "Leggi una scheda IDF",
+            "Eine IDF-Platine lesen",
+            "Lire une carte IDF",
+            "Ler uma placa IDF",
+            "读取 IDF 电路板",
+            "IDF 基板を読み込む"
+        ],
+        [
+            need("", EMNW, Kind::File("emn")),
+            MESHOUT,
+            arg("--library", EMPW, Kind::File("emp")),
+            arg("--holes", IDFHOLESW, Kind::Choice(&["mtg", "npth", "all"])),
+            arg("--project", IDFBOXW, Kind::Out),
+            OVERW
+        ]
+    ),
+    command!(
+        "idf-export",
+        "idf-export",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Write a board as IDF",
+            "Escribir una placa como IDF",
+            "Scrivi una scheda come IDF",
+            "Eine Platine als IDF schreiben",
+            "Écrire une carte en IDF",
+            "Escrever uma placa em IDF",
+            "将电路板写为 IDF",
+            "基板を IDF で書き出す"
+        ],
+        [
+            need("", SUITEBOARDW, Kind::File("json")),
+            MESHOUT,
+            arg("--library", EMPW, Kind::Out),
+            OVERW
+        ]
+    ),
+    command!(
+        "mesh-draft-check",
+        "mesh-draft-check",
+        [],
+        Mesh,
+        true,
+        true,
+        [
+            "Check a mould of two halves",
+            "Comprobar un molde de dos mitades",
+            "Controlla uno stampo in due metà",
+            "Zweiteilige Form prüfen",
+            "Vérifier un moule en deux parties",
+            "Verificar um molde de duas metades",
+            "检查两半模具",
+            "2 分割の型を検査"
+        ],
+        [
+            MESHIN,
+            need("--axis", PULLAXISW, Kind::Choice(&["x", "y", "z"])),
+            arg("--angle", DRAFTANGLEW, Kind::Text)
         ]
     ),
     command!(

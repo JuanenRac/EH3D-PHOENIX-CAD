@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **The new readers are given damaged files with a fixed seed:** DXF drawings with ellipses, splines and blocks, IDF board and library files and binary glTF files, each cut and changed at random, are read or refused and never panic. The README files state the 2240 tests that ran.
+- **IDF 3.0 board files are read and written (`idf-import`, `idf-export`):** the board and library files of electronic design programs become the board of the suite (outline, thickness, mounting holes, components with their heights, in mm or thou), with the box round it written at once with `--project`, and a board of the suite is written back as IDF; what is left out is counted, in the eight languages (written without a native review). Both commands and the mould check `mesh-draft-check` have their forms in the window. Cutouts and connectors are not carried, and no file of another program has been tried.
+- **A solid is checked for a mould of two halves (`mesh-draft-check`):** for a mould that opens along x, y or z it gives the area formed by each half, the area with less draft than asked (1 degree by default) and the undercuts, in the eight languages (written without a native review), with exit code 1 when the solid would not come out. The shadows are sampled at four places of each triangle, side cores and the parting surface are not thought of, and no mould was made.
+- **A binary glTF file is read and written as solids (`mesh-info`, `mesh-convert`, the other commands of files of triangles and the view and import of the window):** every node with a mesh is a solid, placed by its transforms and those of its parents, turned from `y` up to `z` up, so a file that this program wrote comes back in its own coordinates; `mesh-convert ... OUT.glb` writes any solids that were read. Colours and textures are not kept, and no file of another program has been read.
+- **A DXF drawing with ellipses, splines and blocks is read as a sketch:** `sketch-import` and the window read `ELLIPSE` and `SPLINE` (by degree, knots, control points and weights) as chords within `sketch.profile_chord`, and place the blocks of `INSERT` (scaled, turned, mirrored, in rows and columns, nested down to eight levels); how many curves were drawn as chords is told in the eight languages. A spline with fit points only is still left out. No drawing of another program has been read.
+
 ## [0.2.4] - Curve constraints, concave and chamfered edges, multi-start threads and curved sweeps (not tried outside tests)
 
 ### Fixed

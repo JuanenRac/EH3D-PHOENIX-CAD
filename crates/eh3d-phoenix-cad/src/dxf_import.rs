@@ -4,14 +4,20 @@
 // GPL-3.0-or-later - see LICENSE
 // =============================================================================
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A flat DXF drawing read into a sketch: the lines, circles, arcs and polylines of the section
-//! `ENTITIES` of a text DXF file become the points, lines, circles and arcs of a sketch, without
-//! constraints, ready to be given some and to be raised from a face or cut into it.
+//! A flat DXF drawing read into a sketch: the lines, circles, arcs, polylines, ellipses, splines
+//! and blocks of the section `ENTITIES` of a text DXF file become the points, lines, circles and
+//! arcs of a sketch, without constraints, ready to be given some and to be raised from a face or
+//! cut into it.
 //!
 //! What is read: `LINE`, `CIRCLE`, `ARC`, `LWPOLYLINE` and the old `POLYLINE` with its `VERTEX`
-//! records (a segment with a bulge is an arc, the closing flag joins the last vertex to the first).
-//! Anything else (text, dimensions, splines, ellipses, hatches, blocks) is left out and counted by
-//! its name, so the person is told what was not read. The units of the drawing are not looked
+//! records (a segment with a bulge is an arc, the closing flag joins the last vertex to the first),
+//! `ELLIPSE` and `SPLINE` as chords that sag from the curve by no more than a tolerance
+//! (`sketch.profile_chord`), and `INSERT`, which places the entities of a block of the section
+//! `BLOCKS` (moved, scaled, turned, mirrored and repeated in rows and columns; an entity of the
+//! layer `0` inside a block follows the layer of the insertion). A circle or an arc that a block
+//! scales unequally is drawn as chords too. A spline that has fit points only is left out.
+//! Anything else (text, dimensions, hatches) is left out and counted by its name, so the person is
+//! told what was not read. The units of the drawing are not looked
 //! at: the caller says how many nanometres one unit is. The layers can be chosen: [`layers`] lists
 //! them with how many entities each holds, [`from_dxf_layers`] reads only the entities of the
 //! layers it is given (names compared without regard to case; none given reads them all) and
@@ -35,8 +41,16 @@ use std::f64::consts::PI;
 use crate::drawing::DIMENSION_LAYER;
 use crate::lang::{fill, Lang, Msg};
 use crate::section::PreviewLine;
+use crate::sketch::settings::SketchSettings;
 use crate::sketch::{ElementId, Sketch, SketchPlane};
 use crate::{CadError, Length};
+
+/// The deepest a block may be placed inside a block.
+const MAX_DEPTH: usize = 8;
+/// The most control points of one spline.
+const MAX_CONTROLS: usize = 10_000;
+/// The highest degree of a spline.
+const MAX_DEGREE: usize = 10;
 
 /// The units of a drawing that the commands and the window know, by the word that names them.
 pub const UNITS: [&str; 4] = ["mm", "cm", "m", "in"];
@@ -116,6 +130,13 @@ pub fn report_text(import: &Import, lang: Lang) -> String {
             &import.arcs.to_string(),
         ],
     );
+    if import.curves > 0 {
+        out.push('\n');
+        out.push_str(&fill(
+            Msg::DxfCurves.tr(lang),
+            &[&import.curves.to_string()],
+        ));
+    }
     for (what, count) in &import.skipped {
         out.push('\n');
         out.push_str(&fill(Msg::DxfSkipped.tr(lang), &[what, &count.to_string()]));
@@ -141,6 +162,9 @@ pub struct Import {
     pub circles: usize,
     /// How many arcs it has (the segments of the polylines with a bulge included).
     pub arcs: usize,
+    /// How many curves (ellipses, splines and unequally scaled circles and arcs) were drawn as
+    /// chords; the chords are counted in `lines`.
+    pub curves: usize,
     /// What was left out, by the name of the entity of the file (`degenerate` for a line, a circle
     /// or an arc without length or radius), with how many.
     pub skipped: BTreeMap<String, usize>,
@@ -217,7 +241,91 @@ impl Poly {
     }
 }
 
+/// A placement in the plane: `x' = a x + b y + tx`, `y' = c x + d y + ty`.
+#[derive(Debug, Clone, Copy)]
+struct Xf {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    tx: f64,
+    ty: f64,
+}
+
+impl Xf {
+    const ID: Xf = Xf {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        tx: 0.0,
+        ty: 0.0,
+    };
+
+    fn apply(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.a * x + self.b * y + self.tx,
+            self.c * x + self.d * y + self.ty,
+        )
+    }
+
+    /// First `inner`, then `self`.
+    fn then(&self, inner: &Xf) -> Xf {
+        let (tx, ty) = self.apply(inner.tx, inner.ty);
+        Xf {
+            a: self.a * inner.a + self.b * inner.c,
+            b: self.a * inner.b + self.b * inner.d,
+            c: self.c * inner.a + self.d * inner.c,
+            d: self.c * inner.b + self.d * inner.d,
+            tx,
+            ty,
+        }
+    }
+
+    /// Whether it turns a circle the other way round.
+    fn reverses(&self) -> bool {
+        self.a * self.d - self.b * self.c < 0.0
+    }
+
+    /// The most a length can grow.
+    fn stretch(&self) -> f64 {
+        let (p, q) = (
+            self.a * self.a + self.c * self.c,
+            self.b * self.b + self.d * self.d,
+        );
+        let r = self.a * self.b + self.c * self.d;
+        ((p + q) / 2.0 + (((p - q) / 2.0).powi(2) + r * r).sqrt()).sqrt()
+    }
+
+    /// Whether a circle stays a circle.
+    fn similar(&self) -> bool {
+        let (p, q) = (
+            self.a * self.a + self.c * self.c,
+            self.b * self.b + self.d * self.d,
+        );
+        let size = p.max(q);
+        (p - q).abs() <= size * 1e-9 && (self.a * self.b + self.c * self.d).abs() <= size * 1e-9
+    }
+}
+
+/// A block of the section `BLOCKS`: its base point and where its records are.
+#[derive(Debug, Clone, Copy)]
+struct Block {
+    base: (f64, f64),
+    start: usize,
+    end: usize,
+}
+
 struct Reader<'a> {
+    pairs: &'a [(i32, &'a str)],
+    blocks: BTreeMap<String, Block>,
+    wanted: Vec<String>,
+    xf: Xf,
+    /// The most a chord may sag, in drawing units before the placement.
+    sag: f64,
+    curves: usize,
+    /// The records and insertions that may still be looked at.
+    budget: usize,
     sketch: Sketch,
     joiner: Joiner,
     unit: f64,
@@ -292,6 +400,7 @@ impl Reader<'_> {
     }
 
     fn point_at(&mut self, x: f64, y: f64) -> Result<ElementId, CadError> {
+        let (x, y) = self.xf.apply(x, y);
         let (nx, ny) = (self.nm(x)?, self.nm(y)?);
         self.joiner.point(&mut self.sketch, nx, ny)
     }
@@ -317,6 +426,12 @@ impl Reader<'_> {
             return Ok(());
         }
         self.count()?;
+        // seen in a mirror an arc runs the other way round
+        let (from, to) = if self.xf.reverses() {
+            (to, from)
+        } else {
+            (from, to)
+        };
         self.sketch.add_arc(ic, from, to)?;
         self.arcs += 1;
         Ok(())
@@ -350,6 +465,12 @@ impl Reader<'_> {
                 (p.x + q.x) / 2.0 - dy / chord * h,
                 (p.y + q.y) / 2.0 + dx / chord * h,
             );
+            if !self.xf.similar() {
+                let radius = (chord / 2.0) / half.sin().abs();
+                let from = (p.y - centre.1).atan2(p.x - centre.0);
+                self.curve_of_arc(centre, radius, from, 2.0 * half)?;
+                continue;
+            }
             let a = self.point_at(p.x, p.y)?;
             let b = self.point_at(q.x, q.y)?;
             if p.bulge > 0.0 {
@@ -375,10 +496,13 @@ impl Reader<'_> {
                 };
                 let sign = if mirrored { -1.0 } else { 1.0 };
                 let (centre, radius) = ((sign * self.first(10)?, self.first(20)?), self.first(40)?);
-                let r = self.nm(radius)?;
+                let r = self.nm(radius * self.xf.stretch())?;
                 if r <= 0 {
                     self.skip("degenerate");
                     return Ok(());
+                }
+                if !self.xf.similar() {
+                    return self.curve_of_arc(centre, radius, 0.0, 2.0 * PI);
                 }
                 let ic = self.point_at(centre.0, centre.1)?;
                 self.count()?;
@@ -393,7 +517,7 @@ impl Reader<'_> {
                 };
                 let sign = if mirrored { -1.0 } else { 1.0 };
                 let (centre, radius) = ((sign * self.first(10)?, self.first(20)?), self.first(40)?);
-                if self.nm(radius)? <= 0 {
+                if self.nm(radius * self.xf.stretch())? <= 0 {
                     self.skip("degenerate");
                     return Ok(());
                 }
@@ -410,6 +534,18 @@ impl Reader<'_> {
                     (from, to)
                 };
                 let (start, end) = (end_of(from), end_of(to));
+                if !self.xf.similar() {
+                    let mut sweep = (to - from).rem_euclid(360.0);
+                    if sweep == 0.0 {
+                        sweep = 360.0;
+                    }
+                    return self.curve_of_arc(
+                        centre,
+                        radius,
+                        from * PI / 180.0,
+                        sweep * PI / 180.0,
+                    );
+                }
                 let a = self.point_at(start.0, start.1)?;
                 let b = self.point_at(end.0, end.1)?;
                 self.arc(centre, a, b)
@@ -472,12 +608,407 @@ impl Reader<'_> {
                 }
                 None => Ok(()),
             },
+            "ELLIPSE" => self.ellipse(),
+            "SPLINE" => self.spline(),
             other => {
                 self.skip(other);
                 Ok(())
             }
         }
     }
+}
+
+/// The point of a rational B-spline at `u`, in the span `k`, by de Boor's scheme on the weighted
+/// points `(w x, w y, w)`.
+fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 3]], k: usize, u: f64) -> (f64, f64) {
+    let mut d = [[0.0f64; 3]; MAX_DEGREE + 1];
+    d[..=degree].copy_from_slice(&points[k - degree..=k]);
+    for r in 1..=degree {
+        for j in (r..=degree).rev() {
+            let i = j + k - degree;
+            let span = knots[i + degree + 1 - r] - knots[i];
+            let alpha = if span > 0.0 {
+                (u - knots[i]) / span
+            } else {
+                0.0
+            };
+            let before = d[j - 1];
+            for (value, low) in d[j].iter_mut().zip(before) {
+                *value = (1.0 - alpha) * low + alpha * *value;
+            }
+        }
+    }
+    let [x, y, w] = d[degree];
+    (x / w, y / w)
+}
+
+/// The distance from `p` to the segment from `a` to `b`.
+fn off_chord(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx * dx + dy * dy;
+    let t = if len > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+}
+
+impl Reader<'_> {
+    /// Chords through the points, given before the placement; points that fall on the one before
+    /// are passed over.
+    fn chords(&mut self, points: &[(f64, f64)]) -> Result<(), CadError> {
+        let mut before: Option<ElementId> = None;
+        let mut made = 0;
+        for p in points {
+            let id = self.point_at(p.0, p.1)?;
+            if let Some(last) = before {
+                if last != id {
+                    self.count()?;
+                    self.sketch.add_line(last, id)?;
+                    self.lines += 1;
+                    made += 1;
+                }
+            }
+            before = Some(id);
+        }
+        if made == 0 {
+            self.skip("degenerate");
+        } else {
+            self.curves += 1;
+        }
+        Ok(())
+    }
+
+    /// How many chords a turn of `sweep` radians needs on a circle of this radius.
+    fn pieces(&self, radius: f64, sweep: f64) -> Result<usize, CadError> {
+        let sag = self.sag / self.xf.stretch().max(f64::MIN_POSITIVE);
+        let step = 2.0 * (1.0 - (sag / radius).min(1.0)).acos();
+        let least = (sweep.abs() / (PI / 4.0)).ceil().max(1.0);
+        let n = (sweep.abs() / step).ceil().max(least);
+        if n > self.max as f64 {
+            return Err(CadError::ExportLimit(format!(
+                "a curve needs more than the {} lines the settings allow",
+                self.max
+            )));
+        }
+        Ok(n as usize)
+    }
+
+    /// An arc drawn as chords, from the angle `from` through `sweep` radians (negative goes
+    /// clockwise).
+    fn curve_of_arc(
+        &mut self,
+        centre: (f64, f64),
+        radius: f64,
+        from: f64,
+        sweep: f64,
+    ) -> Result<(), CadError> {
+        let n = self.pieces(radius, sweep)?;
+        let points: Vec<(f64, f64)> = (0..=n)
+            .map(|i| {
+                let a = from + sweep * i as f64 / n as f64;
+                (centre.0 + radius * a.cos(), centre.1 + radius * a.sin())
+            })
+            .collect();
+        self.chords(&points)
+    }
+
+    /// An `ELLIPSE`: its centre and the end of its major axis (from the centre) are in the
+    /// coordinates of the world, the ratio gives the minor axis and the two parameters the part.
+    fn ellipse(&mut self) -> Result<(), CadError> {
+        let Some(mirrored) = self.mirrored()? else {
+            self.skip("ELLIPSE (tilted)");
+            return Ok(());
+        };
+        let centre = (self.first(10)?, self.first(20)?);
+        let major = (self.first(11)?, self.first(21)?);
+        let ratio = self.first(40)?;
+        let has_end = self.group.iter().any(|(c, _)| *c == 42);
+        let from = self.first(41)?;
+        let mut to = if has_end { self.first(42)? } else { 2.0 * PI };
+        let size = major.0.hypot(major.1);
+        if !(size > 0.0 && ratio > 0.0) || self.nm(size * self.xf.stretch())? <= 0 {
+            self.skip("degenerate");
+            return Ok(());
+        }
+        if !(from.abs() <= 1000.0 && to.abs() <= 1000.0) {
+            return Err(file_error("a parameter of an ellipse is out of range"));
+        }
+        while to <= from + 1e-9 {
+            to += 2.0 * PI;
+        }
+        let sweep = (to - from).min(2.0 * PI);
+        // the minor axis is the normal of the plane times the major axis
+        let turn = if mirrored { -1.0 } else { 1.0 };
+        let minor = (-turn * major.1 * ratio, turn * major.0 * ratio);
+        let n = self.pieces(size * ratio.max(1.0), sweep)?;
+        let points: Vec<(f64, f64)> = (0..=n)
+            .map(|i| {
+                let t = from + sweep * i as f64 / n as f64;
+                (
+                    centre.0 + major.0 * t.cos() + minor.0 * t.sin(),
+                    centre.1 + major.1 * t.cos() + minor.1 * t.sin(),
+                )
+            })
+            .collect();
+        self.chords(&points)
+    }
+
+    /// A `SPLINE` from its degree, knots, control points and weights.
+    fn spline(&mut self) -> Result<(), CadError> {
+        let degree = self.first(71)?;
+        let mut knots = Vec::new();
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        let mut weights = Vec::new();
+        for (code, value) in self.group {
+            let list = match *code {
+                40 => &mut knots,
+                10 => &mut xs,
+                20 => &mut ys,
+                41 => &mut weights,
+                _ => continue,
+            };
+            list.push(number(value)?);
+            if list.len() > MAX_CONTROLS + MAX_DEGREE + 1 {
+                return Err(CadError::ExportLimit(format!(
+                    "a spline has more than {MAX_CONTROLS} control points"
+                )));
+            }
+        }
+        let n = xs.len();
+        let p = degree as usize;
+        if weights.is_empty() {
+            weights = vec![1.0; n];
+        }
+        let fits = degree.fract() == 0.0
+            && (1..=MAX_DEGREE).contains(&p)
+            && n > p
+            && ys.len() == n
+            && weights.len() == n
+            && knots.len() == n + p + 1
+            && knots.windows(2).all(|w| w[0] <= w[1])
+            && weights.iter().all(|w| *w > 0.0);
+        if !fits {
+            self.skip("SPLINE");
+            return Ok(());
+        }
+        let points: Vec<[f64; 3]> = (0..n)
+            .map(|i| [xs[i] * weights[i], ys[i] * weights[i], weights[i]])
+            .collect();
+        let sag = self.sag / self.xf.stretch().max(f64::MIN_POSITIVE);
+        let mut curve: Vec<(f64, f64)> = Vec::new();
+        for k in p..n {
+            let (low, high) = (knots[k], knots[k + 1]);
+            if high <= low {
+                continue;
+            }
+            let at = |u: f64| de_boor(p, &knots, &points, k, u);
+            if curve.is_empty() {
+                curve.push(at(low));
+            }
+            // a few pieces to begin with, so that a symmetric bend does not look straight; each
+            // is halved while its middle or its quarters leave the chord
+            let first = p + 1;
+            let mut pending: Vec<(f64, f64, u32)> = (0..first)
+                .rev()
+                .map(|i| {
+                    let u = |i: usize| low + (high - low) * i as f64 / first as f64;
+                    (u(i), u(i + 1), 0)
+                })
+                .collect();
+            while let Some((a, b, depth)) = pending.pop() {
+                let (start, end) = (at(a), at(b));
+                let flat = [0.25, 0.5, 0.75]
+                    .iter()
+                    .all(|f| off_chord(at(a + (b - a) * f), start, end) <= sag);
+                if flat || depth >= 16 {
+                    curve.push(end);
+                    if curve.len() > self.max + 1 {
+                        return Err(CadError::ExportLimit(format!(
+                            "a curve needs more than the {} lines the settings allow",
+                            self.max
+                        )));
+                    }
+                } else {
+                    let mid = (a + b) / 2.0;
+                    pending.push((mid, b, depth + 1));
+                    pending.push((a, mid, depth + 1));
+                }
+            }
+        }
+        if curve.iter().any(|p| !(p.0.is_finite() && p.1.is_finite())) {
+            return Err(file_error("a spline has a point that is not a number"));
+        }
+        self.chords(&curve)
+    }
+
+    fn spend(&mut self) -> Result<(), CadError> {
+        self.budget = self.budget.checked_sub(1).ok_or_else(|| {
+            CadError::ExportLimit(
+                "the blocks of the drawing place more entities than the settings allow".to_owned(),
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The records from `start` to `end` (or to the end of the section), placed by the present
+    /// placement. `layer` is the layer of the insertion that placed them.
+    fn walk(
+        &mut self,
+        start: usize,
+        end: usize,
+        depth: usize,
+        layer: Option<&str>,
+    ) -> Result<(), CadError> {
+        let pairs = self.pairs;
+        let mut poly: Option<Poly> = None;
+        let mut i = start;
+        while i < end && pairs[i] != (0, "ENDSEC") {
+            if pairs[i].0 != 0 {
+                i += 1;
+                continue;
+            }
+            let name = pairs[i].1;
+            let mut j = i + 1;
+            while j < pairs.len() && pairs[j].0 != 0 {
+                j += 1;
+            }
+            self.spend()?;
+            self.group = &pairs[i + 1..j];
+            if name != "VERTEX" && name != "SEQEND" {
+                let mut own = self.layer_of_group().to_lowercase();
+                if own == "0" {
+                    if let Some(outer) = layer {
+                        own = outer.to_owned();
+                    }
+                }
+                if name == "INSERT" {
+                    self.insert(depth, &own)?;
+                    i = j;
+                    continue;
+                }
+                // with no layer chosen the dimensions of a drawing this program wrote are not
+                // geometry: they are left out, and counted, like the layers that were not chosen
+                let off = if self.wanted.is_empty() {
+                    own == DIMENSION_LAYER.to_lowercase()
+                } else {
+                    !self.wanted.contains(&own)
+                };
+                if off {
+                    self.off_layers += 1;
+                    i = j;
+                    continue;
+                }
+            }
+            self.entity(name, &mut poly)?;
+            i = j;
+        }
+        if let Some(p) = poly.take() {
+            self.polyline(&p)?;
+        }
+        Ok(())
+    }
+
+    /// An `INSERT`: the block it names, placed once for each row and column.
+    fn insert(&mut self, depth: usize, layer: &str) -> Result<(), CadError> {
+        let Some(mirrored) = self.mirrored()? else {
+            self.skip("INSERT (tilted)");
+            return Ok(());
+        };
+        let block = self
+            .group
+            .iter()
+            .find(|(c, _)| *c == 2)
+            .and_then(|(_, v)| self.blocks.get(&v.to_uppercase()).copied());
+        let Some(block) = block else {
+            self.skip("INSERT (unknown block)");
+            return Ok(());
+        };
+        if depth >= MAX_DEPTH {
+            self.skip("INSERT (too deep)");
+            return Ok(());
+        }
+        let has = |code: i32| self.group.iter().any(|(c, _)| *c == code);
+        let sx = if has(41) { self.first(41)? } else { 1.0 };
+        let sy = if has(42) { self.first(42)? } else { 1.0 };
+        if sx == 0.0 || sy == 0.0 {
+            self.skip("degenerate");
+            return Ok(());
+        }
+        let at = (self.first(10)?, self.first(20)?);
+        let (sin, cos) = (self.first(50)? * PI / 180.0).sin_cos();
+        let count = |v: f64| v.clamp(1.0, 1e9) as u64;
+        let (columns, rows) = (count(self.first(70)?), count(self.first(71)?));
+        let (dx, dy) = (self.first(44)?, self.first(45)?);
+        let flip = if mirrored { -1.0 } else { 1.0 };
+        let outer = self.xf;
+        for row in 0..rows {
+            for column in 0..columns {
+                self.spend()?;
+                let (ox, oy) = (column as f64 * dx, row as f64 * dy);
+                let px = ox - sx * block.base.0;
+                let py = oy - sy * block.base.1;
+                let placed = Xf {
+                    a: flip * cos * sx,
+                    b: -flip * sin * sy,
+                    c: sin * sx,
+                    d: cos * sy,
+                    tx: flip * (at.0 + cos * px - sin * py),
+                    ty: at.1 + sin * px + cos * py,
+                };
+                self.xf = outer.then(&placed);
+                self.walk(block.start, block.end, depth + 1, Some(layer))?;
+            }
+        }
+        self.xf = outer;
+        Ok(())
+    }
+}
+
+/// The blocks of the section `BLOCKS` by their names in capitals.
+fn blocks_of(pairs: &[(i32, &str)]) -> Result<BTreeMap<String, Block>, CadError> {
+    let mut out = BTreeMap::new();
+    let Some(section) = (0..pairs.len().saturating_sub(1))
+        .find(|i| pairs[*i] == (0, "SECTION") && pairs[i + 1] == (2, "BLOCKS"))
+    else {
+        return Ok(out);
+    };
+    let mut open: Option<(String, (f64, f64), usize)> = None;
+    let mut i = section + 2;
+    while i < pairs.len() && pairs[i] != (0, "ENDSEC") {
+        if pairs[i] == (0, "BLOCK") {
+            let mut j = i + 1;
+            let (mut name, mut base) = (String::new(), (0.0, 0.0));
+            while j < pairs.len() && pairs[j].0 != 0 {
+                match pairs[j].0 {
+                    2 => name = pairs[j].1.to_uppercase(),
+                    10 => base.0 = number(pairs[j].1)?,
+                    20 => base.1 = number(pairs[j].1)?,
+                    _ => {}
+                }
+                j += 1;
+            }
+            open = Some((name, base, j));
+            i = j;
+            continue;
+        }
+        if pairs[i] == (0, "ENDBLK") {
+            if let Some((name, base, start)) = open.take() {
+                out.insert(
+                    name,
+                    Block {
+                        base,
+                        start,
+                        end: i,
+                    },
+                );
+            }
+        }
+        i += 1;
+    }
+    Ok(out)
 }
 
 /// The sketch that a text DXF drawing makes. `unit_nm` is the nanometres of one unit of the
@@ -493,7 +1024,17 @@ pub fn from_dxf(
     join_nm: i64,
     max_entities: usize,
 ) -> Result<Import, CadError> {
-    from_dxf_layers(text, name, plane, unit_nm, join_nm, max_entities, &[])
+    let chord_nm = (SketchSettings::defaults().profile_chord * 1e6).round() as i64;
+    from_dxf_layers(
+        text,
+        name,
+        plane,
+        unit_nm,
+        join_nm,
+        chord_nm,
+        max_entities,
+        &[],
+    )
 }
 
 /// The group codes and values of a text DXF file, in order.
@@ -549,6 +1090,41 @@ pub fn layers(text: &str) -> Result<BTreeMap<String, usize>, CadError> {
         }
         i = j;
     }
+    // the layers named inside the blocks that are placed, each block looked at once
+    let blocks = blocks_of(&pairs)?;
+    let inserted = |start: usize, end: usize| -> Vec<String> {
+        (start..end)
+            .filter(|i| pairs[*i] == (0, "INSERT"))
+            .filter_map(|i| {
+                pairs[i + 1..]
+                    .iter()
+                    .take_while(|(c, _)| *c != 0)
+                    .find(|(c, _)| *c == 2)
+                    .map(|(_, v)| v.to_uppercase())
+            })
+            .collect()
+    };
+    let mut pending = inserted(entities_start(&pairs)?, i);
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        let Some(block) = blocks.get(&name) else {
+            continue;
+        };
+        if !seen.insert(name) {
+            continue;
+        }
+        pending.extend(inserted(block.start, block.end));
+        let mut kind = "";
+        for (code, value) in &pairs[block.start..block.end] {
+            match *code {
+                0 => kind = value,
+                8 if *value != "0" && !["VERTEX", "SEQEND", "INSERT"].contains(&kind) => {
+                    *out.entry((*value).to_string()).or_insert(0) += 1;
+                }
+                _ => {}
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -556,12 +1132,14 @@ pub fn layers(text: &str) -> Result<BTreeMap<String, usize>, CadError> {
 /// [`from_dxf`] for the rest). `chosen` names the layers, without regard to case; none named
 /// reads them all but the layer of the dimensions (`COTAS`). The entities of the other layers are counted in `off_layers`. The vertices of
 /// a polyline follow the layer of the polyline.
+#[allow(clippy::too_many_arguments)]
 pub fn from_dxf_layers(
     text: &str,
     name: &str,
     plane: SketchPlane,
     unit_nm: i64,
     join_nm: i64,
+    chord_nm: i64,
     max_entities: usize,
     chosen: &[String],
 ) -> Result<Import, CadError> {
@@ -576,6 +1154,13 @@ pub fn from_dxf_layers(
         .filter(|l| !l.is_empty())
         .collect();
     let mut reader = Reader {
+        pairs: &pairs,
+        blocks: blocks_of(&pairs)?,
+        wanted,
+        xf: Xf::ID,
+        sag: chord_nm.max(1) as f64 / unit_nm as f64,
+        curves: 0,
+        budget: max_entities.saturating_mul(8).saturating_add(100_000),
         sketch: Sketch::new(name, plane)?,
         joiner: Joiner {
             join: join_nm.max(1),
@@ -590,40 +1175,7 @@ pub fn from_dxf_layers(
         off_layers: 0,
         group: &[],
     };
-    let mut poly: Option<Poly> = None;
-    let mut i = start;
-    while i < pairs.len() && pairs[i] != (0, "ENDSEC") {
-        if pairs[i].0 != 0 {
-            i += 1;
-            continue;
-        }
-        let name = pairs[i].1;
-        let mut j = i + 1;
-        while j < pairs.len() && pairs[j].0 != 0 {
-            j += 1;
-        }
-        reader.group = &pairs[i + 1..j];
-        if name != "VERTEX" && name != "SEQEND" {
-            let layer = reader.layer_of_group().to_lowercase();
-            // with no layer chosen the dimensions of a drawing this program wrote are not
-            // geometry: they are left out, and counted, like the layers that were not chosen
-            let off = if wanted.is_empty() {
-                layer == DIMENSION_LAYER.to_lowercase()
-            } else {
-                !wanted.contains(&layer)
-            };
-            if off {
-                reader.off_layers += 1;
-                i = j;
-                continue;
-            }
-        }
-        reader.entity(name, &mut poly)?;
-        i = j;
-    }
-    if let Some(p) = poly.take() {
-        reader.polyline(&p)?;
-    }
+    reader.walk(start, pairs.len(), 0, None)?;
     if reader.lines + reader.circles + reader.arcs == 0 {
         return Err(file_error("the drawing has no line, circle or arc to read"));
     }
@@ -632,6 +1184,7 @@ pub fn from_dxf_layers(
         lines: reader.lines,
         circles: reader.circles,
         arcs: reader.arcs,
+        curves: reader.curves,
         skipped: reader.skipped,
         off_layers: reader.off_layers,
     })
@@ -1212,6 +1765,7 @@ mod tests {
             SketchPlane::on_face(Face::Front),
             MM,
             1_000,
+            5_000,
             1000,
             &["cotas".to_string()],
         )
@@ -1230,6 +1784,7 @@ mod tests {
                 SketchPlane::on_face(Face::Front),
                 MM,
                 1_000,
+                5_000,
                 1000,
                 &chosen,
             )
@@ -1259,6 +1814,7 @@ mod tests {
             SketchPlane::on_face(Face::Front),
             MM,
             1_000,
+            5_000,
             1000,
             &["keep".to_string()],
         )
@@ -1270,6 +1826,7 @@ mod tests {
             SketchPlane::on_face(Face::Front),
             MM,
             1_000,
+            5_000,
             1000,
             &["other".to_string()],
         )
@@ -1286,6 +1843,7 @@ mod tests {
             SketchPlane::on_face(Face::Front),
             MM,
             1_000,
+            5_000,
             1000,
             &chosen,
         )
@@ -1317,6 +1875,7 @@ mod tests {
         // a pane too small, and a drawing of nothing
         assert!(preview(&i, 15.0, 120.0, 10.0, 16).is_empty());
         let blank = Import {
+            curves: 0,
             sketch: Sketch::new("blank", SketchPlane::on_face(Face::Front)).unwrap(),
             lines: 0,
             circles: 0,
@@ -1369,5 +1928,248 @@ mod tests {
             report_text(&imported, Lang::Es),
             "leído: 4 líneas, 0 círculos, 0 arcos\nomitido: TEXT x 1"
         );
+    }
+
+    fn pairs(list: &[(i32, &str)]) -> String {
+        list.iter().map(|(c, v)| format!("{c}\n{v}\n")).collect()
+    }
+
+    fn with_blocks(blocks: &str, entities: &str) -> String {
+        format!(
+            "0\nSECTION\n2\nBLOCKS\n{blocks}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nEOF\n"
+        )
+    }
+
+    fn places(i: &Import) -> Vec<(i64, i64)> {
+        i.sketch
+            .elements()
+            .iter()
+            .filter_map(|e| match e.element {
+                crate::sketch::Element::Point { x, y } => Some((x.get(), y.get())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn take(text: &str) -> Import {
+        from_dxf(
+            text,
+            "drawn",
+            SketchPlane::on_face(Face::Front),
+            MM,
+            1_000,
+            4_000,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn an_ellipse_becomes_closed_chords_that_stay_on_the_curve() {
+        for nz in ["1", "-1"] {
+            let i = take(&dxf(&pairs(&[
+                (0, "ELLIPSE"),
+                (10, "5"),
+                (20, "3"),
+                (11, "10"),
+                (21, "0"),
+                (40, "0.5"),
+                (41, "0"),
+                (42, "6.283185307179586"),
+                (230, nz),
+            ])));
+            assert_eq!(i.curves, 1);
+            assert!(i.lines > 16, "{}", i.lines);
+            let found = places(&i);
+            assert_eq!(
+                found.len(),
+                i.lines,
+                "a closed outline has as many corners as sides"
+            );
+            for (x, y) in found {
+                let (u, v) = (
+                    (x as f64 / MM as f64 - 5.0) / 10.0,
+                    (y as f64 / MM as f64 - 3.0) / 5.0,
+                );
+                assert!((u * u + v * v - 1.0).abs() < 1e-5, "{x} {y}");
+            }
+        }
+        // a quarter seen from below runs to the other side
+        let part = |nz: &str| {
+            let i = take(&dxf(&pairs(&[
+                (0, "ELLIPSE"),
+                (11, "10"),
+                (40, "0.5"),
+                (41, "0"),
+                (42, "1.5707963267948966"),
+                (230, nz),
+            ])));
+            places(&i).iter().map(|p| p.1).sum::<i64>()
+        };
+        assert!(part("1") > 0);
+        assert!(part("-1") < 0);
+    }
+
+    #[test]
+    fn a_spline_follows_its_control_points_and_weights() {
+        // a quarter of a circle of radius 10 as a rational quadratic
+        let w = "0.7071067811865476";
+        let i = take(&dxf(&pairs(&[
+            (0, "SPLINE"),
+            (71, "2"),
+            (40, "0"),
+            (40, "0"),
+            (40, "0"),
+            (40, "1"),
+            (40, "1"),
+            (40, "1"),
+            (41, "1"),
+            (41, w),
+            (41, "1"),
+            (10, "10"),
+            (20, "0"),
+            (10, "10"),
+            (20, "10"),
+            (10, "0"),
+            (20, "10"),
+        ])));
+        assert_eq!(i.curves, 1);
+        assert!(i.lines >= 3);
+        for (x, y) in places(&i) {
+            assert!(
+                ((x as f64).hypot(y as f64) - 10.0 * MM as f64).abs() < 10.0,
+                "{x} {y}"
+            );
+        }
+        // fit points alone are not a curve this reads
+        let fit = dxf(&format!(
+            "{}{}",
+            pairs(&[
+                (0, "SPLINE"),
+                (71, "3"),
+                (11, "0"),
+                (21, "0"),
+                (11, "5"),
+                (21, "5")
+            ]),
+            line(0.0, 0.0, 1.0, 0.0)
+        ));
+        assert_eq!(take(&fit).skipped["SPLINE"], 1);
+    }
+
+    #[test]
+    fn a_block_is_placed_scaled_turned_mirrored_and_repeated() {
+        let block = format!(
+            "{}{}{}",
+            pairs(&[(0, "BLOCK"), (2, "tab"), (10, "1"), (20, "0")]),
+            pairs(&[
+                (0, "LINE"),
+                (8, "0"),
+                (10, "1"),
+                (20, "0"),
+                (11, "3"),
+                (21, "0")
+            ]),
+            pairs(&[(0, "ENDBLK")]),
+        );
+        let insert = |more: &[(i32, &str)]| {
+            let mut list = vec![(0, "INSERT"), (2, "TAB"), (10, "10"), (20, "20")];
+            list.extend_from_slice(more);
+            take(&with_blocks(&block, &pairs(&list)))
+        };
+        let ends = |i: &Import| {
+            let mut p: Vec<(i64, i64)> =
+                places(i).iter().map(|p| (p.0 / 1000, p.1 / 1000)).collect();
+            p.sort_unstable();
+            p
+        };
+        assert_eq!(ends(&insert(&[])), [(10_000, 20_000), (12_000, 20_000)]);
+        assert_eq!(
+            ends(&insert(&[(41, "3"), (50, "90")])),
+            [(10_000, 20_000), (10_000, 26_000)]
+        );
+        assert_eq!(
+            ends(&insert(&[(230, "-1")])),
+            [(-12_000, 20_000), (-10_000, 20_000)]
+        );
+        let grid = insert(&[(70, "2"), (71, "3"), (44, "5"), (45, "4")]);
+        assert_eq!(grid.lines, 6);
+        // the layer 0 of the block follows the insertion
+        let text = with_blocks(&block, &pairs(&[(0, "INSERT"), (2, "tab"), (8, "CUT")]));
+        let chosen = from_dxf_layers(
+            &text,
+            "drawn",
+            SketchPlane::on_face(Face::Front),
+            MM,
+            1_000,
+            5_000,
+            10,
+            &["cut".to_string()],
+        )
+        .unwrap();
+        assert_eq!(chosen.lines, 1);
+    }
+
+    #[test]
+    fn circles_and_arcs_of_a_block_keep_their_shape_or_become_chords() {
+        let block = format!(
+            "{}{}{}",
+            pairs(&[(0, "BLOCK"), (2, "A")]),
+            pairs(&[(0, "ARC"), (40, "2"), (50, "0"), (51, "90")]),
+            pairs(&[(0, "ENDBLK")]),
+        );
+        let insert = |sx: &str, sy: &str| {
+            take(&with_blocks(
+                &block,
+                &pairs(&[(0, "INSERT"), (2, "A"), (41, sx), (42, sy)]),
+            ))
+        };
+        let same = insert("2", "2");
+        assert_eq!((same.arcs, same.curves), (1, 0));
+        // mirrored: still an arc, on the other side
+        let other = insert("-1", "1");
+        assert_eq!(other.arcs, 1);
+        assert!(places(&other).iter().all(|p| p.0 <= 0));
+        let squeezed = insert("2", "1");
+        assert_eq!((squeezed.arcs, squeezed.curves), (0, 1));
+        for (x, y) in places(&squeezed) {
+            let (u, v) = (x as f64 / (4.0 * MM as f64), y as f64 / (2.0 * MM as f64));
+            assert!((u * u + v * v - 1.0).abs() < 1e-4, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn blocks_that_hold_themselves_or_are_missing_are_told_and_end() {
+        let block = format!(
+            "{}{}{}{}",
+            pairs(&[(0, "BLOCK"), (2, "R")]),
+            pairs(&[(0, "LINE"), (11, "1")]),
+            pairs(&[(0, "INSERT"), (2, "R"), (10, "2")]),
+            pairs(&[(0, "ENDBLK")]),
+        );
+        let i = take(&with_blocks(
+            &block,
+            &pairs(&[(0, "INSERT"), (2, "R"), (0, "INSERT"), (2, "NONE")]),
+        ));
+        assert_eq!(i.lines, MAX_DEPTH);
+        assert_eq!(i.skipped["INSERT (too deep)"], 1);
+        assert_eq!(i.skipped["INSERT (unknown block)"], 1);
+        // many copies of an empty block are refused and do not run on
+        let empty = format!(
+            "{}{}",
+            pairs(&[(0, "BLOCK"), (2, "E")]),
+            pairs(&[(0, "ENDBLK")])
+        );
+        let text = with_blocks(
+            &empty,
+            &pairs(&[
+                (0, "INSERT"),
+                (2, "E"),
+                (70, "1000000000"),
+                (71, "1000000000"),
+            ]),
+        );
+        let err =
+            from_dxf(&text, "d", SketchPlane::on_face(Face::Front), MM, 1_000, 10).unwrap_err();
+        assert_eq!(err.code(), "PHOENIX-CAD-050");
     }
 }

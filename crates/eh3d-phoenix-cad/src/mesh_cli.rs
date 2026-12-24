@@ -17,6 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::export::write_bytes;
+use crate::glbscene::{scene_to_glb, SceneBody};
 use crate::interchange::{self, Body, ReadLimits};
 use crate::iso286;
 use crate::lang::{fill, Msg};
@@ -94,7 +95,13 @@ pub(crate) fn read_input(
 }
 
 /// The bytes of a file of triangles by the extension of its name.
-fn encode(target: &Path, bodies: &[Body], ascii: bool, schema: Schema) -> Result<Vec<u8>, String> {
+fn encode(
+    target: &Path,
+    bodies: &[Body],
+    ascii: bool,
+    schema: Schema,
+    settings: &crate::config::Settings,
+) -> Result<Vec<u8>, String> {
     let refs: Vec<(&str, &Mesh)> = bodies.iter().map(|b| (b.name.as_str(), &b.mesh)).collect();
     let extension = target
         .extension()
@@ -115,9 +122,23 @@ fn encode(target: &Path, bodies: &[Body], ascii: bool, schema: Schema) -> Result
         }),
         "off" => Ok(crate::off::write(&refs).into_bytes()),
         "dxf" => Ok(crate::dxf_mesh::write(&refs).into_bytes()),
+        "glb" => {
+            let mesh = settings.mesh;
+            let scene: Vec<SceneBody> = bodies
+                .iter()
+                .map(|b| SceneBody {
+                    name: &b.name,
+                    material: "",
+                    mesh: &b.mesh,
+                })
+                .collect();
+            scene_to_glb(&scene, mesh.glb_crease_deg, mesh.read_max_triangles)
+                .map_err(|e| e.to_string())
+        }
         "step" | "stp" => faceted_step(&refs, schema).map(String::into_bytes),
         _ => Err(
-            "the output must end in .stl, .obj, .3mf, .ply, .off, .dxf, .step or .stp".to_owned(),
+            "the output must end in .stl, .obj, .3mf, .ply, .off, .dxf, .glb, .step or .stp"
+                .to_owned(),
         ),
     }
 }
@@ -141,7 +162,8 @@ pub(crate) fn write_out(
             interchange::obj_file_colours(bodies).into_bytes()
         }
     } else {
-        encode(target, bodies, a.has("--ascii"), schema)?
+        let (settings, _) = load_settings(a.value("--config"))?;
+        encode(target, bodies, a.has("--ascii"), schema, &settings)?
     };
     write_bytes(
         target,
@@ -796,7 +818,7 @@ mod tests {
         let dir = folder();
         let start = cube_file(&dir, "a.stl");
         let mut current = start.clone();
-        for ext in ["obj", "3mf", "ply", "off", "dxf", "step", "stl"] {
+        for ext in ["obj", "3mf", "ply", "off", "dxf", "glb", "step", "stl"] {
             let next = dir.join(format!("b.{ext}"));
             let (text, ok) = run("mesh-convert", &args(&[&s(&current), &s(&next)])).unwrap();
             assert!(ok);
