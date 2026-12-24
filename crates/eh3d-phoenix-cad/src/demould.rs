@@ -165,7 +165,7 @@ pub fn check(mesh: &Mesh, axis: usize, angle: f64) -> Result<Demould, String> {
             e[0] * f[1] - e[1] * f[0],
         ];
         let size = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if !(size > 0.0) {
+        if size <= 0.0 {
             continue;
         }
         let lean = n[2] / size;

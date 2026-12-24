@@ -140,6 +140,8 @@ pub mod graph;
 pub mod gui;
 pub mod history;
 pub mod history_cli;
+pub mod idf;
+pub mod idf_cli;
 pub mod inflate;
 pub mod interchange;
 pub mod iso286;

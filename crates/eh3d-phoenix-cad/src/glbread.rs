@@ -301,7 +301,10 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWa
                 let [x, y, z] = place.apply(p);
                 // metres with y up to nanometres with z up
                 let out = [x, -z, y].map(|v| (v * 1.0e9).round());
-                if out.iter().any(|v| !(v.abs() < (1u64 << 52) as f64)) {
+                if out
+                    .iter()
+                    .any(|v| v.is_nan() || v.abs() >= (1u64 << 52) as f64)
+                {
                     return Err("a position is not a number or is out of range".to_owned());
                 }
                 Ok(out)

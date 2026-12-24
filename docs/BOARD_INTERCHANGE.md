@@ -43,6 +43,15 @@ JSON with every length a whole number of nanometres in the frame of the board, `
 * `connectors` name the side they look out of (`front` and `back` are the smallest and largest `y`, `left` and `right` the smallest and largest `x`), where their centre is along it, the size of the opening and how far above the top face it starts.
 * The limits of the mechanical settings (points, holes, name length, bytes) apply, with at most 10,000 parts and 1,000 connectors. Unknown fields are ignored; another version is refused with `PHOENIX-CAD-066`.
 
+## IDF 3.0 board and library files
+
+`idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT.phoenixproj]` reads the files that many electronic design programs write (IDF 3.0, the Intermediate Data Format; written from the public text of the specification) into the `outline2d.json` above, and `idf-export BOARD.json OUT.emn [--library OUT.emp]` writes one back.
+
+* **Read:** the units (`MM` or `THOU`), the first loop of `.BOARD_OUTLINE` with its thickness (arcs and circles become chords that sag no more than `sketch.profile_chord`), the drilled holes of type `MTG` (with `--holes npth` also every unplated one, with `all` every one; they are named `H1`, `H2`...), and every placed component whose outline is in the library, as the rectangle that holds it and the height of the library plus its mounting offset. A component under the board is turned and then mirrored about its `y` axis, as the figure of the specification draws it.
+* **Left out and counted:** holes of other kinds, cutouts (the other loops of the outline), components that are not placed, and components with no outline or height. Keepouts, routes, regions and notes are not looked at; IDF has no connectors, so the openings have to be added by hand.
+* **Written:** the outline counter-clockwise, the holes as unplated mounting holes (`NPTH BOARD MTG`), and one component per part with a rectangle; the date of the header is fixed so that the same board gives the same bytes. Connectors are not written.
+* The files have been read and written only by this program and in its tests: no file of another program has been tried.
+
 ## `cad/mounts2d.json` (written)
 
 `{"artifact": "mounts2d", "version": 1, "units": "nm", "mounts": [...]}` with, for each post, its `id`, `name`, `x`, `y` in the frame of the board, `bore_diameter`, `outer_diameter`, `height` and, for a post made for a mounting hole, `board_hole`. The board program may read it and move its holes in its own branch; this program never writes `pcb`.
