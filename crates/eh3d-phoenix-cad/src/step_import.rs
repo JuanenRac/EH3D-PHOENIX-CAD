@@ -1303,9 +1303,8 @@ fn add_torus_part(
         .ok_or_else(|| step_round::round_refused("the torus has no axis"))?
         .with_closure(r.spline.on_nm());
     // the outline is cut at the segments of the settings, so the inside of the face is cut to
-    // match it: twice what a chord of one segment leaves the widest circle by
-    let coarsest = 2.0 * (major + minor) * (1.0 - (TAU / 2.0 / f64::from(r.segments.max(3))).cos());
-    spline::add_surface_face(r, b, id, &surface, bounds, sense, limits, coarsest)?;
+    // match it and no finer than the outline can be followed
+    spline::add_surface_face(r, b, id, &surface, bounds, sense, limits, 1.2)?;
     // the outline with the most area is the outer one
     let mut outer = 0.0f64;
     for &bound in bounds {

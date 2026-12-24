@@ -606,6 +606,19 @@ pub(super) fn add_swept_face(
     add_surface_face(r, b, id, &surf, bounds, sense, limits, 0.0)
 }
 
+/// The farthest that the middle of a step of an outline is from the surface.
+fn chord_sag(surf: &Surface, outer: &[Corner], holes: &[Vec<Corner>]) -> f64 {
+    let mut sag = 0.0f64;
+    for ring in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+        for (c, d) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            let on = surf.at((c.uv[0] + d.uv[0]) / 2.0, (c.uv[1] + d.uv[1]) / 2.0);
+            let (a, e) = (surf.at(c.uv[0], c.uv[1]), surf.at(d.uv[0], d.uv[1]));
+            sag = sag.max(distance(on, [0, 1, 2].map(|k| (a[k] + e[k]) / 2.0)));
+        }
+    }
+    sag
+}
+
 /// How far apart (in nanometres along the surface) two corners may be in one parameter and
 /// still be on one line of it.
 const SAME_LINE_NM: f64 = 100.0;
@@ -631,8 +644,9 @@ fn line_up(outer: &mut [Corner], holes: &mut [Vec<Corner>], close: [f64; 2]) {
 }
 
 /// The face on a surface of the file, cut into triangles (see [`add_spline_face`]). The chords
-/// keep to the tolerance of the settings, or to `coarsest_nm` when that is larger: a surface whose
-/// outline is already cut more coarsely cannot be followed closer than its outline.
+/// keep to the tolerance of the settings, or to `outline_factor` times what the chords of the
+/// outline leave the surface by when that is larger: a face cannot be followed closer than its
+/// outline, which is not cut further. Zero keeps to the settings.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_surface_face(
     r: &Reader<'_>,
@@ -642,7 +656,7 @@ pub(super) fn add_surface_face(
     bounds: &[usize],
     sense: bool,
     limits: &StepLimits,
-    coarsest_nm: f64,
+    outline_factor: f64,
 ) -> Result<(), String> {
     let lim = &r.spline;
     let grid = surf.grid(48);
@@ -784,6 +798,7 @@ pub(super) fn add_surface_face(
         &mut holes,
         [SAME_LINE_NM / scale_u, SAME_LINE_NM / scale_v],
     );
+    let coarsest_nm = outline_factor * chord_sag(surf, &outer, &holes);
     let triangles = sp::cut_face(
         surf,
         &outer,
