@@ -393,7 +393,7 @@ fn damaged_settings_libraries_and_domains_never_panic_a_reader() {
     for _ in 0..200 {
         let _ = Settings::with_user_config(&text(&damage(settings, &mut seed)));
         for good in libraries {
-            let _ = Library::from_text(&text(&damage(good, &mut seed)), &c.catalog);
+            let _ = Library::from_text(&text(&damage(good, &mut seed)), &c.design.catalog);
         }
         let _ = sketch_domain::from_bytes(&damage(&sketches, &mut seed), &ss);
         for good in &mechanical {
