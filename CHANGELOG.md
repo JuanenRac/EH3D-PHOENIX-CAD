@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **A sphere swept by part of a turn is read back from STEP:** a face on a sphere bounded by two meridians and the parallels between them (or the poles) comes in as a closed piece of the ball, the cap, the belt or the half ball of any angle under a full turn; no file of another program has been read.
+- **A round profile at a mitred corner of a swept body has its exact faces in the STEP file:** the arcs of the profile are ellipses where the cylinders of the two straight pieces meet, in place of flat faces for each triangle; the files were read back by this program only.
+- **The colours of STL and DXF files are read:** the attribute bytes of binary STL (both ways in use) and the true colour, the colour indices 1 to 6 and the colour of the layer of DXF faces are shown in the view and kept by `mesh-convert --colors`; the STL and DXF files written have no colours, and no coloured file of another program has been read.
+
 ## [0.2.6] - Stricter reading of .eh3d project files
 
 **No macOS binaries in this release:** GitHub does not assign macOS machines at present. They come back when it does.

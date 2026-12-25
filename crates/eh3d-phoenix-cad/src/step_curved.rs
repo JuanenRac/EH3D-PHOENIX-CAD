@@ -24,6 +24,10 @@ pub(crate) const ON_NM: f64 = 10_000.0;
 /// Angles closer than this are one angle.
 const SAME: f64 = 1.0e-7;
 
+/// Corners of the two straight sides of a wall closer in angle than this are one side: the corners
+/// of a side cut by two slanted ends are each rounded to a whole nanometre on their own.
+const SIDE: f64 = 5.0e-6;
+
 fn dot(a: P3, b: P3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -298,7 +302,7 @@ fn area2(points: &[Flat]) -> f64 {
 /// whose next corner comes first goes on. They go counter-clockwise seen with the angle to the
 /// right and the height up.
 fn zip(lower: &[Flat], upper: &[Flat], widest: f64) -> Result<Vec<[u32; 3]>, String> {
-    let rising = |chain: &[Flat]| chain.windows(2).all(|w| w[1].u >= w[0].u - SAME);
+    let rising = |chain: &[Flat]| chain.windows(2).all(|w| w[1].u >= w[0].u - SIDE);
     if lower.is_empty() || upper.is_empty() || !rising(lower) || !rising(upper) {
         return Err(shape());
     }
@@ -317,7 +321,7 @@ fn zip(lower: &[Flat], upper: &[Flat], widest: f64) -> Result<Vec<[u32; 3]>, Str
     let mut out = Vec::with_capacity(lower.len() + upper.len());
     while i + 1 < lower.len() || j + 1 < upper.len() {
         let below = j + 1 >= upper.len()
-            || (i + 1 < lower.len() && lower[i + 1].u <= upper[j + 1].u + SAME);
+            || (i + 1 < lower.len() && lower[i + 1].u <= upper[j + 1].u + SIDE);
         let triangle = if below {
             i += 1;
             [lower[i - 1], lower[i], upper[j]]
@@ -358,7 +362,7 @@ fn sides(mut flat: Vec<Flat>) -> Result<(Vec<Flat>, Vec<Flat>), String> {
     // the lowest or the highest corner of a side
     let corner = |u: f64, highest: bool| {
         (0..count)
-            .filter(|&i| (flat[i].u - u).abs() < SAME)
+            .filter(|&i| (flat[i].u - u).abs() < SIDE)
             .reduce(|a, b| {
                 if (flat[b].v > flat[a].v) == highest {
                     b
@@ -469,6 +473,147 @@ pub(crate) fn band(bounds: &[Vec<Corner>], widest: f64) -> Result<Vec<[u32; 3]>,
         turned.push(Flat { u, ..upper[at] });
     }
     zip(&lower, &turned, widest)
+}
+
+/// The sides of a patch of a sphere between two meridians: the corners of the meridian where the
+/// angle starts and of the one where it ends, both from the lowest to the highest, and the corners
+/// of the parallel at the bottom and at the top, in any order. A side that is a pole has no
+/// parallel.
+pub(crate) struct Patch {
+    pub first: Vec<Corner>,
+    pub last: Vec<Corner>,
+    pub bottom: Vec<Corner>,
+    pub top: Vec<Corner>,
+}
+
+/// The triangles of the patch of a sphere between two meridians and two parallels (or poles),
+/// counter-clockwise seen from outside the sphere: one row for each corner of the meridians, the
+/// rows between the parallels cut into pieces of the angle as the arcs of the file are, `segments`
+/// for each whole turn. The corners that are not on the bounds are made by `vertex`.
+pub(crate) fn sphere_patch(
+    frame: &Frame,
+    radius: f64,
+    patch: &Patch,
+    segments: u32,
+    vertex: &mut dyn FnMut(P3) -> u32,
+) -> Result<Vec<[u32; 3]>, String> {
+    let refused = || {
+        "[PHOENIX-CAD-071] has a patch of a sphere whose two meridians or parallels do not match"
+            .to_owned()
+    };
+    let rows = patch.first.len();
+    if rows < 2 || patch.last.len() != rows {
+        return Err(refused());
+    }
+    for (a, b) in patch.first.iter().zip(&patch.last) {
+        if (a.height - b.height).abs() > ON_NM {
+            return Err(refused());
+        }
+    }
+    let angle_of = |side: &[Corner]| side.iter().find_map(|c| c.angle).ok_or_else(refused);
+    let start = angle_of(&patch.first)?;
+    let sweep = (angle_of(&patch.last)? - start).rem_euclid(TAU);
+    if sweep < SIDE || TAU - sweep < SIDE {
+        return Err(refused());
+    }
+    let pieces = (sweep / TAU * f64::from(segments.max(3)) - 1.0e-6)
+        .ceil()
+        .max(1.0) as u32;
+    let mut chains: Vec<Vec<Flat>> = Vec::with_capacity(rows);
+    for (i, (a, b)) in patch.first.iter().zip(&patch.last).enumerate() {
+        let parallel: &[Corner] = if i == 0 {
+            &patch.bottom
+        } else if i == rows - 1 {
+            &patch.top
+        } else {
+            &[]
+        };
+        let height = a.height;
+        // a pole is one corner for the whole row
+        if a.angle.is_none() {
+            if (i != 0 && i != rows - 1) || !parallel.is_empty() {
+                return Err(refused());
+            }
+            chains.push(vec![Flat {
+                id: a.id,
+                u: start,
+                v: height,
+            }]);
+            continue;
+        }
+        let mut chain = vec![Flat {
+            id: a.id,
+            u: start,
+            v: height,
+        }];
+        if i == 0 || i == rows - 1 {
+            if parallel.is_empty() {
+                return Err(refused());
+            }
+            let mut inner = Vec::new();
+            for c in parallel {
+                let angle = c.angle.ok_or_else(refused)?;
+                if (c.height - height).abs() > ON_NM {
+                    return Err(refused());
+                }
+                let mut turned = (angle - start).rem_euclid(TAU);
+                if turned > TAU - 1.0e-3 {
+                    turned -= TAU;
+                }
+                if turned > sweep + SIDE {
+                    return Err(refused());
+                }
+                if c.id != a.id && c.id != b.id {
+                    inner.push(Flat {
+                        id: c.id,
+                        u: start + turned,
+                        v: height,
+                    });
+                }
+            }
+            inner.sort_by(|x, y| x.u.total_cmp(&y.u));
+            inner.dedup_by_key(|c| c.id);
+            chain.extend(inner);
+        } else {
+            let radial = (radius * radius - height * height).max(0.0).sqrt();
+            for k in 1..pieces {
+                let angle = start + sweep * f64::from(k) / f64::from(pieces);
+                chain.push(Flat {
+                    id: vertex(frame.point(angle, radial, height)),
+                    u: angle,
+                    v: height,
+                });
+            }
+        }
+        chain.push(Flat {
+            id: b.id,
+            u: start + sweep,
+            v: height,
+        });
+        chains.push(chain);
+    }
+    let widest = 2.5 * TAU / f64::from(segments.max(3));
+    let mut out = Vec::new();
+    for pair in chains.windows(2) {
+        let (lower, upper) = (&pair[0], &pair[1]);
+        match (lower.len(), upper.len()) {
+            (1, 1) => return Err(refused()),
+            (1, _) => {
+                let tip = lower[0].id;
+                out.extend(upper.windows(2).map(|w| [w[1].id, w[0].id, tip]));
+            }
+            (_, 1) => {
+                let tip = upper[0].id;
+                out.extend(lower.windows(2).map(|w| [w[0].id, w[1].id, tip]));
+            }
+            _ => out.extend(zip(lower, upper, widest)?),
+        }
+    }
+    out.retain(|[a, b, c]| a != b && b != c && a != c);
+    if out.is_empty() {
+        return Err(refused());
+    }
+    Ok(out)
 }
 
 const SPHERE_SHAPE: &str = "[PHOENIX-CAD-071] has a shape that is not read (a cap bounded by \

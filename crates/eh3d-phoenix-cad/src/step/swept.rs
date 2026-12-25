@@ -14,14 +14,16 @@
 //! that no edge is closed. An open path ends in two planes that hold the profile with its holes; a
 //! closed one has none, and then the holes of the profile are voids of the solid.
 //!
+//! An arc of the profile at a mitred corner is an arc of an ellipse, the curve where the two
+//! cylinders of the two straight pieces meet.
+//!
 //! What is not written exactly is refused (`Err`) and the caller writes the faceted solid instead:
-//! a profile with arcs on a path with a mitred corner (its faces would meet in ellipses on a
-//! cylinder) and a mitre that leaves a side of no length.
+//! a mitre that leaves a side of no length.
 
 use super::{face_of, real_f, step_name, Builder, P};
 use crate::profile::{Outline, Piece};
 use crate::revolve::arc_figures;
-use crate::sweep::{directions, left, mitre, reversed, wrap, TANGENT};
+use crate::sweep::{directions, left, mitre, reversed};
 use crate::swept::SweptBody;
 
 /// A point or a direction of the model.
@@ -76,11 +78,10 @@ fn ends(piece: &Piece) -> ((f64, f64), (f64, f64)) {
     ((from.0 as f64, from.1 as f64), (to.0 as f64, to.1 as f64))
 }
 
-/// The stations at the joints of the pieces, and whether a joint is mitred.
-fn stations(path: &[Piece], closed: bool) -> (Vec<Station>, bool) {
+/// The stations at the joints of the pieces.
+fn stations(path: &[Piece], closed: bool) -> Vec<Station> {
     let dirs: Vec<_> = path.iter().map(directions).collect();
     let n = path.len();
-    let mut mitred = false;
     let mut out = Vec::with_capacity(n + 1);
     for (i, piece) in path.iter().enumerate() {
         let start = dirs[i].0;
@@ -92,11 +93,7 @@ fn stations(path: &[Piece], closed: bool) -> (Vec<Station>, bool) {
             None
         };
         let offset = match before {
-            Some(b) => {
-                let turn = wrap(start.1.atan2(start.0) - b.1.atan2(b.0));
-                mitred |= turn.abs() >= TANGENT;
-                mitre(b, start)
-            }
+            Some(b) => mitre(b, start),
             None => {
                 let l = left(start);
                 [l.0, l.1]
@@ -116,7 +113,7 @@ fn stations(path: &[Piece], closed: bool) -> (Vec<Station>, bool) {
             });
         }
     }
-    (out, mitred)
+    out
 }
 
 struct Frame<'a> {
@@ -164,6 +161,25 @@ impl Frame<'_> {
         ))
     }
 
+    /// The curve of an arc of the profile of radius `r` standing at a station: a circle, or at a
+    /// mitre, where the profile is stretched across the corner, the ellipse with the longer semi
+    /// axis along the offset and the other one upright.
+    fn section(&mut self, centre: V, offset: [f64; 2], r: f64) -> usize {
+        let [mx, my] = offset;
+        let stretch = mx.hypot(my);
+        let along = (mx / stretch, my / stretch, 0.0);
+        let normal = (along.1, -along.0, 0.0);
+        if (stretch - 1.0).abs() <= 1.0e-9 {
+            return self.circle(centre, normal, along, r);
+        }
+        let placement = self.placement(centre, normal, along);
+        self.b.add(format!(
+            "ELLIPSE('',#{placement},{},{})",
+            real_f(r * stretch / 1.0e6),
+            real_f(r / 1.0e6)
+        ))
+    }
+
     fn line(&mut self, a: (usize, V), b: (usize, V)) -> Result<usize, String> {
         let d = (b.1 .0 - a.1 .0, b.1 .1 - a.1 .1, b.1 .2 - a.1 .2);
         if d.0.hypot(d.1).hypot(d.2) < NO_LENGTH_NM {
@@ -202,9 +218,9 @@ impl Frame<'_> {
                         ccw,
                     } => {
                         let (r, _, _) = arc_figures(center, from, to, ccw);
-                        let [mx, my] = self.stations[j].offset;
+                        let offset = self.stations[j].offset;
                         let centre = self.point(j, (center.0 as f64, center.1 as f64));
-                        let circle = self.circle(centre, (my, -mx, 0.0), (mx, my, 0.0), r);
+                        let circle = self.section(centre, offset, r);
                         let way = if ccw { ".T." } else { ".F." };
                         self.b
                             .add(format!("EDGE_CURVE('',#{},#{},#{circle},{way})", a.0, b.0))
@@ -427,19 +443,7 @@ fn solids(b: &mut Builder, body: &SweptBody) -> Result<Vec<usize>, String> {
     if path.is_empty() {
         return Err("a path with no piece".into());
     }
-    let (stations, mitred) = stations(&path, closed);
-    let outlines = || {
-        body.profile
-            .regions
-            .iter()
-            .flat_map(|r| std::iter::once(&r.outer).chain(r.holes.iter()))
-    };
-    let curved = outlines().any(|o| {
-        o.circle_of().is_some() || o.pieces().iter().any(|p| matches!(p, Piece::Arc { .. }))
-    });
-    if mitred && curved {
-        return Err("an arc of the profile at a mitred corner".into());
-    }
+    let stations = stations(&path, closed);
     let [x, y, z] = body.spec.at.map(|v| v.get() as f64);
     let name = step_name(&body.spec.name);
     let mut frame = Frame {
