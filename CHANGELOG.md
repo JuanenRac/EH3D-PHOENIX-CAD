@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A new project file of the suite gets a UUID version 7 (fix, changes behaviour):** a `.eh3d` file made from the command line or from the window took an identifier worked out from its first content, as the specification 1.0 does not allow. Each new project now has its own, so the same input no longer gives the same bytes; a file that exists keeps the identifier it has.
+
 ## [0.2.5] - Built against the current shared libraries
 
 **No macOS binaries in this release:** GitHub does not assign macOS machines at present. They come back when it does.
