@@ -46,7 +46,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad mesh-info FILE.stl|.obj|.3mf|.step|.stp|.ply|.off|.dxf|.glb [--density KG_M3 | --material NAME] [--config FILE]   reads a file of triangles (the ones this program writes or another program's stored 3MF) or a STEP file of solids made of flat faces (the limits are mesh.step_max_kib, mesh.step_max_entities and mesh.step_max_faces; a whole ball or torus whose face turns its normal inward (the material would have no end), a sphere that is not a cap, a zone between two circles about its axis or the whole of it, a surface of revolution or of extrusion of a curve that is not a B-spline or a circle, or a curved edge that is not an arc of a circle, is refused with the entity and its name) and prints, for each solid in it, its vertices, triangles, whether its surface is closed, its volume, its surface and its size, and, for a prism along an axis, its height and outlines; with a density (or a material of the settings) also its mass, centre of mass and tensor of inertia; it exits with 0 when every solid is closed and with 1 when one is not
   eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|glb|dxf|svg|pdf|step|script|report|bill|order [--view top|front|side|sheet] [--out FILE] [--overwrite] [--ascii|--binary] [--title-field KEY=TEXT]... [--cut-line AXIS=POSITION[:LETTERS]] [--lang CODE] [--config FILE]   writes the model to a file: the solid as triangles (stl), as a Wavefront file (obj), as a 3MF package (3mf) or as a glTF scene with a node and a colour for each solid (glb), the plan, front or side, or all three on one sheet, as a drawing (dxf, svg), all three on one sheet as a PDF file of one page (pdf, which is always the sheet), the STEP file, the OpenSCAD-style script, the fit report, the bill of materials or the order sheet (an HTML page with the bars to buy, the holes to drill and the parts with their cost, in the language of --lang)
   eh3d-phoenix-cad faces PROJECT.phoenixproj --from FACE[:inner|:outer] --to FACE[:inner|:outer] [--lang CODE] [--config FILE]   measures between two faces of the box (front, back, left, right, top or bottom, the outer face of the wall unless :inner is given): the distance in millimetres between parallel faces (a wall, the inner height, the outer width) and the angle, 0 for parallel faces and 90 for faces that meet; the same face on the same side is refused
-  eh3d-phoenix-cad sketch-edit SKETCH.phoenixsketch --op chamfer|trim|extend|linear|circular|offset|reference|driving [--out FILE] [--overwrite] [--config FILE] ...   edits a sketch file the way the buttons of the sketch window do (elements are named as in the file, like e5; lengths are in mm or with a unit): chamfer --lines e5,e6 --distance 3; trim --line e5 --cutter e6 [--drop e1]; extend --line e5 --to e6; linear --items e1,e2 --step DX,DY --count N; circular --items e1 --center e3 --count N [--step DEGREES]; offset --items e5,e6,e7,e8 --distance D (negative goes inwards); reference --constraint c3 makes a dimension a reference (it reads the drawing and holds nothing, with the value of now and no formula) and driving --constraint c3 makes it hold the drawing again; the edited sketch is written to --out, or over the file itself with --overwrite, and a refused edit writes nothing
+  eh3d-phoenix-cad sketch-edit SKETCH.phoenixsketch --op chamfer|trim|extend|linear|circular|offset|reference|driving|ellipse|spline|tangent [--out FILE] [--overwrite] [--config FILE] ...   edits a sketch file the way the buttons of the sketch window do (elements are named as in the file, like e5; lengths are in mm or with a unit): chamfer --lines e5,e6 --distance 3; trim --line e5 --cutter e6 [--drop e1]; extend --line e5 --to e6; linear --items e1,e2 --step DX,DY --count N; circular --items e1 --center e3 --count N [--step DEGREES]; offset --items e5,e6,e7,e8 --distance D (negative goes inwards); ellipse --points \"CX,CY;AX,AY\" --distance B (centre, end of the first semi-axis, second semi-axis); spline --points \"X,Y;X,Y;X,Y;X,Y\" (four or more control points); tangent --items e3 --points \"FX,FY;SX,SY\" (a line from the first place that touches a circle, arc or ellipse on the side of the second) or --items e3,e7 --points \"SX,SY;SX,SY\" (a line that touches two circles or arcs on the sides given); reference --constraint c3 makes a dimension a reference (it reads the drawing and holds nothing, with the value of now and no formula) and driving --constraint c3 makes it hold the drawing again; the edited sketch is written to --out, or over the file itself with --overwrite, and a refused edit writes nothing
   eh3d-phoenix-cad server-status [--metrics] [--lang CODE] [--config FILE]        asks the EH3D server named in the [server] section of the settings (server_address, server_token, server_machine, server_timeout_s, server_retries, server_mdns, server_max_answer_mib, server_token_fixed, server_error_body_bytes) how it is: its name, version and state; --metrics adds what the link has done (requests, tries, retries, answers, losses and the latency of the answers, never a token or an address); with no address nothing is sent anywhere
   eh3d-phoenix-cad server-list [TEXT] [--user NAME] [--lang CODE] [--config FILE]        lists the projects this program keeps on the server (those whose name has TEXT, in any letter case); without a token in the settings, --user logs in with the password in the variable PHOENIX_CAD_SERVER_PASSWORD
   eh3d-phoenix-cad server-save PROJECT.phoenixproj [--name NAME] [--comment TEXT] [--user NAME] [--lang CODE] [--config FILE]   saves a project file on the server as a new version of the file of the project NAME (the name of the file without --name; the project is made when the server has none of that name, the write says which version it is made from, and the same bytes make no version)
@@ -1478,6 +1478,20 @@ fn length_word(word: &str) -> Result<eh3d_phoenix_cad::Length, String> {
     eh3d_phoenix_cad::units::parse_length(&text).map_err(|e| format!("{word}: {e}"))
 }
 
+/// The places of `--points`: `X,Y` pairs separated by `;`.
+fn place_words(
+    text: &str,
+) -> Result<Vec<(eh3d_phoenix_cad::Length, eh3d_phoenix_cad::Length)>, String> {
+    text.split(';')
+        .map(|pair| {
+            let (x, y) = pair
+                .split_once(',')
+                .ok_or("--points is X,Y;X,Y;... (millimetres or with a unit)")?;
+            Ok((length_word(x)?, length_word(y)?))
+        })
+        .collect()
+}
+
 /// `sketch-edit`: edits a sketch file with one of the operations of the sketch window and writes
 /// it. A refused edit writes nothing; a file that exists is only written over with
 /// `--overwrite`.
@@ -1492,7 +1506,7 @@ fn run_sketch_edit(args: &[String]) -> Result<bool, String> {
             "--overwrite" => overwrite = true,
             "--op" | "--lines" | "--distance" | "--line" | "--cutter" | "--drop" | "--to"
             | "--items" | "--step" | "--count" | "--center" | "--constraint" | "--out"
-            | "--config" => {
+            | "--points" | "--config" => {
                 let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 options.insert(arg.clone(), value.clone());
             }
@@ -1587,6 +1601,49 @@ fn run_sketch_edit(args: &[String]) -> Result<bool, String> {
             constraint_word(need("--constraint")?)?,
             op == "reference",
         ),
+        "ellipse" => {
+            let places = place_words(need("--points")?)?;
+            let [center, end] = places[..] else {
+                return Err("--points is the centre and the end of the first semi-axis".to_owned());
+            };
+            let minor = length_word(need("--distance")?)?;
+            (|| {
+                let c = sketch.add_point(center.0, center.1)?;
+                let e = sketch.add_point(end.0, end.1)?;
+                sketch.add_ellipse(c, e, minor).map(|_| ())
+            })()
+        }
+        "spline" => {
+            let places = place_words(need("--points")?)?;
+            (|| {
+                let mut ids = Vec::with_capacity(places.len());
+                for (x, y) in &places {
+                    ids.push(sketch.add_point(*x, *y)?);
+                }
+                sketch.add_spline_chain(&ids).map(|_| ())
+            })()
+        }
+        "tangent" => {
+            let items = element_words(need("--items")?)?;
+            let places = place_words(need("--points")?)?;
+            let near = |p: &(eh3d_phoenix_cad::Length, eh3d_phoenix_cad::Length)| {
+                (p.0.get() as f64 / 1.0e6, p.1.get() as f64 / 1.0e6)
+            };
+            match (&items[..], &places[..]) {
+                ([curve], [from, side]) => (|| {
+                    let start = sketch.add_point(from.0, from.1)?;
+                    sketch
+                        .add_tangent_line(start, *curve, near(side))
+                        .map(|_| ())
+                })(),
+                ([first, second], [one, two]) => sketch
+                    .add_common_tangent(*first, near(one), *second, near(two))
+                    .map(|_| ()),
+                _ => {
+                    return Err("a tangent is --items CURVE --points \"FROM;SIDE\" or --items CIRCLE,CIRCLE --points \"SIDE;SIDE\"".to_owned());
+                }
+            }
+        }
         "offset" => sketch
             .offset_outline(
                 &element_words(need("--items")?)?,
@@ -1595,7 +1652,7 @@ fn run_sketch_edit(args: &[String]) -> Result<bool, String> {
             .map(|_| ()),
         other => {
             return Err(format!(
-                "{other}: not an operation (chamfer, trim, extend, linear, circular, offset, reference or driving)"
+                "{other}: not an operation (chamfer, trim, extend, linear, circular, offset, reference, driving, ellipse, spline or tangent)"
             ))
         }
     };

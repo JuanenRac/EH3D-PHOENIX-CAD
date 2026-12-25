@@ -268,11 +268,18 @@ pub enum Tool {
     Circle,
     /// Draw an arc from its centre, its start and its end.
     Arc,
+    /// Draw an ellipse from its centre, the end of its first semi-axis and a point that gives
+    /// the second one.
+    Ellipse,
+    /// Draw a spline by its control points until it is finished.
+    Spline,
+    /// Draw a line that touches a curve, from a point or from another circle or arc.
+    Tangent,
 }
 
 impl Tool {
     /// Every tool, in the order of the toolbar.
-    pub const ALL: [Tool; 7] = [
+    pub const ALL: [Tool; 10] = [
         Tool::Select,
         Tool::Point,
         Tool::Line,
@@ -280,6 +287,9 @@ impl Tool {
         Tool::Rectangle,
         Tool::Circle,
         Tool::Arc,
+        Tool::Ellipse,
+        Tool::Spline,
+        Tool::Tangent,
     ];
 
     /// The words that name the tool.
@@ -292,6 +302,9 @@ impl Tool {
             Tool::Rectangle => Msg::ToolRectangle,
             Tool::Circle => Msg::ToolCircle,
             Tool::Arc => Msg::ToolArc,
+            Tool::Ellipse => Msg::ToolEllipse,
+            Tool::Spline => Msg::ToolSpline,
+            Tool::Tangent => Msg::ToolTangent,
         }
     }
 
@@ -305,6 +318,9 @@ impl Tool {
             Tool::Rectangle => Msg::HintRectangle,
             Tool::Circle => Msg::HintCircle,
             Tool::Arc => Msg::HintArc,
+            Tool::Ellipse => Msg::HintEllipse,
+            Tool::Spline => Msg::HintSpline,
+            Tool::Tangent => Msg::HintTangent,
         }
     }
 }
@@ -1453,8 +1469,11 @@ impl SketchEditor {
         self.picked = Picked::default();
     }
 
-    /// Enter, or a right click while drawing: ends a polyline.
+    /// Enter, or a right click while drawing: ends a polyline or a spline.
     pub fn finish(&mut self) {
+        if self.tool == Tool::Spline && !self.pending.is_empty() {
+            self.finish_spline(false);
+        }
         self.pending.clear();
         self.finish_chain();
     }
@@ -1523,6 +1542,9 @@ impl SketchEditor {
             Tool::Rectangle => self.place_rectangle(anchor),
             Tool::Circle => self.place_circle(anchor),
             Tool::Arc => self.place_arc(anchor),
+            Tool::Ellipse => self.place_ellipse(anchor),
+            Tool::Spline => self.place_control(anchor),
+            Tool::Tangent => self.place_tangent(anchor),
         }
     }
 
@@ -1765,6 +1787,145 @@ impl SketchEditor {
         if made.is_some() {
             self.pending.clear();
             self.drew(Tool::Arc);
+        }
+    }
+
+    fn place_ellipse(&mut self, anchor: Anchor) {
+        let Some(at) = self.anchor_position(&anchor) else {
+            return;
+        };
+        if self.pending.len() < 2 {
+            if let Some(first) = self.pending.first().and_then(|a| self.anchor_position(a)) {
+                if dist(first, at) < self.ui.min_segment {
+                    self.too_short();
+                    return;
+                }
+            }
+            self.pending.push(anchor);
+            return;
+        }
+        let (center, end) = (self.pending[0], self.pending[1]);
+        let (Some(c), Some(e)) = (self.anchor_position(&center), self.anchor_position(&end)) else {
+            return;
+        };
+        let minor = off_axis(c, e, at);
+        if minor < self.ui.min_segment {
+            self.too_short();
+            return;
+        }
+        let construction = self.construction_mode;
+        let name = Msg::ToolEllipse.tr(self.lang);
+        let made = self.edit(name, |s, _| {
+            let c = materialize(s, &center)?;
+            let e = materialize(s, &end)?;
+            let ellipse = s.add_ellipse(c, e, to_len(minor)?)?;
+            if construction {
+                s.set_construction(ellipse, true)?;
+            }
+            Ok(())
+        });
+        if made.is_some() {
+            self.pending.clear();
+            self.drew(Tool::Ellipse);
+        }
+    }
+
+    /// A control point of a spline; a click back on the first one, after three more, closes it.
+    fn place_control(&mut self, anchor: Anchor) {
+        let Some(at) = self.anchor_position(&anchor) else {
+            return;
+        };
+        let near = |a: &Anchor| {
+            self.anchor_position(a)
+                .is_some_and(|p| dist(p, at) < self.ui.min_segment)
+        };
+        if self.pending.len() >= 4 && self.pending.first().is_some_and(near) {
+            self.finish_spline(true);
+            return;
+        }
+        if self.pending.iter().any(near) {
+            self.too_short();
+            return;
+        }
+        self.pending.push(anchor);
+    }
+
+    fn finish_spline(&mut self, closed: bool) {
+        if self.pending.len() < 4 {
+            self.status = Status::Problem(Msg::SplineNeedsFour, Vec::new());
+            return;
+        }
+        let points = self.pending.clone();
+        let construction = self.construction_mode;
+        let name = Msg::ToolSpline.tr(self.lang);
+        let made = self.edit(name, |s, _| {
+            let mut ids = Vec::with_capacity(points.len() + 3);
+            for anchor in &points {
+                ids.push(materialize(s, anchor)?);
+            }
+            if closed {
+                ids.extend_from_within(..3);
+            }
+            for span in s.add_spline_chain(&ids)? {
+                if construction {
+                    s.set_construction(span, true)?;
+                }
+            }
+            Ok(())
+        });
+        self.pending.clear();
+        if made.is_some() {
+            self.drew(Tool::Spline);
+        }
+    }
+
+    /// The curve a click landed on, when a line can be tangent to it.
+    fn tangent_curve(&self, anchor: &Anchor) -> Option<(ElementId, bool)> {
+        let Anchor::New { on: Some(id), .. } = anchor else {
+            return None;
+        };
+        match self.kind_of(*id)? {
+            Kind::Circle | Kind::Arc => Some((*id, true)),
+            Kind::Ellipse => Some((*id, false)),
+            _ => None,
+        }
+    }
+
+    /// The first click is a point, or a circle or an arc; the second the curve to touch.
+    fn place_tangent(&mut self, anchor: Anchor) {
+        let Some(first) = self.pending.first().copied() else {
+            self.pending.push(anchor);
+            return;
+        };
+        let (Some((curve, circular)), Some(here), Some(there)) = (
+            self.tangent_curve(&anchor),
+            self.anchor_position(&anchor),
+            self.anchor_position(&first),
+        ) else {
+            self.status = Status::Problem(Msg::TangentNeedsCurve, Vec::new());
+            return;
+        };
+        let other = self
+            .tangent_curve(&first)
+            .filter(|(id, round)| *round && circular && *id != curve);
+        let construction = self.construction_mode;
+        let name = Msg::ToolTangent.tr(self.lang);
+        let made = self.edit(name, |s, _| {
+            let line = match other {
+                Some((id, _)) => s.add_common_tangent(id, there, curve, here)?,
+                None => {
+                    let start = materialize(s, &first)?;
+                    s.add_tangent_line(start, curve, here)?
+                }
+            };
+            if construction {
+                s.set_construction(line, true)?;
+            }
+            Ok(())
+        });
+        if made.is_some() {
+            self.pending.clear();
+            self.drew(Tool::Tangent);
         }
     }
 
@@ -3488,7 +3649,7 @@ impl SketchEditor {
             return;
         };
         match self.tool {
-            Tool::Line | Tool::Polyline => out.push(Prim::Segment {
+            Tool::Line | Tool::Polyline | Tool::Tangent => out.push(Prim::Segment {
                 a: first,
                 b: here,
                 stroke: Stroke::Preview,
@@ -3538,6 +3699,34 @@ impl SketchEditor {
                     }
                 }
             }
+            Tool::Ellipse => match self.pending.get(1).and_then(|a| self.anchor_position(a)) {
+                None => out.push(Prim::Segment {
+                    a: first,
+                    b: here,
+                    stroke: Stroke::Preview,
+                }),
+                Some(e) => {
+                    let c = self.view.to_mm(first);
+                    let minor = off_axis(c, e, cursor);
+                    out.push(Prim::Polyline {
+                        points: ellipse_points(c, e, minor, self.ui.arc_segments as usize)
+                            .into_iter()
+                            .map(|p| self.view.to_px(p))
+                            .collect(),
+                        stroke: Stroke::Preview,
+                    });
+                }
+            },
+            Tool::Spline => out.push(Prim::Polyline {
+                points: self
+                    .pending
+                    .iter()
+                    .filter_map(|a| self.anchor_position(a))
+                    .chain([cursor])
+                    .map(|p| self.view.to_px(p))
+                    .collect(),
+                stroke: Stroke::Preview,
+            }),
             Tool::Point | Tool::Select => {}
         }
     }
@@ -3552,6 +3741,15 @@ impl SketchEditor {
         self.preview_prims(&mut out);
         out
     }
+}
+
+/// The distance of `p` from the line through `c` and `e`: the second semi-axis of an ellipse.
+fn off_axis(c: Mm, e: Mm, p: Mm) -> f64 {
+    let length = dist(c, e);
+    if length <= 0.0 {
+        return 0.0;
+    }
+    ((e.0 - c.0) * (p.1 - c.1) - (e.1 - c.1) * (p.0 - c.0)).abs() / length
 }
 
 /// A segment moved sideways by `off` pixels (to the left of its direction).
@@ -3721,6 +3919,50 @@ mod tests {
             elements: list.iter().map(|n| ElementId(*n)).collect(),
             constraints: Vec::new(),
         };
+    }
+
+    #[test]
+    fn the_tools_of_the_ellipse_the_spline_and_the_tangent_draw_with_clicks() {
+        let mut e = SketchEditor::with_defaults(Lang::En);
+        e.set_canvas((800.0, 600.0));
+        let click = |e: &mut SketchEditor, x: f64, y: f64| {
+            let px = e.view.to_px((x, y));
+            e.place(px);
+        };
+        let count = |e: &SketchEditor, kind: Kind| {
+            e.sketch
+                .elements()
+                .iter()
+                .filter(|entry| e.kind_of(entry.id) == Some(kind))
+                .count()
+        };
+        e.set_tool(Tool::Ellipse);
+        for (x, y) in [(0.0, 0.0), (20.0, 0.0), (0.0, 10.0)] {
+            click(&mut e, x, y);
+        }
+        assert_eq!(count(&e, Kind::Ellipse), 1);
+        e.set_tool(Tool::Tangent);
+        click(&mut e, 40.0, 0.0);
+        click(&mut e, 0.0, 10.0);
+        assert_eq!(count(&e, Kind::Line), 1);
+        e.set_tool(Tool::Spline);
+        for (x, y) in [(-60.0, -40.0), (-50.0, -20.0), (-30.0, -20.0)] {
+            click(&mut e, x, y);
+        }
+        e.finish();
+        assert_eq!(count(&e, Kind::Spline), 0);
+        for (x, y) in [
+            (-60.0, -40.0),
+            (-50.0, -20.0),
+            (-30.0, -20.0),
+            (-20.0, -40.0),
+        ] {
+            click(&mut e, x, y);
+        }
+        // a click back on the first point closes the curve: four spans
+        click(&mut e, -60.0, -40.0);
+        assert_eq!(count(&e, Kind::Spline), 4);
+        assert!(!e.is_drawing());
     }
 
     #[test]

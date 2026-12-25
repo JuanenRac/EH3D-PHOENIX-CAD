@@ -2639,15 +2639,46 @@ mod tests {
                 id,
                 sketch: name,
                 height: mm(depth.unwrap()),
+                outlines: Vec::new(),
             },
             FeatureKind::Pocket => Operation::Pocket {
                 id,
                 sketch: name,
                 depth: depth.map(mm),
+                outlines: Vec::new(),
             },
         })
         .unwrap();
         e
+    }
+
+    #[test]
+    fn an_extrusion_of_one_outline_of_two_raises_only_that_one() {
+        let mut k = on_lid("two");
+        let small = k.add_rectangle((mm(0), mm(0)), (mm(10), mm(5))).unwrap();
+        let big = k.add_rectangle((mm(20), mm(0)), (mm(40), mm(10))).unwrap();
+        let mut e = enclosure(&[]);
+        e.set_sketches(vec![k], None);
+        let bare = crate::solid::enclosure_volume_nm3(&e).unwrap();
+        let id = ObjectId::from_parts(1_700_000_000_000, 40, 41).unwrap();
+        let step = |outlines| Operation::Extrude {
+            id,
+            sketch: "two".to_string(),
+            height: mm(2),
+            outlines,
+        };
+        // a point draws no outline, and the refused step leaves the box as it was
+        assert!(e.apply(step(vec![crate::sketch::ElementId(1)])).is_err());
+        assert!(e.features().is_empty());
+        for (line, area) in [(small.lines[2], 50.0), (big.lines[0], 200.0)] {
+            let undo = e.apply(step(vec![line])).unwrap();
+            let added = crate::solid::enclosure_volume_nm3(&e).unwrap() - bare;
+            assert!((added / 1.0e18 - area * 2.0).abs() < 1e-6, "{added}");
+            assert_flat_model(&e, 1);
+            // taking the step away and putting it back keeps the outlines
+            let redo = e.apply(undo).unwrap();
+            assert_eq!(redo, step(vec![line]));
+        }
     }
 
     fn on_lid(name: &str) -> Sketch {

@@ -31,7 +31,7 @@ use crate::fins::{FinContext, FinSet};
 use crate::mount::{lid_holes_of, Lid, Post};
 use crate::pattern::{PatternOp, Seed};
 use crate::profile::{Profile, ProfileLimits};
-use crate::sketch::Sketch;
+use crate::sketch::{ElementId, Sketch};
 use crate::swept::{SweptBody, SweptSpec};
 use crate::turned::{Turned, TurnedSpec};
 use crate::units::isqrt_u128;
@@ -539,6 +539,9 @@ pub enum Operation {
         sketch: String,
         /// How far it is raised.
         height: Length,
+        /// The outlines that are raised, each named by one of its lines, arcs or circles; every
+        /// outline of the sketch when none is named.
+        outlines: Vec<ElementId>,
     },
     /// Cuts the outline of a sketch into the face of its plane, inwards, down to `depth` or, when
     /// there is none, through the whole thickness of the face.
@@ -549,6 +552,8 @@ pub enum Operation {
         sketch: String,
         /// How deep it is cut; `None` goes through.
         depth: Option<Length>,
+        /// The outlines that are cut, as for an extrusion.
+        outlines: Vec<ElementId>,
     },
     /// Removes an extrusion or a pocket.
     RemoveFeature {
@@ -664,6 +669,8 @@ pub struct Feature {
     pub v0: Length,
     /// The outline.
     pub profile: Profile,
+    /// The elements that name the outlines taken from the sketch; empty when all of them are.
+    pub outlines: Vec<ElementId>,
     /// The height of an extrusion or the depth of a pocket; `None` for a pocket through the face.
     pub depth: Option<Length>,
 }
@@ -1094,6 +1101,7 @@ impl Enclosure {
         kind: FeatureKind,
         sketch: &str,
         depth: Option<Length>,
+        outlines: &[ElementId],
     ) -> Result<Feature, CadError> {
         let found = self
             .sketches
@@ -1107,7 +1115,8 @@ impl Enclosure {
             )));
         }
         let limits = self.limits.unwrap_or_else(ProfileLimits::shipped);
-        let profile = Profile::from_sketch(found, &limits)?;
+        let mut profile = Profile::from_sketch(found, &limits)?;
+        profile.keep_outlines(found, outlines, &limits)?;
         if let Some(d) = depth {
             if d.get() <= 0 {
                 return Err(feature_error("the height or depth is not positive"));
@@ -1120,6 +1129,7 @@ impl Enclosure {
             u0: plane.u0,
             v0: plane.v0,
             profile,
+            outlines: outlines.to_vec(),
             depth,
         };
         Self::check_feature(&self.params, &feature)?;
@@ -1618,19 +1628,30 @@ impl Enclosure {
                 let old = std::mem::replace(&mut self.lid, lid);
                 Ok(Operation::SetLid(old))
             }
-            Operation::Extrude { id, sketch, height } => {
+            Operation::Extrude {
+                id,
+                sketch,
+                height,
+                outlines,
+            } => {
                 if self.features.contains_key(&id) {
                     return Err(CadError::HoleId(id));
                 }
-                let feature = self.make_feature(FeatureKind::Extrude, &sketch, Some(height))?;
+                let feature =
+                    self.make_feature(FeatureKind::Extrude, &sketch, Some(height), &outlines)?;
                 self.features.insert(id, feature);
                 Ok(Operation::RemoveFeature { id })
             }
-            Operation::Pocket { id, sketch, depth } => {
+            Operation::Pocket {
+                id,
+                sketch,
+                depth,
+                outlines,
+            } => {
                 if self.features.contains_key(&id) {
                     return Err(CadError::HoleId(id));
                 }
-                let feature = self.make_feature(FeatureKind::Pocket, &sketch, depth)?;
+                let feature = self.make_feature(FeatureKind::Pocket, &sketch, depth, &outlines)?;
                 self.features.insert(id, feature);
                 Ok(Operation::RemoveFeature { id })
             }
@@ -1788,11 +1809,13 @@ impl Enclosure {
                         id,
                         sketch: feature.sketch,
                         height: feature.depth.unwrap_or(Length::ZERO),
+                        outlines: feature.outlines,
                     },
                     FeatureKind::Pocket => Operation::Pocket {
                         id,
                         sketch: feature.sketch,
                         depth: feature.depth,
+                        outlines: feature.outlines,
                     },
                 })
             }
@@ -2444,6 +2467,7 @@ mod feature_tests {
             id: id(n),
             sketch: "plate".into(),
             height: mm(height),
+            outlines: Vec::new(),
         }
     }
 
@@ -2480,6 +2504,7 @@ mod feature_tests {
             id: id(1),
             sketch: "plate".into(),
             depth: Some(mm(2)),
+            outlines: Vec::new(),
         })
         .unwrap();
         // 971.7256661176918 mm2 * 2 mm
@@ -2494,6 +2519,7 @@ mod feature_tests {
                 id: id(2),
                 sketch: "plate".into(),
                 depth: None,
+                outlines: Vec::new(),
             })
             .unwrap();
         // the lid is 3 mm thick: 971.7256661176918 * 3 = 2915.1769983530755 mm3
@@ -2517,6 +2543,7 @@ mod feature_tests {
             id: id(1),
             sketch: "plate".into(),
             depth: Some(mm(4)),
+            outlines: Vec::new(),
         };
         assert_eq!(code(e.apply(deep)), "PHOENIX-CAD-037");
         // no height
@@ -2526,6 +2553,7 @@ mod feature_tests {
             id: id(1),
             sketch: "nothing".into(),
             height: mm(5),
+            outlines: Vec::new(),
         };
         assert_eq!(code(e.apply(missing)), "PHOENIX-CAD-037");
         assert_eq!(e, before);
@@ -2540,6 +2568,7 @@ mod feature_tests {
             id: id(n),
             sketch: "plate".into(),
             depth: None,
+            outlines: Vec::new(),
         };
         assert_eq!(code(near.apply(pocket(1))), "PHOENIX-CAD-037");
         assert!(near.apply(extrude(2, 5)).is_ok());
@@ -2593,6 +2622,7 @@ mod feature_tests {
             id: id(1),
             sketch: "plate".into(),
             depth: Some(mm(3)),
+            outlines: Vec::new(),
         })
         .unwrap();
         // a thinner lid than the pocket is deep

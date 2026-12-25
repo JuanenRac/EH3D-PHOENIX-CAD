@@ -638,6 +638,7 @@ mod tests {
             id: id(1),
             sketch: "plate".into(),
             height: mmlen(10),
+            outlines: Vec::new(),
         })
         .unwrap();
         let lines = scene_of(&e, None, Highlight::Nothing, 16);
@@ -665,6 +666,7 @@ mod tests {
             id: id(2),
             sketch: "plate".into(),
             depth: None,
+            outlines: Vec::new(),
         })
         .unwrap();
         let lines = scene_of(&p, None, Highlight::Nothing, 16);
