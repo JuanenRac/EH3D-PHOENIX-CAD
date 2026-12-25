@@ -3223,15 +3223,33 @@ mod tests {
     }
 
     #[test]
-    fn a_round_profile_at_a_mitred_corner_is_the_faceted_solid() {
-        let mut corner = on_lid("way");
-        corner
-            .add_polyline(&[(mm(0), mm(0)), (mm(50), mm(0)), (mm(50), mm(40))], false)
-            .unwrap();
-        let e = with_swept(rings("shape", &[3]), corner);
-        let text = export_step(&e).unwrap();
-        assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 0);
-        assert_every_edge_once_each_way(&text);
+    fn a_round_profile_at_a_mitred_corner_has_cylinders_that_meet_in_ellipses() {
+        // a square corner, a sharp one, a turn to the right and a slanted way
+        for corners in [
+            [(0, 0), (50, 0), (50, 40)],
+            [(0, 0), (60, 0), (20, 30)],
+            [(0, 0), (50, 0), (50, -40)],
+            [(3, 1), (47, 18), (31, 55)],
+        ] {
+            let mut way = on_lid("way");
+            let points: Vec<_> = corners.iter().map(|&(x, y)| (mm(x), mm(y))).collect();
+            way.add_polyline(&points, false).unwrap();
+            let text = exact_swept(&with_swept(rings("shape", &[3]), way));
+            // two halves of the circle along each of the two straight pieces
+            assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 4, "{corners:?}");
+            assert_eq!(count(&text, "ELLIPSE"), 2, "{corners:?}");
+        }
+    }
+
+    #[test]
+    fn a_holed_profile_with_arcs_round_the_corners_of_a_closed_path_has_a_void() {
+        let mut way = on_lid("way");
+        way.add_rectangle((mm(0), mm(0)), (mm(60), mm(40))).unwrap();
+        let text = exact_swept(&with_swept(rings("shape", &[5, 3]), way));
+        assert!(text.contains("BREP_WITH_VOIDS('rail'"), "{text}");
+        assert_eq!(count(&text, "CYLINDRICAL_SURFACE"), 16);
+        // each half of each circle at each of the four corners
+        assert_eq!(count(&text, "ELLIPSE"), 16);
     }
 
     /// A rectangle with a rectangular hole in it, seen from the side.
@@ -3299,6 +3317,63 @@ mod tests {
                     cylinders,
                     "{axis:?} {degrees}"
                 );
+            }
+        }
+    }
+
+    /// A circle of 10 mm radius about a point of the axis cut into a profile: a half disc (a
+    /// part of a ball), a cap that ends on the axis, or a belt between two circles.
+    fn round_about_the_axis(kind: &str) -> Sketch {
+        let mut k = on_lid("round");
+        let centre = k.add_point(mm(20), mm(0)).unwrap();
+        let mut at = |x: i64, y: i64| k.add_point(mm(x), mm(y)).unwrap();
+        match kind {
+            "ball" => {
+                let (a, b) = (at(10, 0), at(30, 0));
+                k.add_line(a, b).unwrap();
+                k.add_arc(centre, b, a).unwrap();
+            }
+            "cap" => {
+                // from (26, 8) round to the axis
+                let (low, right, top) = (at(26, 0), at(30, 0), at(26, 8));
+                k.add_line(low, right).unwrap();
+                k.add_arc(centre, right, top).unwrap();
+                k.add_line(top, low).unwrap();
+            }
+            _ => {
+                // from (28, 6) to (12, 6) over the top, above the axis
+                let (left, right) = (at(12, 6), at(28, 6));
+                k.add_line(left, right).unwrap();
+                k.add_arc(centre, right, left).unwrap();
+            }
+        }
+        k
+    }
+
+    #[test]
+    fn a_sphere_swept_by_part_of_a_turn_is_read_back_with_its_volume() {
+        for kind in ["ball", "cap", "belt"] {
+            for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
+                for degrees in [45, 90, 180, 270, 350] {
+                    // the sketch is drawn with its axis as x, so turned about y it is another
+                    // body with no sphere
+                    if axis == crate::revolve::Axis::Y {
+                        continue;
+                    }
+                    let e = with_turned_by(round_about_the_axis(kind), axis, degrees);
+                    let text = export_step(&e).unwrap();
+                    assert_references_in_order(&text);
+                    assert_every_edge_once_each_way(&text);
+                    assert_eq!(count(&text, "SPHERICAL_SURFACE"), 1, "{kind} {degrees}");
+                    let read = read_back(&text);
+                    let body = read.iter().find(|b| b.0 == "spindle").expect("the body");
+                    let exact = e.turned().values().next().unwrap().volume_nm3().unwrap() as f64;
+                    let volume = body.1.volume_nm3();
+                    assert!(
+                        (volume - exact).abs() < 0.01 * exact,
+                        "{kind} {degrees}: read {volume}, exact {exact}"
+                    );
+                }
             }
         }
     }

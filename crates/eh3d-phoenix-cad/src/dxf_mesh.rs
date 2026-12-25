@@ -14,10 +14,16 @@
 //! gives one and says, as a warning with a name, every kind of entity it leaves out. It checks the
 //! pairs of the file as it goes, refuses a file with more triangles than it is given room for and
 //! never panics.
+//!
+//! The colour of a face is its true colour (group 420) or else its colour index (group 62); a face
+//! with neither, or with the index 256, has the colour of its layer in the table of layers. Only
+//! the indices 1 to 6 (red, yellow, green, cyan, blue, magenta) are turned into colours: 7 is black
+//! or white with the background and 0 is that of a block, so they give none, and the faces of any
+//! other index are counted in a warning and left without a colour.
 
 use std::collections::BTreeMap;
 
-use crate::interchange::{merge_by, Body};
+use crate::interchange::{merge_by, Body, Paint};
 use crate::mesh::{number, solid_name, Mesh};
 use crate::stlread::ReadWarning;
 
@@ -61,6 +67,57 @@ fn unit_of(code: i64) -> Option<f64> {
     })
 }
 
+/// The colour that groups say: a true colour (420) or else an index (62). `Err` for an index that
+/// is not turned into a colour.
+fn colour_of(truth: Option<i64>, index: Option<i64>) -> Result<Option<[u8; 3]>, i64> {
+    if let Some(v) = truth {
+        if (0..=0xFF_FFFF).contains(&v) {
+            return Ok(Some([(v >> 16) as u8, (v >> 8) as u8, v as u8]));
+        }
+    }
+    Ok(match index {
+        None | Some(0 | 7 | 256) => None,
+        Some(1) => Some([255, 0, 0]),
+        Some(2) => Some([255, 255, 0]),
+        Some(3) => Some([0, 255, 0]),
+        Some(4) => Some([0, 255, 255]),
+        Some(5) => Some([0, 0, 255]),
+        Some(6) => Some([255, 0, 255]),
+        Some(other) => return Err(other),
+    })
+}
+
+/// The colours of the layers of the table of layers, by name. A negative index is a layer that is
+/// switched off and has the colour of the index all the same.
+fn layer_colours<'a>(pairs: &[(i64, &'a str)]) -> BTreeMap<&'a str, Option<[u8; 3]>> {
+    let mut out = BTreeMap::new();
+    let mut at = 0;
+    while at < pairs.len() {
+        if pairs[at] != (0, "LAYER") {
+            at += 1;
+            continue;
+        }
+        let mut end = at + 1;
+        while end < pairs.len() && pairs[end].0 != 0 {
+            end += 1;
+        }
+        let (mut name, mut index, mut truth) = (None, None, None);
+        for &(code, value) in &pairs[at + 1..end] {
+            match code {
+                2 => name = Some(value),
+                62 => index = value.parse::<i64>().ok().map(i64::saturating_abs),
+                420 => truth = value.parse::<i64>().ok(),
+                _ => {}
+            }
+        }
+        if let Some(name) = name {
+            out.insert(name, colour_of(truth, index).unwrap_or(None));
+        }
+        at = end;
+    }
+    out
+}
+
 /// The solids of a text DXF file by layer, with the warnings; more than `max_triangles` triangles
 /// is refused.
 pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarning>), String> {
@@ -88,7 +145,10 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
             scale = unit_of(code).ok_or_else(|| format!("the drawing unit {code} is not known"))?;
         }
     }
+    let of_layer = layer_colours(&pairs);
     let mut layers: BTreeMap<String, Vec<[f64; 9]>> = BTreeMap::new();
+    let mut paint: BTreeMap<String, Vec<Option<[u8; 3]>>> = BTreeMap::new();
+    let mut unmapped = 0usize;
     let mut order: Vec<String> = Vec::new();
     let mut ignored: BTreeMap<String, usize> = BTreeMap::new();
     let mut in_entities = false;
@@ -115,9 +175,12 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
         }
         let mut layer = "0";
         let mut corner = [[None::<f64>; 3]; 4];
+        let (mut index, mut truth) = (None, None);
         for (code, value) in &pairs[at + 1..end] {
             match *code {
                 8 => layer = value,
+                62 => index = value.parse::<i64>().ok(),
+                420 => truth = value.parse::<i64>().ok(),
                 10..=13 | 20..=23 | 30..=33 => {
                     let axis = (*code / 10 - 1) as usize;
                     let k = (*code % 10) as usize;
@@ -161,6 +224,18 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
         if !layers.contains_key(layer) {
             order.push(layer.to_owned());
         }
+        let colour = if truth.is_none() && matches!(index, None | Some(256)) {
+            of_layer.get(layer).copied().flatten()
+        } else {
+            colour_of(truth, index).unwrap_or_else(|_| {
+                unmapped += 1;
+                None
+            })
+        };
+        paint
+            .entry(layer.to_owned())
+            .or_default()
+            .extend(std::iter::repeat_n(colour, faces.len()));
         layers.entry(layer.to_owned()).or_default().extend(faces);
         at = end;
     }
@@ -171,11 +246,19 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
     for (kind, n) in ignored {
         warnings.push(ReadWarning::Ignored(format!("{n} entities {kind}")));
     }
+    if unmapped > 0 {
+        warnings.push(ReadWarning::Ignored(format!(
+            "colour index of {unmapped} 3DFACE"
+        )));
+    }
     let bodies = order
         .into_iter()
         .map(|layer| {
             let triangles = layers.remove(&layer).unwrap_or_default();
-            Body::new(layer, merge_by(&triangles))
+            let colours = paint.remove(&layer).unwrap_or_default();
+            let mut body = Body::new(layer, merge_by(&triangles));
+            body.paint = Paint::new(None, colours);
+            body
         })
         .collect();
     Ok((bodies, warnings))
@@ -236,6 +319,38 @@ mod tests {
                 ReadWarning::Ignored("1 entities LINE".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn the_colours_of_faces_and_of_their_layers_are_read() {
+        let face = |layer: &str, groups: &str| {
+            format!("0\n3DFACE\n8\n{layer}\n{groups}10\n0\n20\n0\n30\n0\n11\n1\n21\n0\n31\n0\n12\n0\n22\n1\n32\n0\n")
+        };
+        let text = [
+            "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n",
+            "0\nLAYER\n2\nRED\n62\n-1\n0\nLAYER\n2\nTRUE\n62\n2\n420\n66051\n",
+            "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+            &face("RED", ""),
+            &face("RED", "62\n256\n"),
+            &face("RED", "62\n5\n"),
+            &face("TRUE", ""),
+            &face("TRUE", "420\n16711680\n62\n3\n"),
+            &face("TRUE", "62\n7\n"),
+            &face("TRUE", "62\n30\n"),
+            "0\nENDSEC\n0\nEOF\n",
+        ]
+        .concat();
+        let (bodies, warnings) = read(&text, 100).unwrap();
+        let of = |k: usize| crate::interchange::triangle_colours(&bodies[k]).unwrap();
+        let red = Some([255, 0, 0]);
+        assert_eq!(of(0), [red, red, Some([0, 0, 255])]);
+        assert_eq!(of(1), [Some([1, 2, 3]), red, None, None]);
+        assert_eq!(
+            warnings,
+            vec![ReadWarning::Ignored("colour index of 1 3DFACE".to_owned())]
+        );
+        let (plain, _) = read(&write(&[("t", &tetra(0.0))]), 100).unwrap();
+        assert!(crate::interchange::triangle_colours(&plain[0]).is_none());
     }
 
     #[test]

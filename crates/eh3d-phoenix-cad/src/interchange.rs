@@ -855,10 +855,18 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
         "stl" => {
             let file = crate::stlread::read(bytes, limits.max_triangles)?;
             warnings = file.warnings;
-            file.solids
+            let mut bodies: Vec<Body> = file
+                .solids
                 .iter()
                 .map(|(n, t)| Body::new(n.clone(), mesh_from_triangles(t)))
-                .collect()
+                .collect();
+            // only a binary file has colours, and it holds one solid
+            if let Some(body) = bodies.first_mut() {
+                if !file.colours.is_empty() {
+                    body.paint = Paint::new(file.colour, file.colours);
+                }
+            }
+            bodies
         }
         "obj" => read_obj(&text(bytes)?)?,
         "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,

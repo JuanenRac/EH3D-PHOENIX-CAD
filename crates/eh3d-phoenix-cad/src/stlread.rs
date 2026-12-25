@@ -13,6 +13,13 @@
 //! triangles of a binary file that ends too soon. Everything it did not take as it was is told in a
 //! warning that has a name, so that nothing is lost in silence. It refuses a file with more
 //! triangles than it is given room for before it reserves any memory, and it never panics.
+//!
+//! A binary file may give a colour to a triangle in its two attribute bytes, in one of two ways
+//! that other programs use. With `COLOR=` and four bytes (red, green, blue, alpha) in the header,
+//! a triangle whose highest bit is clear has its own colour (red in the low five bits, then green,
+//! then blue) and any other has that of the header. Without it, a triangle whose highest bit is set
+//! has a colour (blue in the low five bits, then green, then red) and any other has none. A text
+//! file has no colours.
 
 /// What was not as it should be in a file that was read all the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +63,11 @@ impl ReadWarning {
 pub struct StlFile {
     /// The solids in the order of the file; a binary file holds one, called `solid`.
     pub solids: Vec<(String, Vec<[f64; 9]>)>,
+    /// The colour of each triangle of the one solid of a binary file, in its order; empty for a
+    /// text file.
+    pub colours: Vec<Option<[u8; 3]>>,
+    /// The colour that the header of a binary file gives the whole solid.
+    pub colour: Option<[u8; 3]>,
     /// What was not as it should be.
     pub warnings: Vec<ReadWarning>,
 }
@@ -129,7 +141,9 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<StlFile, String> {
             bytes[at + 3],
         ]))
     };
+    let header = header_colour(&bytes[..80]);
     let mut triangles = Vec::with_capacity(used);
+    let mut colours = Vec::with_capacity(used);
     let mut dropped = 0;
     for i in 0..used {
         let base = 84 + 50 * i + 12;
@@ -143,6 +157,9 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<StlFile, String> {
             return Err(format!("triangle {} is too far from the origin", i + 1));
         } else {
             triangles.push(t);
+            let at = 84 + 50 * i + 48;
+            let word = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+            colours.push(triangle_colour(word, header.is_some()));
         }
     }
     if dropped > 0 {
@@ -150,7 +167,34 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<StlFile, String> {
     }
     Ok(StlFile {
         solids: vec![("solid".to_owned(), triangles)],
+        colours,
+        colour: header,
         warnings,
+    })
+}
+
+/// The colour after the word `COLOR=` in the header of a binary file.
+fn header_colour(header: &[u8]) -> Option<[u8; 3]> {
+    let at = header.windows(6).position(|w| w == b"COLOR=")? + 6;
+    header.get(at..at + 4).map(|c| [c[0], c[1], c[2]])
+}
+
+/// The colour in the attribute bytes of a triangle; `of_header` says whether the header has the
+/// word `COLOR=`, which changes how the bytes are written.
+fn triangle_colour(word: u16, of_header: bool) -> Option<[u8; 3]> {
+    let marked = word & 0x8000 != 0;
+    if marked == of_header {
+        return None;
+    }
+    // five bits to eight, so that all ones is 255
+    let part = |shift: u16| {
+        let v = ((word >> shift) & 31) as u8;
+        (v << 3) | (v >> 2)
+    };
+    Some(if of_header {
+        [part(0), part(5), part(10)]
+    } else {
+        [part(10), part(5), part(0)]
     })
 }
 
@@ -257,7 +301,12 @@ fn read_text(
     if dropped > 0 {
         warnings.push(ReadWarning::NonFinite(dropped));
     }
-    Ok(StlFile { solids, warnings })
+    Ok(StlFile {
+        solids,
+        colours: Vec::new(),
+        colour: None,
+        warnings,
+    })
 }
 
 #[cfg(test)]
@@ -354,6 +403,46 @@ mod tests {
         let file = read(text.as_bytes(), 100).unwrap();
         assert_eq!(file.solids[0].1.len(), 3);
         assert_eq!(file.warnings, vec![ReadWarning::NonFinite(1)]);
+    }
+
+    #[test]
+    fn the_attribute_bytes_give_colours_in_both_ways() {
+        let m = tetra();
+        let mut bin = stl_binary(&[("t", &m)]);
+        let paint = |bin: &mut Vec<u8>, k: usize, word: u16| {
+            bin[84 + 50 * k + 48..84 + 50 * k + 50].copy_from_slice(&word.to_le_bytes());
+        };
+        assert_eq!(read(&bin, 10).unwrap().colours, vec![None; 4]);
+        // marked by the highest bit: red high, blue low
+        paint(&mut bin, 0, 0x8000 | (31 << 10));
+        paint(&mut bin, 1, 0x8000 | 31);
+        paint(&mut bin, 2, 31 << 5);
+        let file = read(&bin, 10).unwrap();
+        assert_eq!(file.colour, None);
+        assert_eq!(
+            file.colours,
+            vec![Some([255, 0, 0]), Some([0, 0, 255]), None, None]
+        );
+        // with COLOR= in the header the bit and the order are the other way round
+        bin[..10].copy_from_slice(b"COLOR=\x0a\x14\x1e\xff");
+        paint(&mut bin, 0, 31);
+        let file = read(&bin, 10).unwrap();
+        assert_eq!(file.colour, Some([10, 20, 30]));
+        assert_eq!(file.colours[0], Some([255, 0, 0]));
+        assert_eq!(file.colours[1], None);
+        assert_eq!(file.colours[2], Some([0, 255, 0]));
+    }
+
+    #[test]
+    fn a_coloured_binary_file_is_painted_when_read_as_solids() {
+        let mut bin = stl_binary(&[("t", &tetra())]);
+        bin[84 + 48..84 + 50].copy_from_slice(&(0x8000u16 | (31 << 5)).to_le_bytes());
+        let body = crate::interchange::read_file_bytes("c.stl", &bin)
+            .unwrap()
+            .remove(0);
+        let colours = crate::interchange::triangle_colours(&body).unwrap();
+        assert_eq!(colours[0], Some([0, 255, 0]));
+        assert!(colours[1..].iter().all(Option::is_none));
     }
 
     #[test]

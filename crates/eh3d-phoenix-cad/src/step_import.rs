@@ -1138,6 +1138,23 @@ fn add_sphere_face(
             return whole_ball(r, b, &frame, radius, start, sense, side);
         }
     }
+    // one bound of two meridians and up to two parallels: the patch that a part of a turn sweeps
+    if let [bound] = bounds {
+        let be = r.typed(*bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
+        let l = Reader::reference(&be.args, 1, *bound, &be.name)?;
+        let forward = Reader::flag(&be.args, 2);
+        if let Some(patch) = meridian_patch(r, b, &frame, radius, l, forward == sense)? {
+            let triangles =
+                step_curved::sphere_patch(&frame, radius, &patch, r.segments, &mut |p| {
+                    b.vertex(p)
+                })?;
+            for [one, two, three] in triangles {
+                let (two, three) = if sense { (two, three) } else { (three, two) };
+                b.triangle(one, two, three).map_err(|e| e.to_string())?;
+            }
+            return Ok(());
+        }
+    }
     let mut rings: Vec<Vec<P3>> = Vec::with_capacity(bounds.len());
     for &bound in bounds {
         let be = r.typed(bound, &["FACE_OUTER_BOUND", "FACE_BOUND"])?;
@@ -1203,6 +1220,113 @@ fn add_sphere_face(
         b.triangle(one, two, three).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The sides of the loop of a face on a sphere that is a patch between two meridians: two arcs
+/// from pole to pole (or from parallel to parallel) on two different meridians and the arcs of the
+/// parallels between them, each edge walked once. `as_listed` says whether walking the edges as the
+/// loop lists them goes counter-clockwise seen from outside, which is the way that tells which
+/// meridian starts the angle: the one walked downwards. `None` for any other loop.
+fn meridian_patch(
+    r: &Reader<'_>,
+    b: &mut Builder,
+    frame: &Frame,
+    radius: f64,
+    l: usize,
+    as_listed: bool,
+) -> Result<Option<step_curved::Patch>, String> {
+    let Ok(edges) = r.loop_edges(l) else {
+        return Ok(None);
+    };
+    if edges.len() < 2 || edges.len() > 4 || walked_edges(r, &[l]).values().any(|&n| n.abs() != 1) {
+        return Ok(None);
+    }
+    let mut meridians: Vec<(Vec<P3>, bool)> = Vec::new();
+    let mut parallels: Vec<Vec<P3>> = Vec::new();
+    for &(edge, forward) in &edges {
+        let mut points = r.edge_points(edge)?;
+        if forward != as_listed {
+            points.reverse();
+        }
+        let (mut level, mut meridian) = (true, true);
+        let mut angle: Option<f64> = None;
+        let height = points.first().map_or(0.0, |&p| frame.coordinates(p).2);
+        for &p in &points {
+            let (at, radial, up) = frame.coordinates(p);
+            if (radial.hypot(up) - radius).abs() > ON_NM {
+                return Ok(None);
+            }
+            level &= (up - height).abs() <= ON_NM;
+            if radial <= ON_NM {
+                continue;
+            }
+            let first = *angle.get_or_insert(at);
+            let apart = (at - first).rem_euclid(TAU);
+            meridian &= apart.min(TAU - apart) * radial <= ON_NM;
+        }
+        match (level, meridian && angle.is_some()) {
+            (true, false) => parallels.push(points),
+            (false, true) => {
+                let rises = points
+                    .first()
+                    .zip(points.last())
+                    .map(|(&a, &z)| frame.coordinates(z).2 - frame.coordinates(a).2);
+                match rises {
+                    Some(d) if d > ON_NM => meridians.push((points, true)),
+                    Some(d) if d < -ON_NM => {
+                        points.reverse();
+                        meridians.push((points, false));
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        }
+    }
+    let [one, two] = meridians.as_slice() else {
+        return Ok(None);
+    };
+    if one.1 == two.1 {
+        return Ok(None);
+    }
+    // the edges meet end to end and close
+    r.loop_points(l)?;
+    let (last, first) = if one.1 {
+        (&one.0, &two.0)
+    } else {
+        (&two.0, &one.0)
+    };
+    let mut corners = |points: &[P3]| -> Vec<Corner> {
+        points
+            .iter()
+            .map(|&p| {
+                let (angle, radial, height) = frame.coordinates(p);
+                Corner {
+                    id: b.vertex(p),
+                    angle: (radial > ON_NM).then_some(angle),
+                    height,
+                }
+            })
+            .collect()
+    };
+    let (first, last) = (corners(first), corners(last));
+    let low = first.first().map_or(0.0, |c| c.height);
+    let (mut bottom, mut top) = (Vec::new(), Vec::new());
+    for points in &parallels {
+        let side = corners(points);
+        let height = side.first().map_or(0.0, |c| c.height);
+        if (height - low).abs() <= ON_NM && bottom.is_empty() {
+            bottom = side;
+        } else {
+            top.extend(side);
+        }
+    }
+    Ok(Some(step_curved::Patch {
+        first,
+        last,
+        bottom,
+        top,
+    }))
 }
 
 /// How many more times each edge of a face is walked the way it runs than against it, over all
