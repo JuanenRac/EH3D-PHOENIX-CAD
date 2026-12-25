@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use eh3d_container::{sha256_hex, to_canonical_file_bytes, AtomicOptions, ContainerError, PkgCode};
+use eh3d_container::{to_canonical_file_bytes, AtomicOptions, ContainerError, PkgCode};
 use eh3d_project::appbranch::{self, Conversion};
 use eh3d_project::meta::{
     ConversionReport, Counted, DocIndex, DocKind, Document as DocEntry, LocalText, Metadata,
@@ -395,10 +395,9 @@ pub fn write_branch(
     Ok(())
 }
 
-/// Makes the project file of the suite when it does not exist. Its identifier comes from the
-/// first bytes it is given and its name from the file name, so the same input makes the same
-/// file.
-pub fn ensure_project(path: &Path, seed: &[u8], settings: &SaveSettings) -> Result<(), CadError> {
+/// Makes the project file of the suite when it does not exist. Its identifier is a new UUID of
+/// version 7 and its name comes from the file name.
+pub fn ensure_project(path: &Path, settings: &SaveSettings) -> Result<(), CadError> {
     if path.exists() {
         return Ok(());
     }
@@ -406,9 +405,8 @@ pub fn ensure_project(path: &Path, seed: &[u8], settings: &SaveSettings) -> Resu
         .file_stem()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let digest = sha256_hex(seed);
     let new = NewProject {
-        id: format!("cad-{}", digest.get(..32).unwrap_or(&digest)),
+        id: appbranch::new_project_id().map_err(|e| CadError::Io(e.to_string()))?,
         name: if name.trim().is_empty() {
             "project".to_owned()
         } else {
@@ -487,7 +485,7 @@ pub fn save_cad_project(
     document: &[u8],
     settings: &SaveSettings,
 ) -> Result<(), CadError> {
-    ensure_project(path, document, settings)?;
+    ensure_project(path, settings)?;
     let changes = BTreeMap::from([(PROJECT_ENTRY.to_owned(), Some(document.to_vec()))]);
     write_branch(path, BRANCH, changes, None, settings)
 }
@@ -745,7 +743,7 @@ pub fn keep_origin(
     count: &ImportCount,
     settings: &SaveSettings,
 ) -> Result<ConversionReport, CadError> {
-    ensure_project(path, bytes, settings)?;
+    ensure_project(path, settings)?;
     let mut project = open_project(path)?;
     usable(&project, BRANCH)?;
     let mut changes: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
@@ -827,7 +825,7 @@ pub(crate) mod tests {
 
     /// Writes a branch of another program, as that program would.
     pub(crate) fn other_branch(path: &Path, id: &str, name: &str, bytes: &[u8]) {
-        ensure_project(path, b"seed", &SaveSettings::default()).unwrap();
+        ensure_project(path, &SaveSettings::default()).unwrap();
         let project = open_project(path).unwrap();
         let update = BranchUpdate::new(id, "1.0", "0.1.0").with_entry(name, bytes);
         project
@@ -882,18 +880,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_same_content_makes_the_same_file() {
-        let dir = Scratch::new("same");
-        let (a, b) = (dir.path("a"), dir.path("b"));
-        fs::create_dir_all(&a).unwrap();
-        fs::create_dir_all(&b).unwrap();
-        for folder in [&a, &b] {
-            save_cad_project(&folder.join("p.eh3d"), b"text", &SaveSettings::default()).unwrap();
+    fn a_new_project_gets_a_uuid_of_version_7_and_keeps_it() {
+        let dir = Scratch::new("uuid");
+        let (a, b) = (dir.path("a.eh3d"), dir.path("b.eh3d"));
+        for file in [&a, &b] {
+            save_cad_project(file, b"text", &SaveSettings::default()).unwrap();
         }
-        assert_eq!(
-            fs::read(a.join("p.eh3d")).unwrap(),
-            fs::read(b.join("p.eh3d")).unwrap()
-        );
+        let id_of = |file: &Path| open_project(file).unwrap().record().id.clone();
+        let id = id_of(&a);
+        let text: Vec<char> = id.chars().collect();
+        assert_eq!(text.len(), 36, "{id}");
+        for (at, c) in text.iter().enumerate() {
+            if [8, 13, 18, 23].contains(&at) {
+                assert_eq!(*c, '-', "{id}");
+            } else {
+                assert!(matches!(c, '0'..='9' | 'a'..='f'), "{id}");
+            }
+        }
+        assert_eq!(text[14], '7', "{id}");
+        assert!(matches!(text[19], '8' | '9' | 'a' | 'b'), "{id}");
+        assert_ne!(id, id_of(&b));
+        save_cad_project(&a, b"other", &SaveSettings::default()).unwrap();
+        assert_eq!(id_of(&a), id);
     }
 
     #[test]
