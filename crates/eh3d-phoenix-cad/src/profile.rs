@@ -23,8 +23,89 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::sketch::settings::SketchSettings;
-use crate::sketch::{Element, Sketch};
+use crate::sketch::{Element, ElementId, Sketch};
 use crate::CadError;
+
+impl Outline {
+    /// Whether an element of the sketch is one of the lines, arcs or circles of this outline.
+    fn draws(&self, sketch: &Sketch, id: ElementId, join: i64) -> bool {
+        let at = |id: ElementId| match sketch.element(id) {
+            Some(Element::Point { x, y }) => Some((x.get(), y.get())),
+            _ => None,
+        };
+        let near =
+            |a: Pt, b: Pt| a.0.abs_diff(b.0) <= join as u64 && a.1.abs_diff(b.1) <= join as u64;
+        if sketch
+            .elements()
+            .iter()
+            .any(|e| e.id == id && e.construction)
+        {
+            return false;
+        }
+        match sketch.element(id) {
+            Some(Element::Circle { center, radius }) => self
+                .circle
+                .is_some_and(|(c, r)| at(*center) == Some(c) && r == radius.get()),
+            Some(Element::Line { a, b }) => {
+                let (Some(a), Some(b)) = (at(*a), at(*b)) else {
+                    return false;
+                };
+                self.pieces.iter().any(|piece| match *piece {
+                    Piece::Line { from, to } => {
+                        (near(from, a) && near(to, b)) || (near(from, b) && near(to, a))
+                    }
+                    Piece::Arc { .. } => false,
+                })
+            }
+            Some(Element::Arc { center, start, .. }) => {
+                let (Some(c), Some(s)) = (at(*center), at(*start)) else {
+                    return false;
+                };
+                self.pieces.iter().any(|piece| match *piece {
+                    Piece::Arc {
+                        center, from, to, ..
+                    } => near(center, c) && (near(from, s) || near(to, s)),
+                    Piece::Line { .. } => false,
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Profile {
+    /// Keeps only the regions whose outer outline has one of these lines, arcs or circles of the
+    /// sketch, each with its holes; with none named every region stays. An element that draws no
+    /// outer outline is refused. The names are those of the sketch, so they keep their meaning
+    /// when the drawing is moved or other outlines are added.
+    pub fn keep_outlines(
+        &mut self,
+        sketch: &Sketch,
+        ids: &[ElementId],
+        limits: &ProfileLimits,
+    ) -> Result<(), CadError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut wanted = vec![false; self.regions.len()];
+        for id in ids {
+            let found = self
+                .regions
+                .iter()
+                .position(|r| r.outer.draws(sketch, *id, limits.join_nm))
+                .ok_or_else(|| {
+                    bad(format!(
+                        "{id} draws no outer outline of the sketch {}",
+                        sketch.name()
+                    ))
+                })?;
+            wanted[found] = true;
+        }
+        let mut keep = wanted.into_iter();
+        self.regions.retain(|_| keep.next().unwrap_or(false));
+        Ok(())
+    }
+}
 
 /// A point of the sketch in nanometres.
 pub type Pt = (i64, i64);

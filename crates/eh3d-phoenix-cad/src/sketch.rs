@@ -49,6 +49,7 @@ pub mod file;
 mod ops;
 pub mod settings;
 pub mod solver;
+mod tools;
 
 /// The identifier of an element of a sketch (`e1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

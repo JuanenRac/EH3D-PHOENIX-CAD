@@ -1329,6 +1329,7 @@ mod tests {
             id: id(1),
             sketch: "plate".into(),
             height: mm(5),
+            outlines: Vec::new(),
         })
         .unwrap();
         let err = bodies(&e, &settings()).unwrap_err();
@@ -1464,6 +1465,7 @@ mod tests {
             id: id(1),
             sketch: "plate".into(),
             height: mm(5),
+            outlines: Vec::new(),
         });
         let body = &bodies(&e, &settings()).unwrap()[0];
         body.mesh.check_closed().unwrap();
@@ -1482,6 +1484,7 @@ mod tests {
             id: id(1),
             sketch: "plate".into(),
             depth: Some(mm(1)),
+            outlines: Vec::new(),
         });
         let body = &bodies(&shallow, &settings()).unwrap()[0];
         body.mesh.check_closed().unwrap();
@@ -1491,6 +1494,7 @@ mod tests {
             id: id(1),
             sketch: "plate".into(),
             depth: None,
+            outlines: Vec::new(),
         });
         let body = &bodies(&through, &settings()).unwrap()[0];
         body.mesh.check_closed().unwrap();

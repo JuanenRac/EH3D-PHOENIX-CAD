@@ -4314,6 +4314,9 @@ fn tool_icon(tool: Tool) -> Icon {
         Tool::Rectangle => Icon::Rectangle,
         Tool::Circle => Icon::Circle,
         Tool::Arc => Icon::Arc,
+        Tool::Ellipse => Icon::Circle,
+        Tool::Spline => Icon::Arc,
+        Tool::Tangent => Icon::Tangent,
     }
 }
 

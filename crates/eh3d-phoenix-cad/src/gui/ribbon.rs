@@ -755,8 +755,13 @@ impl App {
                     |ui| {
                         small(ui, &mut picked, Tool::Polyline, now == Tool::Polyline);
                         small(ui, &mut picked, Tool::Arc, now == Tool::Arc);
+                        small(ui, &mut picked, Tool::Ellipse, now == Tool::Ellipse);
                     },
-                    |ui| small(ui, &mut below, Tool::Point, now == Tool::Point),
+                    |ui| {
+                        small(ui, &mut below, Tool::Point, now == Tool::Point);
+                        small(ui, &mut below, Tool::Spline, now == Tool::Spline);
+                        small(ui, &mut below, Tool::Tangent, now == Tool::Tangent);
+                    },
                 );
                 if let Some(tool) = picked.or(below) {
                     self.sketch.set_tool(tool);

@@ -42,7 +42,7 @@ use crate::history::History;
 use crate::lang::{fill, Lang, Msg};
 use crate::mass::mass_micrograms;
 use crate::measure::{self, Geometry, Label, Measurement, Quantity, Reference};
-use crate::mechanical::{Mechanical, MECHANICAL_DOMAIN};
+use crate::mechanical::{element_of, Mechanical, MECHANICAL_DOMAIN};
 use crate::messages;
 use crate::mount::{Lid, Post};
 use crate::parametric::{ParamModel, Parameter};
@@ -56,7 +56,7 @@ use crate::scene::{
 };
 use crate::sketch::file as sketch_file;
 use crate::sketch::settings::SketchSettings;
-use crate::sketch::{check_sketch_name, Sketch};
+use crate::sketch::{check_sketch_name, ElementId, Sketch};
 use crate::store;
 use crate::swept::SweptSpec;
 use crate::turned::TurnedSpec;
@@ -245,6 +245,8 @@ pub enum Key {
     Height,
     /// The depth of a pocket, or that it goes through.
     PocketDepth,
+    /// The outlines of a sketch that an extrusion or a pocket takes.
+    Outlines,
     /// How a pattern is laid out: along a line or round a centre.
     PatternLayout,
     /// How many positions a pattern has.
@@ -1282,11 +1284,28 @@ impl Window {
                     writable,
                 ),
             ],
-            (Selection::Feature(_), Some(Operation::Extrude { sketch, height, .. })) => vec![
+            (
+                Selection::Feature(_),
+                Some(Operation::Extrude {
+                    sketch,
+                    height,
+                    outlines,
+                    ..
+                }),
+            ) => vec![
                 self.sketch_field(sketch, writable),
                 self.length_field(Key::Height, Msg::FieldHeight, *height, writable),
+                self.outlines_field(outlines, writable),
             ],
-            (Selection::Feature(_), Some(Operation::Pocket { sketch, depth, .. })) => vec![
+            (
+                Selection::Feature(_),
+                Some(Operation::Pocket {
+                    sketch,
+                    depth,
+                    outlines,
+                    ..
+                }),
+            ) => vec![
                 self.sketch_field(sketch, writable),
                 match depth {
                     Some(d) => {
@@ -1301,6 +1320,7 @@ impl Window {
                         editable: writable,
                     },
                 },
+                self.outlines_field(outlines, writable),
             ],
             (Selection::Pattern(_), Some(Operation::AddPattern { pattern, .. })) => {
                 self.pattern_fields(pattern, writable)
@@ -2915,7 +2935,12 @@ impl Window {
             Operation::SetLid(Some(lid)) => {
                 Ok(Operation::SetLid(Some(self.edited_lid(lid, key, text)?)))
             }
-            Operation::Extrude { id, sketch, height } => Ok(Operation::Extrude {
+            Operation::Extrude {
+                id,
+                sketch,
+                height,
+                outlines,
+            } => Ok(Operation::Extrude {
                 id: *id,
                 sketch: self.edited_sketch(sketch, key, text)?,
                 height: if key == Key::Height {
@@ -2923,8 +2948,14 @@ impl Window {
                 } else {
                     *height
                 },
+                outlines: self.edited_outlines(outlines, key, text)?,
             }),
-            Operation::Pocket { id, sketch, depth } => Ok(Operation::Pocket {
+            Operation::Pocket {
+                id,
+                sketch,
+                depth,
+                outlines,
+            } => Ok(Operation::Pocket {
                 id: *id,
                 sketch: self.edited_sketch(sketch, key, text)?,
                 depth: if key == Key::PocketDepth {
@@ -2932,9 +2963,52 @@ impl Window {
                 } else {
                     *depth
                 },
+                outlines: self.edited_outlines(outlines, key, text)?,
             }),
             _ => Err(refusal()),
         }
+    }
+
+    /// The outlines of an extrusion or a pocket as text: the elements that name them, or the
+    /// word for all of them.
+    fn outlines_field(&self, outlines: &[ElementId], writable: bool) -> Field {
+        let names: Vec<String> = outlines.iter().map(ElementId::to_string).collect();
+        Field {
+            key: Key::Outlines,
+            label: Msg::FieldOutlines,
+            text: if names.is_empty() {
+                Msg::AllOutlines.tr(self.lang).to_string()
+            } else {
+                names.join(", ")
+            },
+            note: String::new(),
+            input: Input::Text,
+            editable: writable,
+        }
+    }
+
+    /// The outlines after an edit: empty text or the word for all takes every outline.
+    fn edited_outlines(
+        &self,
+        now: &[ElementId],
+        key: Key,
+        text: &str,
+    ) -> Result<Vec<ElementId>, CadError> {
+        if key != Key::Outlines {
+            return Ok(now.to_vec());
+        }
+        let text = text.trim();
+        if text.is_empty() || text == Msg::AllOutlines.tr(self.lang) {
+            return Ok(Vec::new());
+        }
+        let mut out = text
+            .split([',', ' '])
+            .filter(|w| !w.is_empty())
+            .map(|w| element_of(w).ok_or_else(|| CadError::UnknownName(w.to_string())))
+            .collect::<Result<Vec<_>, _>>()?;
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
     }
 
     /// A pattern after an edit of the field `key`: a field of the seed, or of the layout.
@@ -3063,7 +3137,7 @@ impl Window {
                 check_sketch_name(name)?;
                 Ok(name.to_string())
             }
-            Key::Height | Key::PocketDepth => Ok(sketch.to_string()),
+            Key::Height | Key::PocketDepth | Key::Outlines => Ok(sketch.to_string()),
             _ => Err(refusal()),
         }
     }
@@ -3713,13 +3787,19 @@ impl Window {
                             id,
                             sketch,
                             height: d.extrude_height,
+                            outlines: Vec::new(),
                         },
                         fill(Msg::NameExtrude.tr(self.lang), &[&n]),
                     ))
                 } else {
                     let depth = (d.pocket_depth.get() > 0).then_some(d.pocket_depth);
                     Ok((
-                        Operation::Pocket { id, sketch, depth },
+                        Operation::Pocket {
+                            id,
+                            sketch,
+                            depth,
+                            outlines: Vec::new(),
+                        },
                         fill(Msg::NamePocket.tr(self.lang), &[&n]),
                     ))
                 }
@@ -6319,7 +6399,7 @@ mod tests {
         assert_eq!(features.items.len(), 1);
         assert_eq!(features.items[0].label, "Extrusion 1");
         let keys: Vec<Key> = w.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, [Key::Sketch, Key::Height]);
+        assert_eq!(keys, [Key::Sketch, Key::Height, Key::Outlines]);
         // the box and 5 mm of the plate: 52 960 + 5 * (1000 - 9 pi) mm3
         assert!(close(w.info.material_nm3, material(5.0 * area_mm2())));
         set(&mut w, Key::Height, "10 mm");
