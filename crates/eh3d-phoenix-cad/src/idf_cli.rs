@@ -143,28 +143,26 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
         ],
     );
     out.push('\n');
-    let left = [
-        got.holes_left_out,
-        got.cutouts,
-        got.unplaced,
-        got.without_shape,
-    ];
+    let left = [got.holes_left_out, got.unplaced, got.without_shape];
     if left.iter().any(|n| *n > 0) {
         let left = left.map(|n| n.to_string());
         out.push_str(&fill(
             Msg::IdfLeftOut.tr(a.lang),
-            &[&left[0], &left[1], &left[2], &left[3]],
+            &[&left[0], &left[1], &left[2]],
         ));
         out.push('\n');
     }
-    if got.cutouts + got.keepouts + got.other_outlines + got.unreadable > 0 {
+    if got.cutouts + got.keepouts > 0 {
+        out.push_str(&fill(
+            Msg::IdfShapes.tr(a.lang),
+            &[&got.cutouts.to_string(), &got.keepouts.to_string()],
+        ));
+        out.push('\n');
+    }
+    if got.other_outlines + got.unreadable > 0 {
         out.push_str(&fill(
             Msg::IdfNotCarried.tr(a.lang),
-            &[
-                &got.keepouts.to_string(),
-                &got.other_outlines.to_string(),
-                &got.unreadable.to_string(),
-            ],
+            &[&got.other_outlines.to_string(), &got.unreadable.to_string()],
         ));
         out.push('\n');
     }

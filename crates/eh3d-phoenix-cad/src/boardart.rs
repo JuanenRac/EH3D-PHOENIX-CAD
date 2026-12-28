@@ -10,6 +10,10 @@
 //! the frame of the board (`y` upwards as seen from the component side), described in
 //! `docs/BOARD_INTERCHANGE.md`. A file that is not valid is refused with `PHOENIX-CAD-066`; a
 //! field that this version does not know is ignored.
+//!
+//! A board with inner cutouts or keep-outs is written as version 2 of `outline2d`, so that a
+//! program that knows only version 1 refuses it and cannot make a board without its cutouts. A
+//! board with neither is written as version 1, byte for byte as before.
 
 use std::collections::BTreeSet;
 use std::str::FromStr;
@@ -25,8 +29,95 @@ use crate::{CadError, Length};
 /// The name of the artifact of the outline of a board.
 pub const ARTIFACT: &str = "outline2d";
 
-/// The version of the artifact that this program reads.
+/// The version of the artifact of a board with no cutouts and no keep-outs.
 pub const ARTIFACT_VERSION: u32 = 1;
+
+/// The version of the artifact of a board with cutouts or keep-outs.
+pub const SHAPES_VERSION: u32 = 2;
+
+/// The most cutouts of one board.
+pub const MAX_CUTOUTS: usize = 10_000;
+
+/// The most keep-outs of one board.
+pub const MAX_KEEPOUTS: usize = 10_000;
+
+/// A closed polygon of the board: its corners, without the closing one.
+pub type Ring = Vec<(Length, Length)>;
+
+/// What a keep-out forbids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forbids {
+    /// Copper: tracks, vias and pours.
+    Route,
+    /// Vias.
+    Via,
+    /// Parts.
+    Place,
+}
+
+impl Forbids {
+    /// The three kinds.
+    pub const ALL: [Forbids; 3] = [Forbids::Route, Forbids::Via, Forbids::Place];
+
+    /// A stable lower-case name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Forbids::Route => "route",
+            Forbids::Via => "via",
+            Forbids::Place => "place",
+        }
+    }
+}
+
+/// The layers of a keep-out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepoutSide {
+    /// The top face.
+    Top,
+    /// The bottom face.
+    Bottom,
+    /// Both faces.
+    Both,
+    /// The inner layers.
+    Inner,
+    /// Every layer.
+    All,
+}
+
+impl KeepoutSide {
+    /// The five choices.
+    pub const EVERY: [KeepoutSide; 5] = [
+        KeepoutSide::Top,
+        KeepoutSide::Bottom,
+        KeepoutSide::Both,
+        KeepoutSide::Inner,
+        KeepoutSide::All,
+    ];
+
+    /// A stable lower-case name.
+    pub fn name(self) -> &'static str {
+        match self {
+            KeepoutSide::Top => "top",
+            KeepoutSide::Bottom => "bottom",
+            KeepoutSide::Both => "both",
+            KeepoutSide::Inner => "inner",
+            KeepoutSide::All => "all",
+        }
+    }
+}
+
+/// An area of the board where something is forbidden.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keepout {
+    /// What is forbidden.
+    pub kind: Forbids,
+    /// On which layers.
+    pub side: KeepoutSide,
+    /// For parts: the tallest part that is allowed. `None`: no part is.
+    pub height: Option<Length>,
+    /// The area.
+    pub outline: Ring,
+}
 
 /// The branch of the board program.
 pub const SOURCE_BRANCH: &str = "pcb";
@@ -120,6 +211,21 @@ pub struct BoardArtifact {
     pub parts: Vec<Part>,
     /// The connectors.
     pub connectors: Vec<Connector>,
+    /// The openings inside the outline.
+    pub cutouts: Vec<Ring>,
+    /// The areas where something is forbidden.
+    pub keepouts: Vec<Keepout>,
+}
+
+impl BoardArtifact {
+    /// The version of `outline2d` this board is written as.
+    pub fn version(&self) -> u32 {
+        if self.cutouts.is_empty() && self.keepouts.is_empty() {
+            ARTIFACT_VERSION
+        } else {
+            SHAPES_VERSION
+        }
+    }
 }
 
 fn bad(why: impl Into<String>) -> CadError {
@@ -182,15 +288,66 @@ fn header(root: &Value, artifact: &str) -> Result<(), CadError> {
     if root.get("artifact").and_then(Value::as_str) != Some(artifact) {
         return Err(bad(format!("this is not an artifact {artifact}")));
     }
-    if root.get("version").and_then(Value::as_u64) != Some(u64::from(ARTIFACT_VERSION)) {
+    let version = root.get("version").and_then(Value::as_u64);
+    if ![ARTIFACT_VERSION, SHAPES_VERSION]
+        .iter()
+        .any(|v| version == Some(u64::from(*v)))
+    {
         return Err(bad(format!(
-            "only the version {ARTIFACT_VERSION} of {artifact} is read"
+            "only the versions {ARTIFACT_VERSION} and {SHAPES_VERSION} of {artifact} are read"
         )));
     }
     if root.get("units").and_then(Value::as_str) != Some("nm") {
         return Err(bad("the units are not nm"));
     }
     Ok(())
+}
+
+/// The corners of one polygon, at least three.
+fn ring(value: Option<&Value>, what: &str, limits: &MechanicalLimits) -> Result<Ring, CadError> {
+    let points = value
+        .and_then(Value::as_array)
+        .filter(|p| p.len() >= 3 && p.len() <= limits.max_outline_points)
+        .ok_or_else(|| {
+            bad(format!(
+                "{what} is not a list of three points or more within the limit"
+            ))
+        })?;
+    points
+        .iter()
+        .map(|point| {
+            let pair = point
+                .as_array()
+                .filter(|p| p.len() == 2)
+                .ok_or_else(|| bad(format!("a point of {what} is not a pair")))?;
+            Ok((length(pair.first(), what)?, length(pair.get(1), what)?))
+        })
+        .collect()
+}
+
+fn keepout(item: &Value, limits: &MechanicalLimits) -> Result<Keepout, CadError> {
+    let word = item.get("kind").and_then(Value::as_str);
+    let kind = Forbids::ALL
+        .into_iter()
+        .find(|k| Some(k.name()) == word)
+        .ok_or_else(|| bad("the kind of a keep-out is route, via or place"))?;
+    let side = match item.get("side") {
+        None => KeepoutSide::All,
+        Some(value) => KeepoutSide::EVERY
+            .into_iter()
+            .find(|s| Some(s.name()) == value.as_str())
+            .ok_or_else(|| bad("the side of a keep-out is top, bottom, both, inner or all"))?,
+    };
+    let height = match item.get("height") {
+        None => None,
+        value => Some(positive(value, "the height of a keep-out")?),
+    };
+    Ok(Keepout {
+        kind,
+        side,
+        height,
+        outline: ring(item.get("outline"), "a keep-out", limits)?,
+    })
 }
 
 /// Reads the artifact `outline2d`.
@@ -277,6 +434,14 @@ pub fn parse(bytes: &[u8], limits: &MechanicalLimits) -> Result<BoardArtifact, C
             above,
         });
     }
+    let cutouts = list(&root, "cutouts", false, MAX_CUTOUTS)?
+        .iter()
+        .map(|c| ring(Some(c), "a cutout", limits))
+        .collect::<Result<Vec<_>, _>>()?;
+    let keepouts = list(&root, "keepouts", false, MAX_KEEPOUTS)?
+        .iter()
+        .map(|k| keepout(k, limits))
+        .collect::<Result<Vec<_>, _>>()?;
     let thickness = positive(root.get("thickness"), "the thickness of the board")?;
     let tallest = match root.get("tallest") {
         None => parts.iter().filter(|p| !p.bottom).map(|p| p.height).max(),
@@ -292,6 +457,8 @@ pub fn parse(bytes: &[u8], limits: &MechanicalLimits) -> Result<BoardArtifact, C
         },
         parts,
         connectors,
+        cutouts,
+        keepouts,
     })
 }
 
@@ -334,7 +501,7 @@ pub fn to_bytes(artifact: &BoardArtifact) -> Result<Vec<u8>, CadError> {
         .collect();
     let mut root = json!({
         "artifact": ARTIFACT,
-        "version": ARTIFACT_VERSION,
+        "version": artifact.version(),
         "units": "nm",
         "outline": outline,
         "holes": holes,
@@ -344,6 +511,34 @@ pub fn to_bytes(artifact: &BoardArtifact) -> Result<Vec<u8>, CadError> {
     });
     if let Some(tallest) = board.tallest_component {
         root["tallest"] = Value::from(tallest.get());
+    }
+    let corners = |ring: &Ring| -> Vec<Value> {
+        ring.iter()
+            .map(|(x, y)| json!([x.get(), y.get()]))
+            .collect()
+    };
+    if !artifact.cutouts.is_empty() {
+        root["cutouts"] = artifact
+            .cutouts
+            .iter()
+            .map(corners)
+            .collect::<Vec<_>>()
+            .into();
+    }
+    if !artifact.keepouts.is_empty() {
+        let keepouts: Vec<Value> = artifact
+            .keepouts
+            .iter()
+            .map(|k| {
+                let mut item = json!({"kind": k.kind.name(), "side": k.side.name(),
+                                      "outline": corners(&k.outline)});
+                if let Some(height) = k.height {
+                    item["height"] = Value::from(height.get());
+                }
+                item
+            })
+            .collect();
+        root["keepouts"] = keepouts.into();
     }
     canonical(&root)
 }
@@ -369,6 +564,10 @@ pub enum Change {
     Parts,
     /// The connectors.
     Connectors,
+    /// The openings inside the outline.
+    Cutouts,
+    /// The keep-outs.
+    Keepouts,
 }
 
 /// What changed from `old` to `new`, in a fixed order.
@@ -406,6 +605,12 @@ pub fn changes(old: &BoardArtifact, new: &BoardArtifact) -> Vec<Change> {
     }
     if old.connectors != new.connectors {
         out.push(Change::Connectors);
+    }
+    if old.cutouts != new.cutouts {
+        out.push(Change::Cutouts);
+    }
+    if old.keepouts != new.keepouts {
+        out.push(Change::Keepouts);
     }
     out
 }
@@ -554,6 +759,78 @@ pub(crate) mod tests {
                 height: mm(5),
                 above: Length::ZERO,
             }],
+            cutouts: Vec::new(),
+            keepouts: Vec::new(),
+        }
+    }
+
+    /// The made-up board with one cutout and one keep-out of each kind.
+    pub(crate) fn shaped() -> BoardArtifact {
+        let square = |at: i64| {
+            vec![
+                (mm(at), mm(10)),
+                (mm(at + 5), mm(10)),
+                (mm(at + 5), mm(15)),
+                (mm(at), mm(15)),
+            ]
+        };
+        let mut board = sample();
+        board.cutouts = vec![square(10)];
+        board.keepouts = vec![
+            Keepout {
+                kind: Forbids::Route,
+                side: KeepoutSide::Both,
+                height: None,
+                outline: square(20),
+            },
+            Keepout {
+                kind: Forbids::Via,
+                side: KeepoutSide::All,
+                height: None,
+                outline: square(30),
+            },
+            Keepout {
+                kind: Forbids::Place,
+                side: KeepoutSide::Top,
+                height: Some(mm(3)),
+                outline: square(40),
+            },
+        ];
+        board
+    }
+
+    #[test]
+    fn cutouts_and_keepouts_take_version_two_and_are_read_back() {
+        let plain: Value = serde_json::from_slice(&to_bytes(&sample()).unwrap()).unwrap();
+        assert_eq!(plain["version"], 1);
+        assert!(plain.get("cutouts").is_none() && plain.get("keepouts").is_none());
+        let board = shaped();
+        let bytes = to_bytes(&board).unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        // a reader of version 1 refuses it instead of losing the cutout
+        assert_eq!(value["version"], 2);
+        let read = parse(&bytes, &limits()).unwrap();
+        assert_eq!(read, board);
+        assert_eq!(to_bytes(&read).unwrap(), bytes);
+        assert_eq!(
+            changes(&sample(), &board),
+            vec![Change::Cutouts, Change::Keepouts]
+        );
+        for (key, wrong) in [
+            ("cutouts", json!([[[0, 0], [1, 1]]])),
+            (
+                "keepouts",
+                json!([{"kind": "copper", "outline": [[0, 0], [1, 0], [1, 1]]}]),
+            ),
+            (
+                "keepouts",
+                json!([{"kind": "route", "side": "left", "outline": [[0, 0], [1, 0], [1, 1]]}]),
+            ),
+        ] {
+            let mut broken = value.clone();
+            broken[key] = wrong;
+            let error = parse(broken.to_string().as_bytes(), &limits()).unwrap_err();
+            assert_eq!(error.code(), "PHOENIX-CAD-066", "{key}");
         }
     }
 
@@ -581,7 +858,7 @@ pub(crate) mod tests {
         let good: Value = serde_json::from_slice(&bytes).unwrap();
         let cases: [(&str, Value); 8] = [
             ("artifact", Value::from("outline3d")),
-            ("version", Value::from(2)),
+            ("version", Value::from(3)),
             ("units", Value::from("mm")),
             ("thickness", Value::from(0)),
             ("thickness", Value::from(1.5)),
