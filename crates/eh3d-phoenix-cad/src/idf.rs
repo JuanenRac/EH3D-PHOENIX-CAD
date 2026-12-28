@@ -13,7 +13,9 @@
 //! each placed component of `.PLACEMENT` whose outline is in the library the rectangle that holds
 //! it and its height (the height of the library plus the mounting offset). Arcs become chords. A
 //! component under the board is mirrored about its own `y` axis after the turn, as the figure of
-//! the specification draws it. Cutouts, keepouts, routes and notes are not read.
+//! the specification draws it. The board of the suite holds no cutouts, keepouts or routing and
+//! placement outlines: they are counted and [`drawing`] writes them as layers of a DXF drawing.
+//! Notes are not read.
 //!
 //! [`write`] writes the board back: every part becomes a component of its own with a rectangular
 //! outline. Connectors have no place in the format.
@@ -55,9 +57,37 @@ impl Holes {
     }
 }
 
+/// The sections of a board file whose outlines the board of the suite does not hold, with whether
+/// they forbid something (a keepout) or only mark an area.
+const REGIONS: [(&str, bool); 6] = [
+    ("ROUTE_KEEPOUT", true),
+    ("VIA_KEEPOUT", true),
+    ("PLACE_KEEPOUT", true),
+    ("ROUTE_OUTLINE", false),
+    ("PLACE_OUTLINE", false),
+    ("OTHER_OUTLINE", false),
+];
+
+/// One closed outline of a board file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Region {
+    /// The layer it takes in a drawing: `BOARD`, `CUTOUT` or the name of its section.
+    pub layer: &'static str,
+    /// Its corners in nanometres, without the closing one.
+    pub corners: Vec<(i64, i64)>,
+}
+
 /// What was read, and what was left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdfImport {
+    /// The outline of the board, then its cutouts and the areas of the file, as they can be drawn.
+    pub regions: Vec<Region>,
+    /// Keepouts, which the board of the suite has not.
+    pub keepouts: usize,
+    /// Routing, placement and other outlines, which the board of the suite has not.
+    pub other_outlines: usize,
+    /// Cutouts, keepouts and outlines that could not be read as closed outlines.
+    pub unreadable: usize,
     /// The board.
     pub artifact: BoardArtifact,
     /// Loops of the outline after the first: cutouts, which the board of the suite has not.
@@ -345,6 +375,42 @@ fn name(text: &str, most: usize) -> String {
     out
 }
 
+/// A loop as an area of a drawing, when it has at least three corners within the range of lengths.
+fn region(layer: &'static str, shape: &[(f64, f64)]) -> Option<Region> {
+    let corners = shape
+        .iter()
+        .map(|p| Some((length(p.0).ok()?.get(), length(p.1).ok()?.get())))
+        .collect::<Option<Vec<_>>>()?;
+    (corners.len() >= 3).then_some(Region { layer, corners })
+}
+
+/// The outlines of a board file as a text DXF drawing in millimetres, one layer for each kind, which
+/// `sketch-import --layers` takes one at a time.
+pub fn drawing(regions: &[Region]) -> String {
+    let mut out = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
+    for area in regions {
+        for (at, a) in area.corners.iter().enumerate() {
+            let b = area.corners[(at + 1) % area.corners.len()];
+            if *a == b {
+                continue;
+            }
+            let _ = write!(
+                out,
+                "0\nLINE\n8\n{}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+                area.layer,
+                mm(a.0),
+                mm(a.1),
+                mm(b.0),
+                mm(b.1)
+            );
+        }
+    }
+    out.push_str("0\nENDSEC\n0\nEOF\n");
+    out
+}
+
 /// Reads a board file and, for the outlines and heights of the components, its library file.
 /// Arcs are cut into chords that sag by no more than `chord_nm`.
 pub fn read(
@@ -387,7 +453,8 @@ pub fn read(
         .collect::<Result<Vec<_>, _>>()?;
     let mut shapes = loops(&points, sag)?.into_iter();
     let shape = shapes.next().unwrap_or_default();
-    let cutouts = shapes.count();
+    let rest: Vec<_> = shapes.collect();
+    let cutouts = rest.len();
     if shape.len() < 3 {
         return Err(bad("the outline has fewer than three points"));
     }
@@ -398,6 +465,51 @@ pub fn read(
         .iter()
         .map(|p| Ok((length(p.0)?, length(p.1)?)))
         .collect::<Result<Vec<_>, CadError>>()?;
+
+    let mut regions = vec![Region {
+        layer: "BOARD",
+        corners: corners.iter().map(|(x, y)| (x.get(), y.get())).collect(),
+    }];
+    let (mut keepouts, mut other_outlines, mut unreadable) = (0, 0, 0);
+    for hole in &rest {
+        match region("CUTOUT", hole) {
+            Some(area) => regions.push(area),
+            None => unreadable += 1,
+        }
+    }
+    for (name, forbids) in REGIONS {
+        for section in all.iter().filter(|s| s.name == name) {
+            // the first record of most of these sections names layers, a side or a height: a point
+            // of a loop has four fields
+            let found = section
+                .records
+                .iter()
+                .filter(|r| r.len() >= 4)
+                .map(|r| point(r, unit))
+                .collect::<Result<Vec<_>, _>>()
+                .and_then(|points| loops(&points, sag));
+            let Ok(found) = found else {
+                unreadable += 1;
+                continue;
+            };
+            if found.is_empty() {
+                unreadable += 1;
+            }
+            for shape in &found {
+                match region(name, shape) {
+                    Some(area) => {
+                        regions.push(area);
+                        if forbids {
+                            keepouts += 1;
+                        } else {
+                            other_outlines += 1;
+                        }
+                    }
+                    None => unreadable += 1,
+                }
+            }
+        }
+    }
 
     let mut drilled = Vec::new();
     let mut holes_left_out = 0;
@@ -526,6 +638,10 @@ pub fn read(
             parts,
             connectors: Vec::new(),
         },
+        regions,
+        keepouts,
+        other_outlines,
+        unreadable,
         cutouts,
         holes_left_out,
         unplaced,
@@ -657,6 +773,17 @@ mod tests {
         assert_eq!(board.thickness.get(), 62 * thou);
         assert_eq!(board.outline.len(), 4);
         assert_eq!(got.cutouts, 1);
+        // the outline and the cutout can be drawn, each on its layer, and read back as a sketch
+        assert_eq!(
+            (got.keepouts, got.other_outlines, got.unreadable),
+            (0, 0, 0)
+        );
+        let layers: Vec<&str> = got.regions.iter().map(|r| r.layer).collect();
+        assert_eq!(layers, ["BOARD", "CUTOUT"]);
+        let found = crate::dxf_import::layers(&drawing(&got.regions)).unwrap();
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["BOARD", "CUTOUT"]);
+        assert_eq!(found["BOARD"], got.regions[0].corners.len());
+        assert_eq!(found["CUTOUT"], got.regions[1].corners.len());
         assert_eq!((board.holes.len(), got.holes_left_out), (1, 2));
         assert_eq!(board.holes[0].diameter.get(), 125 * thou);
         assert_eq!((got.unplaced, got.without_shape), (1, 1));

@@ -540,6 +540,21 @@ fn the_history_is_written_in_one_form_and_read_back_the_same() {
     assert!(!opened.read_only);
     let unaware = Document::open(&doc.to_bytes(), 1 << 20, &[]).unwrap();
     assert!(unaware.read_only);
+    // a program that edits the box keeps a history it can read, and one it cannot read makes the
+    // project read-only with the reason
+    let keep = |doc: &Document| {
+        Document::open_keeping_history(&doc.to_bytes(), 1 << 20, HistorySettings::defaults(), &c)
+            .unwrap()
+    };
+    let (opened, unknown) = keep(&doc);
+    assert!(!opened.read_only && unknown.is_none());
+    let mut newer = doc.clone();
+    newer
+        .set(HISTORY_DOMAIN, true, b"history 9\n".to_vec())
+        .unwrap();
+    let (opened, unknown) = keep(&newer);
+    assert!(opened.read_only);
+    assert_eq!(unknown.map(|e| e.code()), Some("PHOENIX-CAD-051"));
 }
 
 #[test]

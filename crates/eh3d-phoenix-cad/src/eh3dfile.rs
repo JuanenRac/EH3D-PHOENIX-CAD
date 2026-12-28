@@ -1094,6 +1094,50 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn another_command_opens_an_encrypted_branch_with_the_password_of_the_standard_input() {
+        let dir = Scratch::new("command-password");
+        let file = dir.path("locked.eh3d");
+        save_cad_project(&file, b"the text", &SaveSettings::default()).unwrap();
+        let password = "a password of twelve";
+        open_project(&file)
+            .unwrap()
+            .encrypt_branch(
+                BRANCH,
+                &Password::new(password.to_owned()),
+                "key",
+                &SaveOptions::default(),
+            )
+            .unwrap();
+        assert!(read_cad_project(&file, 1024).is_err());
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let name = file.display().to_string();
+        let args = words(&["history-check", &name, "--password-stdin"]);
+        let line = |text: &str| std::io::Cursor::new(format!("{text}\n").into_bytes());
+        let open = crate::suite_cli::open_encrypted;
+        // a wrong password opens nothing
+        assert!(open(&args, &mut line("another password here")).is_err());
+        assert!(!is_unlocked(&file, BRANCH));
+        assert_eq!(
+            open(&args, &mut line(password)).unwrap(),
+            Some(words(&["history-check", &name]))
+        );
+        assert_eq!(read_cad_project(&file, 1024).unwrap(), b"the text");
+        // what is saved into it is encrypted again
+        save_cad_project(&file, b"another text", &SaveSettings::default()).unwrap();
+        assert_eq!(encrypted_branches(&file).unwrap(), [BRANCH]);
+        forget_file(&file);
+        assert!(read_cad_project(&file, 1024).is_err());
+        // the commands with a password of their own and the ones of the server are left alone, and
+        // the switch needs a project file
+        for command in ["eh3d-decrypt", "server-save"] {
+            let args = words(&[command, &name, "--password-stdin"]);
+            assert_eq!(open(&args, &mut line(password)).unwrap(), None, "{command}");
+        }
+        assert!(open(&words(&["check", "--password-stdin"]), &mut line(password)).is_err());
+        assert!(!is_unlocked(&file, BRANCH));
+    }
+
+    #[test]
     fn the_password_goes_along_when_the_project_is_copied_and_the_documents_branch_is_encrypted_too(
     ) {
         let dir = Scratch::new("unlock-docs");

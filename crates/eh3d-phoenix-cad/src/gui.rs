@@ -4445,6 +4445,9 @@ fn make_window(start: Start) -> Result<(Window, SketchEditor, StartView), String
     );
     let mut win = Window::new(start.lang, start.settings, start.ui).map_err(|e| e.to_string())?;
     win.sketch_settings = start.solver;
+    if let Some(path) = &start.config {
+        win.use_history_config(path)?;
+    }
     if let Some(path) = start.project {
         // a file of the suite opens as it does from the menu, signatures told
         suitewin::open_any(&mut win, &path);

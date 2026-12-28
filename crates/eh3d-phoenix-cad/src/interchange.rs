@@ -363,6 +363,8 @@ pub struct Body {
     /// The colours that a 3MF or an OBJ file gives the solid; `None` when it gives none and for
     /// any other format (the colours of a STEP file are in `names`).
     pub paint: Option<Paint>,
+    /// The names of the materials that a 3MF file gives the solid; empty for any other format.
+    pub materials: Vec<String>,
 }
 
 /// The colours that a file of triangles gives one solid.
@@ -395,6 +397,7 @@ impl Body {
             mesh,
             names: None,
             paint: None,
+            materials: Vec::new(),
         }
     }
 }

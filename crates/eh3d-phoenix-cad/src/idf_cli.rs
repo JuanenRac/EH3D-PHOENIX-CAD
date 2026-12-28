@@ -76,11 +76,12 @@ fn save(
     Ok(())
 }
 
-/// `idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT]`.
+/// `idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT]
+/// [--drawing OUT.dxf]`.
 fn import(args: &[String]) -> Result<(String, bool), String> {
     let a = Args::parse(
         args,
-        &["--config", "--library", "--holes", "--project"],
+        &["--config", "--library", "--holes", "--project", "--drawing"],
         &["--overwrite"],
     )?;
     let [input, output] = a.words.as_slice() else {
@@ -123,7 +124,10 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
         }
     };
     let target = PathBuf::from(output);
-    check_all(&[target.as_path()], a.has("--overwrite"), a.lang)?;
+    let drawing = a.value("--drawing").map(PathBuf::from);
+    let mut targets = vec![target.as_path()];
+    targets.extend(drawing.as_deref());
+    check_all(&targets, a.has("--overwrite"), a.lang)?;
     if let Some((path, _)) = &project {
         if path.exists() && !a.has("--overwrite") {
             let name = path.display().to_string();
@@ -153,7 +157,27 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
         ));
         out.push('\n');
     }
+    if got.cutouts + got.keepouts + got.other_outlines + got.unreadable > 0 {
+        out.push_str(&fill(
+            Msg::IdfNotCarried.tr(a.lang),
+            &[
+                &got.keepouts.to_string(),
+                &got.other_outlines.to_string(),
+                &got.unreadable.to_string(),
+            ],
+        ));
+        out.push('\n');
+    }
     save(&target, &json, &a, &ui, &mut out)?;
+    if let Some(path) = &drawing {
+        save(
+            path,
+            idf::drawing(&got.regions).as_bytes(),
+            &a,
+            &ui,
+            &mut out,
+        )?;
+    }
     if let Some((path, bytes)) = &project {
         store::save_atomic(path, bytes, settings.backups).map_err(|e| error_text(&e, a.lang))?;
         written(&mut out, path, a.lang);

@@ -553,6 +553,7 @@ pub fn take_board(win: &mut Window) -> Result<BoardTaken, String> {
         lib: win.settings.clone(),
         ui: win.ui.clone(),
         sketch: win.sketch_settings.clone(),
+        history: win.history_settings.clone(),
     };
     let how = SaveSettings {
         keep_backup: win.settings.backups > 0,
@@ -613,6 +614,7 @@ pub fn board_work(win: &mut Window, work: BoardWork) -> Result<Worked, String> {
         lib: win.settings.clone(),
         ui: win.ui.clone(),
         sketch: win.sketch_settings.clone(),
+        history: win.history_settings.clone(),
     };
     let how = SaveSettings {
         keep_backup: win.settings.backups > 0,
