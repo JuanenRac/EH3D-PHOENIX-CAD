@@ -320,6 +320,14 @@ words! {
     DRAWSCALE = ["Drawing scale", "Escala del plano", "Scala del disegno", "Zeichnungsmaßstab", "Échelle du dessin", "Escala do desenho", "图纸比例", "図面の尺度"];
     FORCEW = ["Write even if the check fails", "Escribir aunque falle la comprobación", "Scrivi anche se il controllo fallisce", "Trotz Prüffehler schreiben", "Écrire malgré l'échec du contrôle", "Escrever mesmo se a verificação falhar", "检查未通过也写出", "検査に失敗しても出力"];
     BACKUPW = ["Keep a backup copy", "Guardar copia de seguridad", "Tieni una copia di sicurezza", "Sicherungskopie behalten", "Garder une copie de sauvegarde", "Guardar cópia de segurança", "保留备份副本", "バックアップを残す"];
+    FEATLIST = ["List the steps", "Listar los pasos", "Elenca i passi", "Schritte auflisten", "Lister les étapes", "Listar os passos", "列出步骤", "手順を一覧表示"];
+    FEATFILE = ["Sketch file to put in", "Croquis que añadir", "Schizzo da inserire", "Einzufügende Skizze", "Esquisse à ajouter", "Esboço a juntar", "要加入的草图文件", "追加するスケッチ"];
+    FEATEXTRUDE = ["Extrude by", "Extruir", "Estrudi di", "Extrudieren um", "Extruder de", "Extrudir", "拉伸高度", "押し出し高さ"];
+    FEATPOCKET = ["Pocket depth (or through)", "Fondo del vaciado (o through)", "Profondità della tasca (o through)", "Taschentiefe (oder through)", "Profondeur de la poche (ou through)", "Profundidade da cavidade (ou through)", "切除深度（或 through）", "ポケット深さ（または through）"];
+    FEATSKETCH = ["Sketch", "Croquis", "Schizzo", "Skizze", "Esquisse", "Esboço", "草图", "スケッチ"];
+    FEATONLY = ["Only these outlines (e1,e4)", "Solo estos contornos (e1,e4)", "Solo questi contorni (e1,e4)", "Nur diese Konturen (e1,e4)", "Seuls ces contours (e1,e4)", "Apenas estes contornos (e1,e4)", "仅这些轮廓 (e1,e4)", "この輪郭のみ (e1,e4)"];
+    FEATNAME = ["Name of the step", "Nombre del paso", "Nome del passo", "Name des Schritts", "Nom de l'étape", "Nome do passo", "步骤名称", "手順の名前"];
+    FEATREMOVE = ["Remove step number", "Quitar el paso número", "Rimuovi il passo numero", "Schritt Nummer entfernen", "Retirer l'étape numéro", "Remover o passo número", "删除步骤编号", "削除する手順番号"];
     APPLYBOX = ["Write into the box", "Escribir en la caja", "Scrivi nella scatola", "Ins Gehäuse übernehmen", "Écrire dans le boîtier", "Escrever na caixa", "写入盒体", "箱に反映"];
     WHOLEPROJECT = ["Sign the whole project", "Firmar todo el proyecto", "Firma l'intero progetto", "Gesamtes Projekt signieren", "Signer tout le projet", "Assinar todo o projeto", "签名整个项目", "プロジェクト全体に署名"];
     REPLACESIG = ["Replace another key's signature", "Sustituir la firma de otra clave", "Sostituisci la firma di un'altra chiave", "Fremde Signatur ersetzen", "Remplacer la signature d'une autre clé", "Substituir a assinatura de outra chave", "替换其他密钥的签名", "他の鍵の署名を置き換え"];
@@ -2101,6 +2109,35 @@ pub const COMMANDS: &[Command] = &[
             SUITEF,
             arg("--clearance", CLEARANCE, Kind::Quantity("mm")),
             arg("--apply", APPLYBOX, Kind::Flag(false))
+        ]
+    ),
+    command!(
+        "eh3d-feature",
+        "eh3d-feature",
+        [],
+        Suite,
+        true,
+        true,
+        [
+            "Extrusions and pockets",
+            "Extrusiones y vaciados",
+            "Estrusioni e tasche",
+            "Extrusionen und Taschen",
+            "Extrusions et poches",
+            "Extrusões e cavidades",
+            "拉伸与切除",
+            "押し出しとポケット"
+        ],
+        [
+            SUITEF,
+            arg("--list", FEATLIST, Kind::Flag(false)),
+            arg("--sketch-file", FEATFILE, Kind::File("phoenixsketch")),
+            arg("--extrude", FEATEXTRUDE, Kind::Quantity("mm")),
+            arg("--pocket", FEATPOCKET, Kind::Text),
+            arg("--sketch", FEATSKETCH, Kind::Text),
+            arg("--only", FEATONLY, Kind::Text),
+            arg("--name", FEATNAME, Kind::Text),
+            arg("--remove", FEATREMOVE, Kind::Text)
         ]
     ),
     command!(
