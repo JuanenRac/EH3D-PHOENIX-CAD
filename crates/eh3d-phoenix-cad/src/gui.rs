@@ -1301,12 +1301,12 @@ impl App {
                         .set_measure_tool(if on { MeasureTool::Off } else { tool });
                 }
             }
-            controls::toggle(ui, &mut self.win.snap_to_grid, Msg::GridSnap.tr(lang));
             if ui.button(Msg::MeasureClear.tr(lang)).clicked() {
                 self.win.clear_measurements();
             }
         });
-        // under the tools: a long hint placed after them in the row is not wrapped by the toolkit
+        // on their own rows: a switch at the end of a row that wraps does not go to the next one, and its words fell outside the panel
+        controls::toggle(ui, &mut self.win.snap_to_grid, Msg::GridSnap.tr(lang));
         let hint = if self.win.measure_tool == MeasureTool::Off {
             Msg::DragHint
         } else {

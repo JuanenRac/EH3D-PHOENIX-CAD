@@ -4,7 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-- **No word is cut in a narrow panel:** the measures and the fit at the bottom now have a line each, the hint of the tools sits under them, the buttons of the fit report go to a new row when they do not fit, and the kind of a new variable and its button have their own row. Found by the tests with no screen; not looked at on a screen.
+- **No word is cut in a narrow panel:** the measures and the fit at the bottom now have a line each, the grid switch and the hint of the tools have their own rows (the words of the switch could fall outside the panel), the buttons of the fit report go to a new row when they do not fit, and the kind of a new variable and its button have their own row. Found by the tests with no screen; not looked at on a screen.
 
 - **The window of the tools fits a small program window:** it was larger than the smallest window the program allows, so part of it, with its buttons, could lie off the screen; it now takes the room there is, and its form and its settings scroll. The panels, the report windows and every form are also drawn by tests with no screen; not looked at on a screen.
 - **A project with a history of features is edited, not only shown:** the window and the works on the box of a suite project keep the history as it is while the box changes; a history of a newer version, damaged or over the limits of `[history]` opens the project read-only and the window says why, in the eight languages (written without a native review). The window does not edit the history itself. Tried only by the tests.
