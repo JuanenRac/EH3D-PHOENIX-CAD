@@ -64,6 +64,8 @@ use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
 mod modelview;
+#[cfg(test)]
+mod paneltests;
 mod ribbon;
 mod signing;
 mod texts;
@@ -1071,6 +1073,9 @@ impl App {
                 .hint_text(Msg::VariableValue.tr(lang))
                 .desired_width(120.0);
             ui.add_enabled(editable, value);
+        });
+        // the kind and the button go on their own row: one row with the two boxes is wider than a narrow panel
+        ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("new-variable-kind")
                 .selected_text(var_kind_msg(self.new_kind).tr(lang))
                 .show_ui(ui, |ui| {
@@ -1256,23 +1261,24 @@ impl App {
         if self.win.status.is_problem() {
             ui.label(egui::RichText::new(self.win.status.text(lang)).color(danger_ink()));
         }
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(self.win.measures_text()).color(text_ink()));
-            ui.separator();
-            let fit = &self.win.info.fit;
-            let colour = if fit.fits {
-                ok_ink()
-            } else if fit.fits_turned {
-                warn_ink()
-            } else {
-                danger_ink()
-            };
-            ui.label(egui::RichText::new(self.win.fit_text()).color(colour));
-            if let Some(failed) = self.win.failed_text() {
-                ui.separator();
-                ui.label(egui::RichText::new(failed).color(danger_ink()));
-            }
-        });
+        // each sentence on its own line, so that a narrow panel wraps it instead of cutting it
+        egui::ScrollArea::vertical()
+            .id_salt("console_model")
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new(self.win.measures_text()).color(text_ink()));
+                let fit = &self.win.info.fit;
+                let colour = if fit.fits {
+                    ok_ink()
+                } else if fit.fits_turned {
+                    warn_ink()
+                } else {
+                    danger_ink()
+                };
+                ui.label(egui::RichText::new(self.win.fit_text()).color(colour));
+                if let Some(failed) = self.win.failed_text() {
+                    ui.label(egui::RichText::new(failed).color(danger_ink()));
+                }
+            });
     }
 
     /// The tools of the views: the two measurements, the grid a dragged hole or post snaps to,
@@ -1295,17 +1301,18 @@ impl App {
                         .set_measure_tool(if on { MeasureTool::Off } else { tool });
                 }
             }
-            controls::toggle(ui, &mut self.win.snap_to_grid, Msg::GridSnap.tr(lang));
             if ui.button(Msg::MeasureClear.tr(lang)).clicked() {
                 self.win.clear_measurements();
             }
-            let hint = if self.win.measure_tool == MeasureTool::Off {
-                Msg::DragHint
-            } else {
-                Msg::MeasureHint
-            };
-            ui.label(egui::RichText::new(hint.tr(lang)).color(dim_ink()));
         });
+        // on their own rows: a switch at the end of a row that wraps does not go to the next one, and its words fell outside the panel
+        controls::toggle(ui, &mut self.win.snap_to_grid, Msg::GridSnap.tr(lang));
+        let hint = if self.win.measure_tool == MeasureTool::Off {
+            Msg::DragHint
+        } else {
+            Msg::MeasureHint
+        };
+        ui.label(egui::RichText::new(hint.tr(lang)).color(dim_ink()));
         let rows: Vec<String> = self
             .win
             .measurements()
@@ -3882,7 +3889,7 @@ impl App {
         let text = self.win.report_text();
         let mut copy = false;
         let mut write = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(Msg::ReportCopy.tr(lang)).clicked() {
                 copy = true;
             }
@@ -4194,6 +4201,13 @@ impl Shell {
 
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl Shell {
+    /// One frame of the window.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // the passwords of encrypted branches live in memory only while the window is open
         if ctx.input(|i| i.viewport().close_requested()) {
