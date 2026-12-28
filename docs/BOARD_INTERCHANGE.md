@@ -16,7 +16,7 @@ A project of the suite is one `.eh3d` file with a branch for each program (the f
 | `docs/cad/` | the report and the bill, with the index of documents |
 | `common/meta/meta.json` | title and description (`eh3d-meta`) |
 
-No other branch is written. The record of `cad` states the reference `pcb`, artifact `outline2d`, version 1, with the content hash `pcb` had; when `pcb` changes, the reference no longer matches and the shared checks report `EH3D-PKG-019` until the box takes the board again (`eh3d-board`).
+No other branch is written. The record of `cad` states the reference `pcb`, artifact `outline2d`, the version of the board it took, with the content hash `pcb` had; when `pcb` changes, the reference no longer matches and the shared checks report `EH3D-PKG-019` until the box takes the board again (`eh3d-board`).
 
 ## `pcb/outline2d.json` (read)
 
@@ -37,19 +37,23 @@ JSON with every length a whole number of nanometres in the frame of the board, `
 ```
 
 * `artifact`, `version`, `units`, `outline` (three points or more) and `thickness` are required.
+* `cutouts` (version 2) lists the openings inside the outline, each a polygon of three points or more: `"cutouts": [[[10000000, 10000000], [15000000, 10000000], [15000000, 15000000]]]`.
+* `keepouts` (version 2) lists the areas where something is forbidden: `{"kind": "route", "side": "both", "outline": [...]}`. `kind` is `route` (copper: tracks, vias and pours), `via` or `place` (parts); `side` is `top`, `bottom`, `both` (the two faces), `inner` or `all` (the default); a `place` keep-out may give `height`, the tallest part allowed (without it no part is).
+* A board with a cutout or a keep-out is written with `"version": 2`, so a program that knows only version 1 refuses it and cannot make a board without its cutouts. A board with neither is written as version 1, byte for byte as before; both versions are read.
 * A hole without `id` gets one worked out from its name and position; with an `id` (a UUID v7) the post follows the hole when it moves or is renamed.
 * `tallest` may be left out: the tallest part of the top face counts.
 * `parts` are the rectangle each part covers (`x`, `y` its lower left corner) and its height above its face; `side` is `top` (the default) or `bottom`.
 * `connectors` name the side they look out of (`front` and `back` are the smallest and largest `y`, `left` and `right` the smallest and largest `x`), where their centre is along it, the size of the opening and how far above the top face it starts.
-* The limits of the mechanical settings (points, holes, name length, bytes) apply, with at most 10,000 parts and 1,000 connectors. Unknown fields are ignored; another version is refused with `PHOENIX-CAD-066`.
+* The limits of the mechanical settings (points, holes, name length, bytes) apply, with at most 10,000 parts and 1,000 connectors. Unknown fields are ignored; another version than 1 or 2 is refused with `PHOENIX-CAD-066`. At most 10,000 cutouts and 10,000 keep-outs are read.
 
 ## IDF 3.0 board and library files
 
-`idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT.phoenixproj]` reads the files that many electronic design programs write (IDF 3.0, the Intermediate Data Format; written from the public text of the specification) into the `outline2d.json` above (which holds no cutouts, keepouts or routing and placement outlines: they are counted, and `--drawing OUT.dxf` writes the outline, the cutouts and those areas in millimetres on the layers `BOARD`, `CUTOUT`, `ROUTE_KEEPOUT`, `VIA_KEEPOUT`, `PLACE_KEEPOUT`, `ROUTE_OUTLINE`, `PLACE_OUTLINE` and `OTHER_OUTLINE`, to be taken with `sketch-import --layers`), and `idf-export BOARD.json OUT.emn [--library OUT.emp]` writes one back.
+`idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT.phoenixproj]` reads the files that many electronic design programs write (IDF 3.0, the Intermediate Data Format; written from the public text of the specification) into the `outline2d.json` above (which holds the cutouts and keep-outs but no routing and placement outlines: those are counted, and `--drawing OUT.dxf` writes the outline, the cutouts and those areas in millimetres on the layers `BOARD`, `CUTOUT`, `ROUTE_KEEPOUT`, `VIA_KEEPOUT`, `PLACE_KEEPOUT`, `ROUTE_OUTLINE`, `PLACE_OUTLINE` and `OTHER_OUTLINE`, to be taken with `sketch-import --layers`), and `idf-export BOARD.json OUT.emn [--library OUT.emp]` writes one back.
 
 * **Read:** the units (`MM` or `THOU`), the first loop of `.BOARD_OUTLINE` with its thickness (arcs and circles become chords that sag no more than `sketch.profile_chord`), the drilled holes of type `MTG` (with `--holes npth` also every unplated one, with `all` every one; they are named `H1`, `H2`...), and every placed component whose outline is in the library, as the rectangle that holds it and the height of the library plus its mounting offset. A component under the board is turned and then mirrored about its `y` axis, as the figure of the specification draws it.
-* **Left out and counted:** holes of other kinds, cutouts (the other loops of the outline), components that are not placed, and components with no outline or height. Keepouts, routes, regions and notes are not looked at; IDF has no connectors, so the openings have to be added by hand.
-* **Written:** the outline counter-clockwise, the holes as unplated mounting holes (`NPTH BOARD MTG`), and one component per part with a rectangle; the date of the header is fixed so that the same board gives the same bytes. Connectors are not written.
+* **Cutouts and keep-outs:** the other loops of the outline are the cutouts; a cutout that cannot be read stops the import. `.ROUTE_KEEPOUT`, `.VIA_KEEPOUT` and `.PLACE_KEEPOUT` become keep-outs with their layers and height (a layer word that is not known forbids every layer).
+* **Left out and counted:** holes of other kinds, components that are not placed, and components with no outline or height. Routes, regions and notes are not looked at; IDF has no connectors, so the openings have to be added by hand.
+* **Written:** the outline counter-clockwise, the cutouts as further loops running clockwise, the keep-outs as their sections (a `place` keep-out of the inner or all layers is written for both faces), the holes as unplated mounting holes (`NPTH BOARD MTG`), and one component per part with a rectangle; the date of the header is fixed so that the same board gives the same bytes. Connectors are not written.
 * The files have been read and written only by this program and in its tests: no file of another program has been tried.
 
 ## `cad/mounts2d.json` (written)

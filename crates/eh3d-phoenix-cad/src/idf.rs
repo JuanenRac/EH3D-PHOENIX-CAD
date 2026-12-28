@@ -13,18 +13,23 @@
 //! each placed component of `.PLACEMENT` whose outline is in the library the rectangle that holds
 //! it and its height (the height of the library plus the mounting offset). Arcs become chords. A
 //! component under the board is mirrored about its own `y` axis after the turn, as the figure of
-//! the specification draws it. The board of the suite holds no cutouts, keepouts or routing and
-//! placement outlines: they are counted and [`drawing`] writes them as layers of a DXF drawing.
-//! Notes are not read.
+//! the specification draws it. The other loops of the outline are the cutouts of the board and
+//! `.ROUTE_KEEPOUT`, `.VIA_KEEPOUT` and `.PLACE_KEEPOUT` are its keep-outs; a cutout that cannot
+//! be read stops the import. The board of the suite holds no routing or placement outlines: they
+//! are counted and [`drawing`] writes them as layers of a DXF drawing. Notes are not read.
 //!
 //! [`write`] writes the board back: every part becomes a component of its own with a rectangular
-//! outline. Connectors have no place in the format.
+//! outline, the cutouts become further loops of the outline and the keep-outs their sections.
+//! Connectors have no place in the format.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 
-use crate::boardart::{id_from, BoardArtifact, Part, MAX_PARTS};
+use crate::boardart::{
+    id_from, BoardArtifact, Forbids, Keepout, KeepoutSide, Part, Ring, MAX_CUTOUTS, MAX_KEEPOUTS,
+    MAX_PARTS,
+};
 use crate::config::MechanicalLimits;
 use crate::mount::{BoardHole, BoardInterface};
 use crate::{CadError, Length};
@@ -57,15 +62,15 @@ impl Holes {
     }
 }
 
-/// The sections of a board file whose outlines the board of the suite does not hold, with whether
-/// they forbid something (a keepout) or only mark an area.
-const REGIONS: [(&str, bool); 6] = [
-    ("ROUTE_KEEPOUT", true),
-    ("VIA_KEEPOUT", true),
-    ("PLACE_KEEPOUT", true),
-    ("ROUTE_OUTLINE", false),
-    ("PLACE_OUTLINE", false),
-    ("OTHER_OUTLINE", false),
+/// The sections of a board file with areas, with what they forbid; `None` for the ones that only
+/// mark an area, which the board of the suite does not hold.
+const REGIONS: [(&str, Option<Forbids>); 6] = [
+    ("ROUTE_KEEPOUT", Some(Forbids::Route)),
+    ("VIA_KEEPOUT", Some(Forbids::Via)),
+    ("PLACE_KEEPOUT", Some(Forbids::Place)),
+    ("ROUTE_OUTLINE", None),
+    ("PLACE_OUTLINE", None),
+    ("OTHER_OUTLINE", None),
 ];
 
 /// One closed outline of a board file.
@@ -82,15 +87,15 @@ pub struct Region {
 pub struct IdfImport {
     /// The outline of the board, then its cutouts and the areas of the file, as they can be drawn.
     pub regions: Vec<Region>,
-    /// Keepouts, which the board of the suite has not.
+    /// Keep-outs carried into the board.
     pub keepouts: usize,
     /// Routing, placement and other outlines, which the board of the suite has not.
     pub other_outlines: usize,
-    /// Cutouts, keepouts and outlines that could not be read as closed outlines.
+    /// Keep-outs and outlines that could not be read as closed outlines.
     pub unreadable: usize,
     /// The board.
     pub artifact: BoardArtifact,
-    /// Loops of the outline after the first: cutouts, which the board of the suite has not.
+    /// Loops of the outline after the first: the cutouts carried into the board.
     pub cutouts: usize,
     /// Drilled holes of a kind that was not chosen.
     pub holes_left_out: usize,
@@ -384,6 +389,42 @@ fn region(layer: &'static str, shape: &[(f64, f64)]) -> Option<Region> {
     (corners.len() >= 3).then_some(Region { layer, corners })
 }
 
+/// The corners of an area as lengths of the board, running counter-clockwise whatever way the file
+/// drew them.
+fn ring_of(corners: &[(i64, i64)]) -> Result<Ring, CadError> {
+    let mut ring = corners
+        .iter()
+        .map(|p| Ok((length(p.0 as f64)?, length(p.1 as f64)?)))
+        .collect::<Result<Ring, CadError>>()?;
+    let points = wound(&ring, true);
+    if points.first() != corners.first() || points.get(1) != corners.get(1) {
+        ring.reverse();
+    }
+    Ok(ring)
+}
+
+/// The layers and the height of a keep-out, from the record before its points. A side that is not
+/// known forbids every layer; a height of nothing forbids every part.
+fn keepout_header(
+    records: &[Vec<String>],
+    kind: Forbids,
+    unit: f64,
+) -> Result<(KeepoutSide, Option<Length>), CadError> {
+    let header = records.iter().find(|r| r.len() < 4);
+    let side = match header.and_then(|r| r.first()) {
+        Some(word) if kind != Forbids::Via => KeepoutSide::EVERY
+            .into_iter()
+            .find(|s| s.name().eq_ignore_ascii_case(word))
+            .unwrap_or(KeepoutSide::All),
+        _ => KeepoutSide::All,
+    };
+    let height = match header {
+        Some(r) if kind == Forbids::Place && r.len() > 1 => Some(length(number(r, 1)? * unit)?),
+        _ => None,
+    };
+    Ok((side, height.filter(|h| h.get() > 0)))
+}
+
 /// The outlines of a board file as a text DXF drawing in millimetres, one layer for each kind, which
 /// `sketch-import --layers` takes one at a time.
 pub fn drawing(regions: &[Region]) -> String {
@@ -470,13 +511,20 @@ pub fn read(
         layer: "BOARD",
         corners: corners.iter().map(|(x, y)| (x.get(), y.get())).collect(),
     }];
-    let (mut keepouts, mut other_outlines, mut unreadable) = (0, 0, 0);
-    for hole in &rest {
-        match region("CUTOUT", hole) {
-            Some(area) => regions.push(area),
-            None => unreadable += 1,
-        }
+    let (mut other_outlines, mut unreadable) = (0, 0);
+    if rest.len() > MAX_CUTOUTS {
+        return Err(bad("there are more cutouts than the limit"));
     }
+    let mut openings = Vec::new();
+    for hole in &rest {
+        // a board is never made without one of its cutouts
+        let area = region("CUTOUT", hole)
+            .filter(|a| a.corners.len() <= limits.max_outline_points)
+            .ok_or_else(|| bad("a cutout of the board cannot be read"))?;
+        openings.push(ring_of(&area.corners)?);
+        regions.push(area);
+    }
+    let mut kept = Vec::new();
     for (name, forbids) in REGIONS {
         for section in all.iter().filter(|s| s.name == name) {
             // the first record of most of these sections names layers, a side or a height: a point
@@ -496,17 +544,29 @@ pub fn read(
                 unreadable += 1;
             }
             for shape in &found {
-                match region(name, shape) {
-                    Some(area) => {
-                        regions.push(area);
-                        if forbids {
-                            keepouts += 1;
-                        } else {
-                            other_outlines += 1;
+                let Some(area) = region(name, shape) else {
+                    unreadable += 1;
+                    continue;
+                };
+                match forbids {
+                    Some(kind) => {
+                        if area.corners.len() > limits.max_outline_points {
+                            return Err(bad("a keep-out has more points than the limit"));
                         }
+                        if kept.len() >= MAX_KEEPOUTS {
+                            return Err(bad("there are more keep-outs than the limit"));
+                        }
+                        let (side, height) = keepout_header(&section.records, kind, unit)?;
+                        kept.push(Keepout {
+                            kind,
+                            side,
+                            height,
+                            outline: ring_of(&area.corners)?,
+                        });
                     }
-                    None => unreadable += 1,
+                    None => other_outlines += 1,
                 }
+                regions.push(area);
             }
         }
     }
@@ -626,6 +686,7 @@ pub fn read(
     }
 
     let tallest = parts.iter().filter(|p| !p.bottom).map(|p| p.height).max();
+    let keepouts = kept.len();
     Ok(IdfImport {
         artifact: BoardArtifact {
             board: BoardInterface {
@@ -637,6 +698,8 @@ pub fn read(
             },
             parts,
             connectors: Vec::new(),
+            cutouts: openings,
+            keepouts: kept,
         },
         regions,
         keepouts,
@@ -673,10 +736,24 @@ fn quoted(text: &str) -> String {
 /// a date and gets the first one.
 const SOURCE: &str = "\"EH3D-PHOENIX-CAD\" 1970/01/01.00:00:00 1";
 
-fn loop_of(out: &mut String, corners: &[(i64, i64)]) {
+fn loop_of(out: &mut String, label: usize, corners: &[(i64, i64)]) {
     for (x, y) in corners.iter().chain(corners.first()) {
-        let _ = writeln!(out, "0 {} {} 0.0", mm(*x), mm(*y));
+        let _ = writeln!(out, "{label} {} {} 0.0", mm(*x), mm(*y));
     }
+}
+
+/// The corners of a ring, running counter-clockwise or clockwise as asked.
+fn wound(ring: &[(Length, Length)], counter_clockwise: bool) -> Vec<(i64, i64)> {
+    let mut corners: Vec<(i64, i64)> = ring.iter().map(|(x, y)| (x.get(), y.get())).collect();
+    let twice_area: i128 = corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .map(|(a, b)| i128::from(a.0) * i128::from(b.1) - i128::from(b.0) * i128::from(a.1))
+        .sum();
+    if (twice_area < 0) == counter_clockwise {
+        corners.reverse();
+    }
+    corners
 }
 
 /// The board file and the library file of a board.
@@ -687,21 +764,11 @@ pub fn write(artifact: &BoardArtifact, board_name: &str) -> (String, String) {
         quoted(board_name),
         mm(board.thickness.get())
     );
-    let mut corners: Vec<(i64, i64)> = board
-        .outline
-        .iter()
-        .map(|(x, y)| (x.get(), y.get()))
-        .collect();
-    let twice_area: i128 = corners
-        .iter()
-        .zip(corners.iter().cycle().skip(1))
-        .map(|(a, b)| i128::from(a.0) * i128::from(b.1) - i128::from(b.0) * i128::from(a.1))
-        .sum();
-    // the outline of a board runs counter-clockwise
-    if twice_area < 0 {
-        corners.reverse();
+    // the outline of a board runs counter-clockwise, its cutouts clockwise
+    loop_of(&mut emn, 0, &wound(&board.outline, true));
+    for (i, cutout) in artifact.cutouts.iter().enumerate() {
+        loop_of(&mut emn, i + 1, &wound(cutout, false));
     }
-    loop_of(&mut emn, &corners);
     emn.push_str(".END_BOARD_OUTLINE\n.DRILLED_HOLES\n");
     for h in &board.holes {
         let _ = writeln!(
@@ -712,7 +779,29 @@ pub fn write(artifact: &BoardArtifact, board_name: &str) -> (String, String) {
             mm(h.y.get())
         );
     }
-    emn.push_str(".END_DRILLED_HOLES\n.PLACEMENT\n");
+    emn.push_str(".END_DRILLED_HOLES\n");
+    for k in &artifact.keepouts {
+        let (section, header) = match k.kind {
+            Forbids::Route => ("ROUTE_KEEPOUT", Some(k.side.name().to_ascii_uppercase())),
+            Forbids::Via => ("VIA_KEEPOUT", None),
+            Forbids::Place => {
+                let side = match k.side {
+                    KeepoutSide::Top => "TOP",
+                    KeepoutSide::Bottom => "BOTTOM",
+                    _ => "BOTH",
+                };
+                let height = mm(k.height.map_or(0, Length::get));
+                ("PLACE_KEEPOUT", Some(format!("{side} {height}")))
+            }
+        };
+        let _ = writeln!(emn, ".{section} UNOWNED");
+        if let Some(header) = header {
+            let _ = writeln!(emn, "{header}");
+        }
+        loop_of(&mut emn, 0, &wound(&k.outline, true));
+        let _ = writeln!(emn, ".END_{section}");
+    }
+    emn.push_str(".PLACEMENT\n");
     let mut emp = format!(".HEADER\nLIBRARY_FILE 3.0 {SOURCE}\n.END_HEADER\n");
     for (i, part) in artifact.parts.iter().enumerate() {
         let n = i + 1;
@@ -736,7 +825,7 @@ pub fn write(artifact: &BoardArtifact, board_name: &str) -> (String, String) {
         if part.bottom {
             rect.reverse();
         }
-        loop_of(&mut emp, &rect);
+        loop_of(&mut emp, 0, &rect);
         emp.push_str(".END_ELECTRICAL\n");
     }
     emn.push_str(".END_PLACEMENT\n");
@@ -843,8 +932,23 @@ mod tests {
         assert_eq!(again.artifact, first);
         assert_eq!(
             (again.cutouts, again.holes_left_out, again.without_shape),
-            (0, 0, 0)
+            (1, 0, 0)
         );
+    }
+
+    #[test]
+    fn cutouts_and_keepouts_go_to_idf_and_come_back() {
+        let board = crate::boardart::tests::shaped();
+        let (emn, emp) = write(&board, "shaped");
+        let got = take(&emn, Some(&emp), Holes::Mounting);
+        assert_eq!((got.cutouts, got.keepouts, got.unreadable), (1, 3, 0));
+        assert_eq!(got.artifact.cutouts, board.cutouts);
+        assert_eq!(got.artifact.keepouts, board.keepouts);
+        assert_eq!(got.artifact.version(), 2);
+        // a cutout that cannot be read stops the import
+        let broken = emn.replace(".END_BOARD_OUTLINE", "9 1.0 1.0 0.0\n.END_BOARD_OUTLINE");
+        let error = read(&broken, Some(&emp), Holes::All, 5_000, &limits()).unwrap_err();
+        assert_eq!(error.code(), "PHOENIX-CAD-066");
     }
 
     #[test]

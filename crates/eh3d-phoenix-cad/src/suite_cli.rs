@@ -35,8 +35,8 @@ use eh3d_project::{
 };
 
 use crate::boardart::{
-    self, BoardArtifact, Change, ARTIFACT, ARTIFACT_VERSION, MOUNTS_ENTRY, SNAPSHOT_ENTRY,
-    SOURCE_BRANCH, SOURCE_ENTRY,
+    self, BoardArtifact, Change, ARTIFACT, MOUNTS_ENTRY, SNAPSHOT_ENTRY, SOURCE_BRANCH,
+    SOURCE_ENTRY,
 };
 use crate::boardfit::{self, BoxRequest, Outcome, Trouble};
 use crate::config::Settings;
@@ -648,12 +648,12 @@ fn board_now(project: &mut Project, lib: &Settings) -> Result<(BoardArtifact, Ve
     Ok((artifact, canonical))
 }
 
-fn reference(project: &Project) -> Result<Dependency, CadError> {
+fn reference(project: &Project, version: u32) -> Result<Dependency, CadError> {
     project
         .dependency_on(
             SOURCE_BRANCH,
             ARTIFACT,
-            ARTIFACT_VERSION,
+            version,
             vec![PROJECT_ENTRY.to_owned(), SNAPSHOT_ENTRY.to_owned()],
         )
         .map_err(|e| CadError::SuiteBranch(e.to_string()))
@@ -761,7 +761,7 @@ pub(crate) fn make_box(
     document
         .set_mechanical(&mech, &s.lib.mechanical)
         .map_err(say(lang))?;
-    let depends = vec![reference(&project).map_err(say(lang))?];
+    let depends = vec![reference(&project, artifact.version()).map_err(say(lang))?];
     let changes = BTreeMap::from([
         (PROJECT_ENTRY.to_owned(), Some(document.to_bytes())),
         (SNAPSHOT_ENTRY.to_owned(), Some(canonical)),
@@ -794,6 +794,8 @@ fn change_line(out: &mut String, change: &Change, lang: Lang) {
         Change::HoleResized(n) => (Msg::ChangeHoleResized, n.as_str()),
         Change::Parts => (Msg::ChangeParts, ""),
         Change::Connectors => (Msg::ChangeConnectors, ""),
+        Change::Cutouts => (Msg::ChangeCutouts, ""),
+        Change::Keepouts => (Msg::ChangeKeepouts, ""),
     };
     line(out, message, lang, &[name]);
 }
@@ -841,7 +843,7 @@ pub(crate) fn follow_board(file: &Path, s: &All, lang: Lang, how: &SaveSettings)
     document
         .set_mechanical(&mech, &s.lib.mechanical)
         .map_err(say(lang))?;
-    let depends = vec![reference(&project).map_err(say(lang))?];
+    let depends = vec![reference(&project, artifact.version()).map_err(say(lang))?];
     let changes = BTreeMap::from([
         (PROJECT_ENTRY.to_owned(), Some(document.to_bytes())),
         (SNAPSHOT_ENTRY.to_owned(), Some(canonical)),
