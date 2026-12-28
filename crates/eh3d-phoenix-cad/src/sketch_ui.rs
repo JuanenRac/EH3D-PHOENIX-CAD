@@ -1886,7 +1886,7 @@ impl SketchEditor {
         };
         match self.kind_of(*id)? {
             Kind::Circle | Kind::Arc => Some((*id, true)),
-            Kind::Ellipse => Some((*id, false)),
+            Kind::Ellipse | Kind::Spline => Some((*id, false)),
             _ => None,
         }
     }
@@ -3963,6 +3963,29 @@ mod tests {
         click(&mut e, -60.0, -40.0);
         assert_eq!(count(&e, Kind::Spline), 4);
         assert!(!e.is_drawing());
+        // a tangent from a point to a span of the spline: the first span runs from the first
+        // to the second third of the control polygon
+        e.set_tool(Tool::Tangent);
+        click(&mut e, -60.0, -20.0);
+        let on = e
+            .sketch
+            .elements()
+            .iter()
+            .find_map(|entry| match &entry.element {
+                Element::Spline { controls } => {
+                    Some(controls.map(|id| match e.sketch.element(id) {
+                        Some(Element::Point { x, y }) => {
+                            (x.get() as f64 / 1.0e6, y.get() as f64 / 1.0e6)
+                        }
+                        _ => (0.0, 0.0),
+                    }))
+                }
+                _ => None,
+            })
+            .map(|c| crate::sketch::curve::spline_at(&c, 0.5))
+            .unwrap();
+        click(&mut e, on.0, on.1);
+        assert_eq!(count(&e, Kind::Line), 2);
     }
 
     #[test]
