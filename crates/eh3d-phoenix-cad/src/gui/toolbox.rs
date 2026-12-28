@@ -371,11 +371,17 @@ impl App {
             }
         }
         let mut open = true;
+        // never larger than the window of the program, whatever its size
+        let room = ctx.content_rect().size();
+        let size = [
+            (room.x - 40.0).clamp(300.0, 940.0),
+            (room.y - 70.0).clamp(200.0, 620.0),
+        ];
         egui::Window::new(say(&TITLE, lang))
             .open(&mut open)
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size([940.0, 620.0])
+            .fixed_size(size)
             .show(ctx, |ui| {
                 let not_yet = NOT_AVAILABLE.get(dockui::view_lang(lang));
                 ui.horizontal(|ui| {
@@ -410,11 +416,14 @@ impl App {
 
     fn commands_tab(&mut self, ui: &mut egui::Ui, form: &mut Toolbox) {
         let lang = self.win.lang;
+        let room = ui.available_size();
+        let list_width = (room.x * 0.32).clamp(160.0, 300.0);
+        let form_width = (room.x - list_width - 24.0).max(120.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(300.0);
+                ui.set_width(list_width);
                 egui::ComboBox::from_id_salt("toolbox_group")
-                    .width(290.0)
+                    .width(list_width - 10.0)
                     .selected_text(say(form.group.words(), lang))
                     .show_ui(ui, |ui| {
                         for group in Group::ALL {
@@ -424,7 +433,7 @@ impl App {
                 let mut chosen = None;
                 egui::ScrollArea::vertical()
                     .id_salt("toolbox_list")
-                    .max_height(540.0)
+                    .max_height((room.y - 40.0).max(80.0))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for command in toolbox::COMMANDS.iter().filter(|c| c.group == form.group) {
@@ -440,8 +449,13 @@ impl App {
             });
             ui.separator();
             ui.vertical(|ui| {
-                ui.set_width(610.0);
-                self.command_form(ui, form);
+                ui.set_width(form_width);
+                // in a small window the form is scrolled, so that the run button is never lost
+                egui::ScrollArea::both()
+                    .id_salt("toolbox_command")
+                    .max_height(room.y)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.command_form(ui, form));
             });
         });
     }
@@ -453,6 +467,8 @@ impl App {
         // the project of the window is proposed for a field that reads one
         let project = self.win.path.clone();
         let mut browse = None;
+        // the boxes take what the labels and the button beside them leave
+        let box_width = (ui.available_width() - 260.0).clamp(140.0, 360.0);
         egui::Grid::new(("toolbox_form", command.id))
             .num_columns(2)
             .spacing(egui::vec2(10.0, 5.0))
@@ -480,16 +496,16 @@ impl App {
                                     *value = path.display().to_string();
                                 }
                             }
-                            ui.add(egui::TextEdit::singleline(value).desired_width(360.0));
+                            ui.add(egui::TextEdit::singleline(value).desired_width(box_width));
                             if ui.button(say(&BROWSE, lang)).clicked() {
                                 browse = Some(i);
                             }
                         }
                         Kind::Out => {
-                            ui.add(egui::TextEdit::singleline(value).desired_width(360.0));
+                            ui.add(egui::TextEdit::singleline(value).desired_width(box_width));
                         }
                         Kind::Text | Kind::Several => {
-                            ui.add(egui::TextEdit::singleline(value).desired_width(360.0));
+                            ui.add(egui::TextEdit::singleline(value).desired_width(box_width));
                         }
                         Kind::Quantity(unit) => {
                             controls::unit_field(ui, value, unit, 0.5, 140.0);
@@ -629,7 +645,7 @@ impl App {
         egui::ScrollArea::both()
             .id_salt("toolbox_answer")
             .auto_shrink([false, false])
-            .max_height(ui.available_height())
+            .max_height(ui.available_height().max(120.0))
             .show(ui, |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(&form.answer).monospace()).extend());
             });
@@ -671,9 +687,11 @@ impl App {
             section,
             ..
         } = form;
-        egui::ScrollArea::vertical()
+        // room is left under the list for the note and the button that saves
+        let below = 90.0;
+        egui::ScrollArea::both()
             .id_salt("toolbox_settings")
-            .max_height(500.0)
+            .max_height((ui.available_height() - below).clamp(80.0, 500.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Grid::new(("settings", section.as_str()))

@@ -64,6 +64,8 @@ use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
 mod modelview;
+#[cfg(test)]
+mod paneltests;
 mod ribbon;
 mod signing;
 mod texts;
@@ -4194,6 +4196,13 @@ impl Shell {
 
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl Shell {
+    /// One frame of the window.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // the passwords of encrypted branches live in memory only while the window is open
         if ctx.input(|i| i.viewport().close_requested()) {
