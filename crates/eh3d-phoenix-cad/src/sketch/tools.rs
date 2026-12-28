@@ -11,6 +11,7 @@
 //! a tangent line says the same thing twice at the point of contact, and the solver would call the
 //! sketch over-constrained.
 
+use super::curve::{spline_at, spline_weights, weighted};
 use super::{bad_element, Constraint, Element, ElementId, Sketch};
 use crate::{CadError, Length};
 
@@ -134,32 +135,92 @@ impl Sketch {
         Ok(made)
     }
 
-    /// A line from the point `start` that touches a circle, an arc or an ellipse: of the two there
-    /// are, the one whose point of contact is nearer to `near` (millimetres). The point of contact
-    /// is a new point. Returns the line.
+    /// The places where a line from `from` touches a span of a spline: the roots of the cross
+    /// product of the way to the curve and its direction, looked for between equal steps of the
+    /// parameter and then halved down.
+    fn spline_contacts(&self, controls: &[ElementId; 4], from: P) -> Result<Vec<P>, CadError> {
+        const STEPS: usize = 512;
+        let mut c = [(0.0, 0.0); 4];
+        for (place, id) in c.iter_mut().zip(controls) {
+            *place = self.place_of(*id)?;
+        }
+        let side = |t: f64| {
+            let at = spline_at(&c, t);
+            let along = weighted(&c, &spline_weights(t).1);
+            (at.0 - from.0) * along.1 - (at.1 - from.1) * along.0
+        };
+        let mut found = Vec::new();
+        let mut before = side(0.0);
+        for step in 1..=STEPS {
+            let (mut low, mut high) =
+                ((step - 1) as f64 / STEPS as f64, step as f64 / STEPS as f64);
+            let after = side(high);
+            if before == 0.0 || before * after < 0.0 || (step == STEPS && after == 0.0) {
+                if before == 0.0 {
+                    high = low;
+                } else if after == 0.0 {
+                    low = high;
+                } else {
+                    for _ in 0..60 {
+                        let middle = (low + high) / 2.0;
+                        if side(middle) * before < 0.0 {
+                            high = middle;
+                        } else {
+                            low = middle;
+                        }
+                    }
+                }
+                let at = spline_at(&c, (low + high) / 2.0);
+                // a start on the curve has no line to it
+                if distance(at, from) > 1.0e-5 {
+                    found.push(at);
+                }
+            }
+            before = after;
+        }
+        Ok(found)
+    }
+
+    /// A line from the point `start` that touches a circle, an arc, an ellipse or a span of a
+    /// spline: of those there are, the one whose point of contact is nearer to `near`
+    /// (millimetres). The point of contact is a new point. Returns the line.
     pub fn add_tangent_line(
         &mut self,
         start: ElementId,
         curve: ElementId,
         near: (f64, f64),
     ) -> Result<ElementId, CadError> {
-        let round = self.round_of(curve)?;
-        let from = round.unit(self.place_of(start)?);
-        let d = from.0.hypot(from.1);
-        // the small margin keeps out a start that lies on the curve to the rounding of a nanometre
-        if d <= 1.000_001 {
-            return Err(bad_element(
-                "the start of a tangent line lies outside the curve",
-            ));
-        }
-        let base = from.1.atan2(from.0);
-        let half = (1.0 / d).acos();
-        let [p, q] = [base + half, base - half].map(|t| round.back((t.cos(), t.sin())));
-        let contact = if distance(p, near) <= distance(q, near) {
-            p
-        } else {
-            q
+        let contacts = match self.element(curve) {
+            Some(Element::Spline { controls }) => {
+                let found = self.spline_contacts(controls, self.place_of(start)?)?;
+                if found.is_empty() {
+                    return Err(bad_element(
+                        "no line from that start touches this span of the spline",
+                    ));
+                }
+                found
+            }
+            _ => {
+                let round = self.round_of(curve)?;
+                let from = round.unit(self.place_of(start)?);
+                let d = from.0.hypot(from.1);
+                // the small margin keeps out a start on the curve to the rounding of a nanometre
+                if d <= 1.000_001 {
+                    return Err(bad_element(
+                        "the start of a tangent line lies outside the curve",
+                    ));
+                }
+                let base = from.1.atan2(from.0);
+                let half = (1.0 / d).acos();
+                [base + half, base - half]
+                    .map(|t| round.back((t.cos(), t.sin())))
+                    .to_vec()
+            }
         };
+        let contact = contacts
+            .into_iter()
+            .min_by(|a, b| distance(*a, near).total_cmp(&distance(*b, near)))
+            .ok_or_else(|| bad_element("the curve has no tangent from there"))?;
         let before = self.clone();
         let made = (|| {
             let end = self.add_point(length(contact.0)?, length(contact.1)?)?;
@@ -273,6 +334,40 @@ mod tests {
     fn off(line: (P, P), c: P) -> f64 {
         let (a, b) = line;
         ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / distance(a, b)
+    }
+
+    #[test]
+    fn a_tangent_line_touches_a_span_of_a_spline_and_holds_when_solved() {
+        let mut s = Sketch::new(
+            "tangent",
+            super::super::SketchPlane::on_face(crate::Face::Top),
+        )
+        .unwrap();
+        let mm = |v: i64| Length::from_mm(v).unwrap();
+        let controls: Vec<ElementId> = [(0, 0), (10, 20), (30, 20), (40, 0)]
+            .iter()
+            .map(|p| s.add_point(mm(p.0), mm(p.1)).unwrap())
+            .collect();
+        let span = s.add_spline_chain(&controls).unwrap()[0];
+        let start = s.add_point(mm(0), mm(20)).unwrap();
+        // just above the top of the arch: the one tangent touches on the far side
+        let left = s.add_tangent_line(start, span, (25.0, 18.0)).unwrap();
+        let end = |s: &Sketch, line: ElementId| match s.element(line) {
+            Some(Element::Line { b, .. }) => s.place_of(*b).unwrap(),
+            _ => panic!("not a line"),
+        };
+        let (x, y) = end(&s, left);
+        assert!(x > 20.0 && x < 28.4 && y > 16.0, "{x} {y}");
+        let c = [(0.0, 0.0), (10.0, 20.0), (30.0, 20.0), (40.0, 0.0)];
+        let near = (0..=4000)
+            .map(|k| distance(spline_at(&c, f64::from(k) / 4000.0), (x, y)))
+            .fold(f64::MAX, f64::min);
+        assert!(near < 0.01, "{near}");
+        // a start on the curve, or one from which no line touches, is refused and changes nothing
+        let inside = s.add_point(mm(20), mm(5)).unwrap();
+        let before = s.clone();
+        assert!(s.add_tangent_line(inside, span, (0.0, 0.0)).is_err());
+        assert_eq!(s, before);
     }
 
     #[test]

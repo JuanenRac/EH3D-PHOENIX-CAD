@@ -8,6 +8,7 @@
 //!
 //! * `eh3d-info`, `eh3d-save`, `eh3d-open`, `eh3d-import`, `eh3d-meta`: the file and the branch
 //!   `cad`;
+//! * `eh3d-feature`: the extrusions and pockets of its history;
 //! * `eh3d-sign`, `eh3d-keygen`: the signature of the file;
 //! * `eh3d-encrypt`, `eh3d-decrypt`: a branch of this program under a password, and back in clear;
 //! * `eh3d-new`, `eh3d-board`, `eh3d-check`, `eh3d-openings`, `eh3d-publish`: the box made from
@@ -57,8 +58,10 @@ use crate::units::parse_length;
 use crate::window::{error_text, Window};
 use crate::{CadError, Length};
 
+mod feature;
+
 /// The commands of this module, for the program to know which words are theirs.
-pub const COMMANDS: [&str; 17] = [
+pub const COMMANDS: [&str; 18] = [
     "eh3d-info",
     "eh3d-save",
     "eh3d-open",
@@ -66,6 +69,7 @@ pub const COMMANDS: [&str; 17] = [
     "eh3d-board",
     "eh3d-check",
     "eh3d-openings",
+    "eh3d-feature",
     "eh3d-publish",
     "eh3d-import",
     "eh3d-meta",
@@ -303,6 +307,7 @@ fn dispatch(command: &str, args: &[String]) -> Answer {
         "eh3d-board" => take_board(args),
         "eh3d-check" => check(args),
         "eh3d-openings" => openings(args),
+        "eh3d-feature" => feature::feature(args),
         "eh3d-publish" => publish(args),
         "eh3d-import" => import(args),
         "eh3d-meta" => metadata(args),
