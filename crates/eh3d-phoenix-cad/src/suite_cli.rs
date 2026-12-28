@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
 use std::path::Path;
 
+use zeroize::Zeroizing;
+
 use eh3d_project::keylock::MAX_PASSWORD_BYTES;
 use eh3d_project::meta::{LocalText, REPORT_FILE};
 use eh3d_project::suitetext::{fill as suite_fill, S};
@@ -40,13 +42,14 @@ use crate::boardfit::{self, BoxRequest, Outcome, Trouble};
 use crate::config::Settings;
 use crate::eh3dfile::{self, SaveSettings, BRANCH, DOCS_BRANCH, PROJECT_ENTRY};
 use crate::export::{write_bytes, Format};
+use crate::featuredag::HistorySettings;
 use crate::flatpanels;
 use crate::lang::{fill, Lang, Msg};
-use crate::mechanical::{Mechanical, MECHANICAL_DOMAIN};
+use crate::mechanical::Mechanical;
 use crate::mount::BoreKind;
 use crate::paramreport::{self, Breach};
 use crate::profile::ProfileLimits;
-use crate::project::{Document, PARAMETERS_DOMAIN};
+use crate::project::Document;
 use crate::scad::mm_text;
 use crate::select;
 use crate::signing;
@@ -95,8 +98,14 @@ const PASSWORD_SWITCH: &str = "--password-stdin";
 
 /// Reads a password as one line, without the end of the line.
 fn read_password(input: &mut dyn BufRead) -> Result<Password, String> {
+    let mut line = read_password_line(input)?;
+    Ok(Password::new(std::mem::take(&mut *line)))
+}
+
+/// The text of [`read_password`], wiped when it is dropped.
+fn read_password_line(input: &mut dyn BufRead) -> Result<Zeroizing<String>, String> {
     // room for the longest password and its end, so that no copy is left behind while it grows
-    let mut line = String::with_capacity(MAX_PASSWORD_BYTES + 3);
+    let mut line = Zeroizing::new(String::with_capacity(MAX_PASSWORD_BYTES + 3));
     let read = input
         .take(MAX_PASSWORD_BYTES as u64 + 3)
         .read_line(&mut line);
@@ -104,10 +113,8 @@ fn read_password(input: &mut dyn BufRead) -> Result<Password, String> {
         line.pop();
     }
     let usable = read.is_ok() && !line.is_empty() && line.len() <= MAX_PASSWORD_BYTES;
-    // wiped when dropped, also when it is not used
-    let password = Password::new(line);
     if usable {
-        Ok(password)
+        Ok(line)
     } else {
         Err(format!(
             "{PASSWORD_SWITCH}: the standard input has no password that can be used"
@@ -128,6 +135,71 @@ pub fn run(command: &str, args: &[String]) -> Answer {
         None
     };
     run_with(command, args, password.as_ref())
+}
+
+/// The commands that read a password of their own, or that open a window.
+const OWN_PASSWORD: [&str; 5] = [
+    "eh3d-sign",
+    "eh3d-keygen",
+    "eh3d-encrypt",
+    "eh3d-decrypt",
+    "gui",
+];
+
+/// For any other command: with `--password-stdin`, opens the encrypted branches of this program in
+/// the `.eh3d` files that the command names, with the password of the first line of `input`, and
+/// gives the arguments without the switch. The password stays in memory and what is saved into an
+/// encrypted branch is encrypted again. `None` when the switch is not there or the command is one
+/// that reads it itself; the commands of the server do not take it, so that nothing that is
+/// encrypted on this computer is sent in clear.
+pub fn open_encrypted(
+    args: &[String],
+    input: &mut dyn BufRead,
+) -> Result<Option<Vec<String>>, String> {
+    let Some(command) = args.first() else {
+        return Ok(None);
+    };
+    if !args.iter().any(|a| a == PASSWORD_SWITCH)
+        || OWN_PASSWORD.contains(&command.as_str())
+        || crate::server_cli::COMMANDS.contains(&command.as_str())
+    {
+        return Ok(None);
+    }
+    let rest: Vec<String> = args
+        .iter()
+        .filter(|a| *a != PASSWORD_SWITCH)
+        .cloned()
+        .collect();
+    let files: Vec<&Path> = rest
+        .iter()
+        .skip(1)
+        .map(Path::new)
+        .filter(|p| eh3dfile::is_eh3d(p) && p.is_file())
+        .collect();
+    if files.is_empty() {
+        return Err(format!(
+            "{PASSWORD_SWITCH} needs a project file .eh3d that exists"
+        ));
+    }
+    let line = read_password_line(input)?;
+    for file in files {
+        // a file that cannot be opened is told by the command itself
+        let Ok(branches) = eh3dfile::encrypted_branches(file) else {
+            continue;
+        };
+        let mut refused = None;
+        let mut opened = 0;
+        for branch in &branches {
+            match eh3dfile::unlock(file, branch, line.as_str().to_owned()) {
+                Ok(()) => opened += 1,
+                Err(e) => refused = Some(e),
+            }
+        }
+        if let Some(e) = refused.filter(|_| opened == 0) {
+            return Err(format!("{}: {e}", file.display()));
+        }
+    }
+    Ok(Some(rest))
 }
 
 fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answer {
@@ -322,6 +394,7 @@ pub(crate) struct All {
     pub(crate) lib: Settings,
     pub(crate) ui: UiSettings,
     pub(crate) sketch: SketchSettings,
+    pub(crate) history: HistorySettings,
 }
 
 pub(crate) fn settings(config: Option<&str>) -> Result<All, String> {
@@ -333,7 +406,19 @@ pub(crate) fn settings(config: Option<&str>) -> Result<All, String> {
             SketchSettings::with_user_config(&text).map_err(|e| format!("{path}: {e}"))?
         }
     };
-    Ok(All { lib, ui, sketch })
+    let history = match config {
+        None => HistorySettings::defaults(),
+        Some(path) => {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            HistorySettings::with_user_config(&text).map_err(|e| format!("{path}: {e}"))?
+        }
+    };
+    Ok(All {
+        lib,
+        ui,
+        sketch,
+        history,
+    })
 }
 
 fn say(lang: Lang) -> impl Fn(CadError) -> String {
@@ -577,7 +662,8 @@ fn reference(project: &Project) -> Result<Dependency, CadError> {
 /// The recipe kept in the branch `cad`, with its sketches, and the document it came from.
 fn recipe(file: &Path, s: &All) -> Result<(Document, Mechanical), CadError> {
     let bytes = eh3dfile::read_cad_project(file, MAX_BYTES)?;
-    let opened = Document::open(&bytes, bytes.len(), &[MECHANICAL_DOMAIN, PARAMETERS_DOMAIN])?;
+    let (opened, _) =
+        Document::open_keeping_history(&bytes, bytes.len(), s.history.clone(), &s.lib)?;
     if opened.read_only {
         return Err(CadError::Format(
             "the project has a part this version does not understand and is not edited".to_owned(),

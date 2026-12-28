@@ -259,6 +259,8 @@ struct Model {
     build: Vec<(u64, Transform)>,
     /// The lists of colours by their id.
     colours: BTreeMap<u64, Vec<Option<[u8; 3]>>>,
+    /// The names of the materials of the lists of base materials, by the id of the list.
+    materials: BTreeMap<u64, Vec<String>>,
 }
 
 impl Model {
@@ -306,6 +308,7 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
         order: Vec::new(),
         build: Vec::new(),
         colours: BTreeMap::new(),
+        materials: BTreeMap::new(),
     };
     // the list of colours that is open
     let mut group: Option<u64> = None;
@@ -342,6 +345,14 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                         };
                         if let Some(list) = group.and_then(|g| model.colours.get_mut(&g)) {
                             list.push(attr(&attributes, key).and_then(display_colour));
+                        }
+                        if let Some(g) = group.filter(|_| name == "base") {
+                            let material = attr(&attributes, "name").unwrap_or("").trim();
+                            model
+                                .materials
+                                .entry(g)
+                                .or_default()
+                                .push(material.to_owned());
                         }
                     }
                     "object" => {
@@ -559,6 +570,30 @@ fn model_path(entries: &[(String, Vec<u8>)]) -> Result<String, String> {
     Ok(usual)
 }
 
+/// The names of the materials that an object and its components use, each once. A material whose
+/// name is only the colour (`#RRGGBB`, as some programs write) names nothing.
+fn material_names(model: &Model, id: u64, depth: usize, out: &mut Vec<String>) {
+    let Some(object) = model.objects.get(&id).filter(|_| depth <= MAX_DEPTH) else {
+        return;
+    };
+    let used = object
+        .paint
+        .iter()
+        .chain(object.painted.iter().flatten())
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    for (list, place) in used {
+        if let Some(name) = model.materials.get(&list).and_then(|l| l.get(place)) {
+            if !name.is_empty() && !name.starts_with('#') && !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+    }
+    for (component, _) in &object.components {
+        material_names(model, *component, depth + 1, out);
+    }
+}
+
 /// The solids of a 3MF package: one for each item of the build (or for each object when the build
 /// is empty), with the transformation of the item applied and the components put together.
 pub fn read_package(
@@ -604,6 +639,7 @@ pub fn read_package(
         let own = object.and_then(|o| o.paint).and_then(|at| model.colour(at));
         let mut body = Body::new(name, mesh);
         body.paint = Paint::new(own, colours);
+        material_names(&model, id, 0, &mut body.materials);
         bodies.push(body);
     }
     Ok(bodies)
@@ -616,6 +652,24 @@ mod tests {
 
     fn limits() -> ZipLimits {
         ZipLimits::new(100, 4096)
+    }
+
+    #[test]
+    fn the_names_of_the_materials_of_a_solid_are_read_and_come_back_from_the_writer() {
+        let model = wrap(
+            "millimeter",
+            &format!(
+                "<basematerials id='7'><base name='PLA' displaycolor='#FF0000'/>\
+                 <base name='#00FF00' displaycolor='#00FF00'/></basematerials>{}",
+                tetra(1).replace("type='model'", "type='model' pid='7' pindex='0'")
+            ),
+            "",
+        );
+        let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
+        assert_eq!(bodies[0].materials, ["PLA"]);
+        let written = crate::interchange::three_mf_coloured(&[("a", &bodies[0].mesh, "PETG")]);
+        let again = read_package(&written, &limits(), 1000).unwrap();
+        assert_eq!(again[0].materials, ["PETG"]);
     }
 
     /// The model of a tetrahedron as object `id`, with spaces, tabs and single quotes as another

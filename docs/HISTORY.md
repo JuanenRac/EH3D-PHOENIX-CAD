@@ -39,7 +39,7 @@ A feature depends on its inputs and on the parameters its expressions name; a pa
 
 ## The file
 
-The history is the critical domain `history` of the project file (`Document::set_history`, `Document::history`). A program that does not know the domain opens the project read-only. The text is written in one canonical form, so the same history gives the same bytes and a text that is not in that form is refused:
+The history is the critical domain `history` of the project file (`Document::set_history`, `Document::history`). A program that does not know the domain opens the project read-only. The window and the works on the box of a suite project know it: they edit the box and keep the history byte for byte, and open the project read-only when the history cannot be read (a newer version, damage or more than the limits of `[history]`). The text is written in one canonical form, so the same history gives the same bytes and a text that is not in that form is refused:
 
 ```text
 history 1                    (history 2 when a node has a free attribute)

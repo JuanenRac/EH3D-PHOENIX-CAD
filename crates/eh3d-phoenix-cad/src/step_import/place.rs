@@ -174,6 +174,7 @@ pub(super) fn place_solids(
             };
             bodies.push((
                 Body {
+                    materials: Vec::new(),
                     name: String::new(),
                     mesh,
                     names: None,

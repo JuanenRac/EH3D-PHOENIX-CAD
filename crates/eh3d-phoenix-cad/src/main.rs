@@ -77,7 +77,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad mesh-bool FIRST SECOND OUT --op union|difference|intersection [--max-triangles N] [--ascii] [--overwrite] [--lang CODE] [--config FILE]   the union, the difference or the intersection of the solids of the first file with the solid of the second (several solids there are joined first), both closed surfaces of any shape; the second is moved by less than a nanometre so that faces in one plane never touch exactly; exit 1 when a result is empty or is not a closed surface
   eh3d-phoenix-cad mesh-round FILE OUT --edge X:Y:Z..X:Y:Z --radius LENGTH [--chamfer] [--segments N] [--max-triangles N] [--overwrite] [--lang CODE] [--config FILE]   fills a concave edge, or with --chamfer cuts a flat face at that distance on a convex one; rounds a straight edge along an axis (the convex edge of two flat faces square to each other, running to the ends of the solid) with a quarter cylinder, by taking a tool off the solid with the boolean operation
   eh3d-phoenix-cad mesh-round-rim FILE OUT --centre X:Y:Z --axis x|y|z --circle LENGTH --radius LENGTH [--chamfer] [--segments N] [--max-triangles N] [--overwrite] [--lang CODE] [--config FILE]   fills a concave rim (the root of a boss), or with --chamfer cuts a cone at that distance; rounds the circular rim of a flat face and a cylinder about an axis (the outer rim of a boss or the rim of a hole) with a quarter of a torus, by taking a tool turned round the axis off the solid with the boolean operation
-  eh3d-phoenix-cad idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT.phoenixproj] [--overwrite] [--lang CODE] [--config FILE]   reads an IDF 3.0 board file (and its library) into the board of the suite (outline2d.json): the outline and thickness, the mounting holes (or also every unplated one, or all) and the placed components with their heights; with --project the box round that board is written too
+  eh3d-phoenix-cad idf-import BOARD.emn OUT.json [--library LIB.emp] [--holes mtg|npth|all] [--project OUT.phoenixproj] [--drawing OUT.dxf] [--overwrite] [--lang CODE] [--config FILE]   reads an IDF 3.0 board file (and its library) into the board of the suite (outline2d.json): the outline and thickness, the mounting holes (or also every unplated one, or all) and the placed components with their heights; with --project the box round that board is written too; with --drawing the outline, the cutouts, the keepouts and the other outlines are written as layers of a DXF drawing
   eh3d-phoenix-cad idf-export BOARD.json OUT.emn [--library OUT.emp] [--name NAME] [--overwrite] [--lang CODE] [--config FILE]   writes a board of the suite as an IDF 3.0 board file, its holes as unplated mounting holes, and with --library the outlines of its parts
   eh3d-phoenix-cad mesh-draft-check FILE --axis x|y|z [--angle DEGREES] [--lang CODE] [--config FILE]   for a mould of two halves that open along the axis, the area of each solid that the upper and the lower half form, the area with less draft than the angle (1 degree by default) and the undercuts (faces that the solid itself shadows, looked for from four places of each triangle); side cores and the parting surface are not thought of; exit 1 when there is an undercut or too little draft
   eh3d-phoenix-cad mesh-draft FILE OUT --axis x|y|z --neutral LENGTH --angle DEGREES [--ascii] [--overwrite] [--lang CODE] [--config FILE]   leans the side faces of each solid by an angle about a neutral plane across the pull axis (vertices on the side of larger coordinates move across the axis by their distance from the plane times the tangent of the angle, inwards for a positive angle; at most 30 degrees); a side face that crosses the plane is refused (cut the solid there with mesh-clip); exit 1 when a result is not a closed surface
@@ -109,6 +109,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad eh3d-keygen --out SECRET_KEY [--password-stdin] [--lang CODE]   makes a new signing key: the secret file (never over a file that exists, readable by its owner only) and SECRET_KEY.pub, which is what those who check need; with --password-stdin the secret key is under the password of the first line of the standard input (at least 12 characters), otherwise it has none
   eh3d-phoenix-cad eh3d-encrypt FILE.eh3d --password-stdin [--branch cad|docs/cad] [--key-id NAME] [--lang CODE]   puts a branch of this program under the password of the first line of the standard input (at least 12 characters); the names and sizes of its files stay visible, the signature of the branch is removed and a forgotten password cannot be recovered; while it is encrypted the branch is not read and not written over
   eh3d-phoenix-cad eh3d-decrypt FILE.eh3d --password-stdin [--branch cad|docs/cad] [--lang CODE]   writes an encrypted branch of this program in clear again, with its password
+  any other command that names a FILE.eh3d, but the ones of the server, takes --password-stdin: it reads and saves an encrypted branch cad or docs/cad of the file with the password of the first line of the standard input
   eh3d-phoenix-cad mesh-split FILE OUT [--ascii] [--overwrite] [--lang CODE] [--config FILE]   writes each separate piece of a file of triangles to a file of its own, named after OUT with a number (part.stl gives part-1.stl, part-2.stl): the triangles that share a vertex place are one piece, so a closed cavity is a piece of its own; all the files or none, never over a file that exists unless --overwrite is given
   eh3d-phoenix-cad mesh-merge IN IN... --out OUT [--ascii] [--overwrite] [--lang CODE] [--config FILE]   puts the solids of 2 to 100 files of triangles in one file, at the places they have
   eh3d-phoenix-cad mesh-overhang FILE [--angle DEGREES] [--lang CODE] [--config FILE]   for each solid printed along +z, the area that hangs over (faces that look down and lean more than the angle from the vertical, 45 by default), the area that rests on the bed and the height; an area under another solid or face is counted too
@@ -203,6 +204,9 @@ fn open_project(args: &[String], command: &str) -> Result<(Window, Lang), String
     let (settings, ui) = load_settings(config.as_deref())?;
     let mut win = Window::new(lang, settings, ui).map_err(|e| error_text(&e, lang))?;
     win.sketch_settings = load_solver_settings(config.as_deref())?;
+    if let Some(path) = &config {
+        win.use_history_config(path)?;
+    }
     if !win.open(&file) {
         return Err(format!("{}: {}", file.display(), win.status.text(lang)));
     }
@@ -1048,6 +1052,18 @@ fn run_sketch_import(args: &[String]) -> Result<bool, String> {
         )
         .map_err(|e| format!("{}: {e}", file.display()))?;
         unit_nm = Some(1_000_000);
+        if !(report.colours.is_empty() && report.widths.is_empty()) {
+            println!(
+                "{}",
+                eh3d_phoenix_cad::lang::fill(
+                    Msg::SvgStyleLost.tr(lang),
+                    &[
+                        &report.colours.len().to_string(),
+                        &report.widths.len().to_string()
+                    ]
+                )
+            );
+        }
         for (what, count) in &report.skipped {
             println!(
                 "{}",
@@ -1328,7 +1344,10 @@ fn run_mesh_info(args: &[String]) -> Result<bool, String> {
     }
     let mut all_closed = true;
     for eh3d_phoenix_cad::interchange::Body {
-        name: solid, mesh, ..
+        name: solid,
+        mesh,
+        materials,
+        ..
     } in &bodies
     {
         let closed = mesh.check_closed();
@@ -1356,6 +1375,9 @@ fn run_mesh_info(args: &[String]) -> Result<bool, String> {
             mesh.volume_nm3() / 1.0e18,
             area / 1.0e12
         );
+        if !materials.is_empty() {
+            println!("    materials of the file: {}", materials.join(", "));
+        }
         if let Ok(prism) = mesh.as_prism() {
             let corners: usize = prism.outlines.iter().map(Vec::len).sum();
             println!(
@@ -1994,7 +2016,22 @@ fn take_picture(args: &[String]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    // the password of an encrypted branch of the project files that a command names
+    match eh3d_phoenix_cad::suite_cli::open_encrypted(&args, &mut std::io::stdin().lock()) {
+        Ok(Some(rest)) => args = rest,
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(exit_code(&e));
+        }
+    }
+    let code = dispatch(args);
+    eh3d_phoenix_cad::eh3dfile::forget_all();
+    code
+}
+
+fn dispatch(args: Vec<String>) -> ExitCode {
     if shot::wants_picture(&args) {
         #[cfg(feature = "gui")]
         return take_picture(&args);

@@ -55,13 +55,14 @@ use crate::config::{Config, Settings};
 use crate::enclosure::Id;
 use crate::expr::{parse, Constants, ExprLimits, Names, Value};
 use crate::graph::{fnv64, Cache, Graph, NodeState};
+use crate::mechanical::MECHANICAL_DOMAIN;
 use crate::mesh::Mesh;
 use crate::meshbool;
 use crate::messages;
 use crate::plans::model::valid_attr;
 use crate::plans::settings::SheetSettings;
 use crate::prism::{Boolean, Limits, Prism, Solid};
-use crate::project::Document;
+use crate::project::{Document, Opened, PARAMETERS_DOMAIN};
 use crate::vars::check_name;
 use crate::{CadError, Length};
 
@@ -1775,6 +1776,25 @@ fn compute(
 }
 
 impl Document {
+    /// Opens a project for a program that edits its box and keeps its history of features as it is.
+    /// The history is understood when it can be read; one that cannot (of a newer version, damaged
+    /// or over the limits) leaves the project read-only and the reason is given.
+    pub fn open_keeping_history(
+        bytes: &[u8],
+        max_bytes: usize,
+        settings: HistorySettings,
+        cfg: &Settings,
+    ) -> Result<(Opened, Option<CadError>), CadError> {
+        let mut opened = Document::open(
+            bytes,
+            max_bytes,
+            &[MECHANICAL_DOMAIN, PARAMETERS_DOMAIN, HISTORY_DOMAIN],
+        )?;
+        let unknown = opened.document.history(settings, cfg).err();
+        opened.read_only |= unknown.is_some();
+        Ok((opened, unknown))
+    }
+
     /// Writes the history into the domain `history` (critical: a program that does not know it
     /// opens the project read-only).
     pub fn set_history(&mut self, dag: &FeatureDag) -> Result<(), CadError> {

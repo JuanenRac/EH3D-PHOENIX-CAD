@@ -19,8 +19,12 @@
 //! on a screen. Everything it does not draw (text, images, clones, shapes in definitions) is
 //! counted and told by name. It never panics on a damaged file and refuses a drawing with more
 //! lines than it is given room for.
+//!
+//! The layers of Inkscape and of Illustrator become layers of the DXF text (the rest is on the layer
+//! `0`), so they can be listed and chosen. A sketch keeps no colours or line widths: the report names
+//! the ones of the drawing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::threemf::{attr, tokens, Token};
 
@@ -166,12 +170,61 @@ pub struct SvgReport {
     pub shapes: usize,
     /// What was not drawn, by the name of the element, with how many.
     pub skipped: BTreeMap<String, usize>,
+    /// The colours of strokes and fills of the drawing, which a sketch does not keep.
+    pub colours: BTreeSet<String>,
+    /// The widths of strokes of the drawing, which a sketch does not keep.
+    pub widths: BTreeSet<String>,
 }
 
 /// One thing to draw, in millimetres with the second axis up.
 enum Drawn {
     Line(Vec<[f64; 2]>, bool),
     Circle([f64; 2], f64),
+}
+
+/// The layer of what is in no named layer.
+const NO_LAYER: &str = "0";
+
+/// The longest name of a layer.
+const MAX_LAYER_CHARS: usize = 64;
+
+/// The name of the layer that a group makes: the one of a layer of Inkscape (`groupmode` with its
+/// label or identifier) or of Illustrator (`data-name`). A name is one line without commas, which
+/// part the names of `--layers`.
+fn layer_of(element: &str, a: &[(String, String)]) -> Option<String> {
+    if element != "g" {
+        return None;
+    }
+    let name = if attr(a, "groupmode") == Some("layer") {
+        attr(a, "label").or_else(|| attr(a, "id"))
+    } else {
+        attr(a, "data-name")
+    }?;
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| if c == ',' || c.is_control() { '_' } else { c })
+        .take(MAX_LAYER_CHARS)
+        .collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
+/// Notes the colours and widths that an element names, as attributes or in its `style`.
+fn note_style(a: &[(String, String)], report: &mut SvgReport) {
+    let styled = attr(a, "style").unwrap_or("");
+    let declared = styled.split(';').filter_map(|d| d.split_once(':'));
+    let written = a.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+    for (key, value) in written.chain(declared) {
+        let value = value.trim().to_ascii_lowercase();
+        if value.is_empty() || matches!(value.as_str(), "none" | "inherit" | "transparent") {
+            continue;
+        }
+        match key.trim() {
+            "stroke" | "fill" => report.colours.insert(value),
+            "stroke-width" => report.widths.insert(value),
+            _ => false,
+        };
+    }
 }
 
 struct Scanner<'a> {
@@ -582,7 +635,9 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
     let mut origin = [0.0f64; 2];
     let mut seen_svg = false;
     let mut stack: Vec<(String, Matrix, bool)> = Vec::new();
-    let mut drawn: Vec<Drawn> = Vec::new();
+    // the named layers that are open, with the depth of the group of each
+    let mut layers: Vec<(usize, String)> = Vec::new();
+    let mut drawn: Vec<(Drawn, String)> = Vec::new();
     let mut count = 0usize;
     let hidden = |name: &str| {
         matches!(
@@ -614,6 +669,13 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                 };
                 let m = compose(&parent, &own);
                 let is_hidden = parent_hidden || hidden(&name);
+                if let Some(layer) = layer_of(&name, &a).filter(|_| !empty) {
+                    layers.push((stack.len(), layer));
+                }
+                let layer = layers.last().map_or(NO_LAYER, |(_, l)| l.as_str());
+                if !is_hidden {
+                    note_style(&a, &mut report);
+                }
                 if name == "svg" {
                     if !seen_svg {
                         seen_svg = true;
@@ -706,7 +768,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                             .map(|p| to_mm(*p))
                             .collect::<Result<Vec<_>, _>>()?;
                         count += mapped.len().saturating_sub(1) + usize::from(closed);
-                        drawn.push(Drawn::Line(mapped, closed));
+                        drawn.push((Drawn::Line(mapped, closed), layer.to_owned()));
                         report.shapes += 1;
                     }
                     if let Some((c, r)) = circle {
@@ -716,7 +778,10 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                         let scale = (m[0] * m[0] + m[1] * m[1]).sqrt();
                         if similar && scale > 0.0 {
                             count += 1;
-                            drawn.push(Drawn::Circle(to_mm(c)?, r * scale * page));
+                            drawn.push((
+                                Drawn::Circle(to_mm(c)?, r * scale * page),
+                                layer.to_owned(),
+                            ));
                             report.shapes += 1;
                         } else {
                             let pts = path(
@@ -735,7 +800,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                                 let mapped =
                                     p.iter().map(|q| to_mm(*q)).collect::<Result<Vec<_>, _>>()?;
                                 count += mapped.len().saturating_sub(1) + usize::from(closed);
-                                drawn.push(Drawn::Line(mapped, closed));
+                                drawn.push((Drawn::Line(mapped, closed), layer.to_owned()));
                                 report.shapes += 1;
                             }
                         }
@@ -756,6 +821,12 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                         "the drawing is not well formed: </{name}> closes nothing"
                     ));
                 }
+                if layers
+                    .last()
+                    .is_some_and(|(depth, _)| *depth == stack.len())
+                {
+                    layers.pop();
+                }
             }
         }
     }
@@ -774,7 +845,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
     );
     let f = |v: f64| format!("{v:.6}");
-    for item in &drawn {
+    for (item, layer) in &drawn {
         match item {
             Drawn::Line(pts, closed) => {
                 let segments = pts.len().saturating_sub(1) + usize::from(*closed);
@@ -784,7 +855,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                         continue;
                     }
                     out.push_str(&format!(
-                        "0\nLINE\n8\n0\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
+                        "0\nLINE\n8\n{layer}\n10\n{}\n20\n{}\n30\n0\n11\n{}\n21\n{}\n31\n0\n",
                         f(a[0]),
                         f(a[1]),
                         f(b[0]),
@@ -793,7 +864,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                 }
             }
             Drawn::Circle(c, r) => out.push_str(&format!(
-                "0\nCIRCLE\n8\n0\n10\n{}\n20\n{}\n30\n0\n40\n{}\n",
+                "0\nCIRCLE\n8\n{layer}\n10\n{}\n20\n{}\n30\n0\n40\n{}\n",
                 f(c[0]),
                 f(c[1]),
                 f(*r)
@@ -814,6 +885,23 @@ mod tests {
 
     fn count(text: &str, what: &str) -> usize {
         text.lines().filter(|l| *l == what).count()
+    }
+
+    #[test]
+    fn layers_are_kept_and_the_colours_and_widths_that_are_not_are_told() {
+        let svg = "<svg xmlns:inkscape='x'><g inkscape:groupmode='layer' inkscape:label='cut, outer' stroke='#FF0000'><g><line x1='0' y1='0' x2='9' y2='0' style='stroke-width: 0.5; fill:none'/></g></g><g data-name='engrave'><circle cx='5' cy='5' r='2' stroke='#ff0000' stroke-width='2'/></g><g id='plain'><line x1='0' y1='1' x2='9' y2='1'/></g></svg>";
+        let (text, report) = to_dxf(svg, 0.005, 1000).unwrap();
+        let layers = crate::dxf_import::layers(&text).unwrap();
+        assert_eq!(
+            layers.into_iter().collect::<Vec<_>>(),
+            [
+                ("0".to_owned(), 1),
+                ("cut_ outer".to_owned(), 1),
+                ("engrave".to_owned(), 1)
+            ]
+        );
+        assert_eq!(report.colours.into_iter().collect::<Vec<_>>(), ["#ff0000"]);
+        assert_eq!(report.widths.into_iter().collect::<Vec<_>>(), ["0.5", "2"]);
     }
 
     #[test]

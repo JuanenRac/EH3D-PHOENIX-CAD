@@ -344,6 +344,7 @@ words! {
     SUITEBOARDW = ["Board of the suite", "Placa de la suite", "Scheda della suite", "Platine der Suite", "Carte de la suite", "Placa da suite", "套件电路板", "スイートの基板"];
     IDFHOLESW = ["Holes to take", "Taladros que se toman", "Fori da prendere", "Zu lesende Bohrungen", "Perçages à prendre", "Furos a usar", "要读取的孔", "読み込む穴"];
     IDFBOXW = ["Also write the box to", "Escribir además la caja en", "Scrivi anche la scatola in", "Gehäuse auch schreiben nach", "Écrire aussi le boîtier dans", "Escrever também a caixa em", "同时将盒体写入", "箱も書き出す先"];
+    IDFDRAWW = ["Also write the outlines as DXF to", "Escribir además los contornos en DXF en", "Scrivi anche i contorni in DXF in", "Umrisse auch als DXF schreiben nach", "Écrire aussi les contours en DXF dans", "Escrever também os contornos em DXF em", "同时将轮廓写为 DXF 到", "外形を DXF でも書き出す先"];
     PULLAXISW = ["Pull axis", "Eje de desmoldeo", "Asse di estrazione", "Entformungsachse", "Axe de démoulage", "Eixo de desmoldagem", "出模轴", "ドラフトの軸"];
     NEUTRALW = ["Neutral plane at", "Plano neutro en", "Piano neutro a", "Neutrale Ebene bei", "Plan neutre à", "Plano neutro em", "中性面位置", "中立面の位置"];
     DRAFTANGLEW = ["Angle in degrees", "Ángulo en grados", "Angolo in gradi", "Winkel in Grad", "Angle en degrés", "Ângulo em graus", "角度（度）", "角度（度）"];
@@ -3016,6 +3017,7 @@ pub const COMMANDS: &[Command] = &[
             arg("--library", EMPW, Kind::File("emp")),
             arg("--holes", IDFHOLESW, Kind::Choice(&["mtg", "npth", "all"])),
             arg("--project", IDFBOXW, Kind::Out),
+            arg("--drawing", IDFDRAWW, Kind::Out),
             OVERW
         ]
     ),

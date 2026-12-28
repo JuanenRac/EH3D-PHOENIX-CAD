@@ -36,19 +36,20 @@ use crate::enclosure::{
 };
 use crate::export::{self, Format};
 use crate::expr::{parse, Constants, Names, Value};
+use crate::featuredag::HistorySettings;
 use crate::fins::{FinAxis, FinSet};
 use crate::fit::{check_fit, Envelope, FitReport};
 use crate::history::History;
 use crate::lang::{fill, Lang, Msg};
 use crate::mass::mass_micrograms;
 use crate::measure::{self, Geometry, Label, Measurement, Quantity, Reference};
-use crate::mechanical::{element_of, Mechanical, MECHANICAL_DOMAIN};
+use crate::mechanical::{element_of, Mechanical};
 use crate::messages;
 use crate::mount::{Lid, Post};
 use crate::parametric::{ParamModel, Parameter};
 use crate::pattern::{Layout, PatternOp, Seed};
 use crate::profile::ProfileLimits;
-use crate::project::{Document, ProjectUnits, MAX_UNIT_DECIMALS, PARAMETERS_DOMAIN};
+use crate::project::{Document, ProjectUnits, MAX_UNIT_DECIMALS};
 use crate::scad::mm_text;
 use crate::scene::{
     face_plane, floor_plane, mm, outer_size, post_centre, project_with, references, scene_with,
@@ -640,6 +641,8 @@ pub struct Window {
     pending: Vec<Reference>,
     drag: Option<Drag>,
     document: Document,
+    /// The limits under which the history of features of a project is read.
+    pub history_settings: HistorySettings,
     history: History<Mechanical>,
     built: Built,
 }
@@ -861,12 +864,21 @@ impl Window {
             status: Status::Ready,
             manual,
             sketch_settings: SketchSettings::defaults(),
+            history_settings: HistorySettings::defaults(),
             active_sketch: None,
             document: Document::new(),
             built,
         };
         window.refresh();
         Ok(window)
+    }
+
+    /// Reads the limits of the history of features from a settings file.
+    pub fn use_history_config(&mut self, path: &Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.history_settings = HistorySettings::with_user_config(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(())
     }
 
     /// Starts a new project with the box of the settings.
@@ -4349,8 +4361,15 @@ impl Window {
     /// project read from the server has none, and saving it asks for one).
     fn read_project_bytes(&mut self, bytes: &[u8], path: Option<&Path>) -> Result<(), Status> {
         let limit = self.settings.mechanical.max_bytes.saturating_add(1 << 20);
-        let opened = Document::open(bytes, limit, &[MECHANICAL_DOMAIN, PARAMETERS_DOMAIN])
-            .map_err(Status::Error)?;
+        // the history of features is kept as it is while the box is edited; one that cannot be read
+        // leaves the project read-only
+        let (opened, unknown_history) = Document::open_keeping_history(
+            bytes,
+            limit,
+            self.history_settings.clone(),
+            &self.settings,
+        )
+        .map_err(Status::Error)?;
         let mut mech = opened
             .document
             .mechanical(&self.settings.expr, &self.settings.mechanical)
@@ -4410,6 +4429,8 @@ impl Window {
             .unwrap_or_default();
         self.status = if let Some(e) = damaged {
             Status::Error(e)
+        } else if let Some(e) = unknown_history {
+            Status::Problem(Msg::HistoryUnknown, vec![e.code().to_string()])
         } else if self.read_only {
             Status::Problem(Msg::ReadOnlyOpened, Vec::new())
         } else if units_lost {
@@ -5879,6 +5900,61 @@ mod tests {
         set(&mut w, Key::Param(Param::Wall), "3 mm");
         assert_eq!(w.mech, before);
         assert!(!w.save_to(&dir.0.join("copy.phoenixproj")));
+    }
+
+    #[test]
+    fn a_project_with_a_history_is_edited_saved_and_reopened_without_losing_it() {
+        let dir = Scratch::new("history-kept");
+        let mut doc = Document::new();
+        doc.set_mechanical(&fresh().mech, &Settings::defaults().mechanical)
+            .unwrap();
+        // the text of an empty history with a line of a newer program, which is kept as it is
+        let history = crate::featuredag::FeatureDag::from_bytes(
+            b"history 1\nparameter 01890000-0000-7000-8000-000000000001 wall 2 mm\nx-later kept\n",
+            HistorySettings::defaults(),
+            &Settings::defaults(),
+        )
+        .unwrap();
+        doc.set_history(&history).unwrap();
+        let before = doc
+            .get(crate::featuredag::HISTORY_DOMAIN)
+            .unwrap()
+            .data
+            .clone();
+        let path = dir.0.join("with-history.phoenixproj");
+        std::fs::write(&path, doc.to_bytes()).unwrap();
+        let mut w = fresh();
+        assert!(w.open(&path));
+        assert!(!w.read_only, "{}", w.status.text(Lang::En));
+        set(&mut w, Key::Param(Param::Wall), "3 mm");
+        assert!(w.dirty);
+        assert!(w.save_to(&path), "{}", w.status.text(Lang::En));
+        let mut again = fresh();
+        assert!(again.open(&path) && !again.read_only);
+        assert_eq!(again.mech, w.mech);
+        assert_eq!(
+            again
+                .document
+                .get(crate::featuredag::HISTORY_DOMAIN)
+                .unwrap()
+                .data,
+            before
+        );
+        // a history of a newer version is shown, not edited, and the person is told why
+        doc.set(
+            crate::featuredag::HISTORY_DOMAIN,
+            true,
+            b"history 9\n".to_vec(),
+        )
+        .unwrap();
+        std::fs::write(&path, doc.to_bytes()).unwrap();
+        let mut w = fresh();
+        assert!(w.open(&path) && w.read_only);
+        assert_eq!(
+            w.status,
+            Status::Problem(Msg::HistoryUnknown, vec!["PHOENIX-CAD-051".to_string()])
+        );
+        assert!(!w.save_to(&path));
     }
 
     #[test]

@@ -1893,6 +1893,7 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
         };
         bodies.push((
             Body {
+                materials: Vec::new(),
                 name,
                 mesh,
                 names: Some(step_names),
