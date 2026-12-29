@@ -858,7 +858,7 @@ version = "0.0.1"
 
 [[package]]
 name = "eh3d-phoenix-cad"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "eframe",
  "eh3d-attachpanel",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "eh3d-phoenix-cad-solver"
-version = "0.2.6"
+version = "0.2.7"
 
 [[package]]
 name = "eh3d-project"

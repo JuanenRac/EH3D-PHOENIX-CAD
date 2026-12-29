@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.2.7] - CAD: sketches on faces, shortcuts, outside-change warnings and version notice
+
 - The workflows build against EH3D-COMMON 0.5.6, each named by its release tag, and the third-party notices are checked with the tool of that same checkout.
 
 - A zizmor check of the GitHub workflows runs on every pull request and push that changes them; it is advice, only findings of high severity or above fail the run.
