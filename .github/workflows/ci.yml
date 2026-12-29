@@ -11,7 +11,7 @@ permissions:
 
 env:
   # The tag or commit of each sibling repository this one is built against (name=ref, separated by spaces).
-  SIBLING_REFS: "EH3D-COMMON=d48884c68ae8cc195cd46461001de98c039837e2"
+  SIBLING_REFS: "EH3D-COMMON=v0.5.6"
 
 jobs:
   validate:

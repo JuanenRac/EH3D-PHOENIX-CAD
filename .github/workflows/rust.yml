@@ -21,7 +21,7 @@ concurrency:
 
 env:
   # The tag or commit of each sibling repository this one is built against (name=ref, separated by spaces).
-  SIBLING_REFS: "EH3D-COMMON=d48884c68ae8cc195cd46461001de98c039837e2"
+  SIBLING_REFS: "EH3D-COMMON=v0.5.6"
 
 jobs:
   rust:
@@ -88,9 +88,5 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         working-directory: EH3D-PHOENIX-CAD
-        # the tool is EH3D-COMMON's, fetched by commit so that it does not depend on the sibling tag this build uses
-        run: |
-          git init -q "$RUNNER_TEMP/notices"
-          git -C "$RUNNER_TEMP/notices" fetch -q --depth 1 https://github.com/JuanenRac/EH3D-COMMON.git d4e374efb20961f8e8933001d56deeab07b7f4a2
-          git -C "$RUNNER_TEMP/notices" checkout -q FETCH_HEAD
-          python3 -I "$RUNNER_TEMP/notices/tools/third_party_notices.py" --output docs/THIRD_PARTY_NOTICES --check
+        # the tool is the one of the EH3D-COMMON checked out above (SIBLING_REFS)
+        run: python3 -I ../EH3D-COMMON/tools/third_party_notices.py --output docs/THIRD_PARTY_NOTICES --check
