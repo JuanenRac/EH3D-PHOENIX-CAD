@@ -4,11 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- The workflows build against EH3D-COMMON 0.5.6, each named by its release tag, and the third-party notices are checked with the tool of that same checkout.
+
 - A zizmor check of the GitHub workflows runs on every pull request and push that changes them; it is advice, only findings of high severity or above fail the run.
 
 - The notice of the two subset fonts is kept in a file of the crate, so that making the third-party notices again no longer removes it.
 
-- The workflows name one commit of EH3D-COMMON: the third-party notices are checked with the tool of the same checkout the build uses, not with one fetched at another commit.
+- The workflows build against EH3D-COMMON 0.5.6, each named by its release tag, and the third-party notices are checked with the tool of that same checkout.
 
 - **Sketches on the end of an extrusion or on the floor of a pocket:** a sketch whose plane is off the face by the height of an extrusion, or by the depth of a pocket, is extruded or cut there when that end holds all its outlines, so shapes are stacked. Each end has a stable name, `feature:<id>:cap`; `eh3d-feature --on NAME` draws an imported sketch on it and `--list` prints the name in a new last column, `face`. STL and STEP files join them; a shape that something stands on is not removed first.
 - **Extrusions and pockets in the OpenSCAD script and, when asked, in the model for fabrication:** the script now draws them. The model for fabrication still refuses them unless the new setting `printer.sketch_outlines` is 1 (off by default), which takes their outlines as drawn, with no compensation.

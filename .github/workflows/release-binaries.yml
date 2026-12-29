@@ -102,7 +102,7 @@ jobs:
       - name: Check out the sibling repositories named in depends_on of the manifest
         shell: bash
         env:
-          SIBLING_REFS: "EH3D-COMMON=d48884c68ae8cc195cd46461001de98c039837e2"
+          SIBLING_REFS: "EH3D-COMMON=v0.5.6"
         run: |
           python3 - <<'PY'
           import json
