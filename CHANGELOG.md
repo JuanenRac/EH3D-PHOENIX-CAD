@@ -4,6 +4,12 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- A zizmor check of the GitHub workflows runs on every pull request and push that changes them; it is advice, only findings of high severity or above fail the run.
+
+- The notice of the two subset fonts is kept in a file of the crate, so that making the third-party notices again no longer removes it.
+
+- The workflows name one commit of EH3D-COMMON: the third-party notices are checked with the tool of the same checkout the build uses, not with one fetched at another commit.
+
 - **Your own keys, files changed outside and a notice of new versions:** a section `[key]` of the settings file (`tools.variants = Ctrl+K`, or `none`) changes the keys of the menu entries of the program, and a line that clashes or uses a key of the window is refused with the reason; a plain project or a sketch file that another program changed since the window read or saved it is not written over without a second save (the project of the suite already was watched); Tools has the switch **Tell me about new versions**, off until you turn it on. Not looked at on a screen.
 - **No word is cut in a narrow panel:** the measures and the fit at the bottom now have a line each, the grid switch and the hint of the tools have their own rows (the words of the switch could fall outside the panel), the buttons of the fit report go to a new row when they do not fit, and the kind of a new variable and its button have their own row. Found by the tests with no screen; not looked at on a screen.
 
