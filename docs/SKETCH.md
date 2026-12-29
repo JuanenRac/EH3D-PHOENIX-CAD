@@ -211,7 +211,7 @@ A step takes every outline of its sketch unless it names some: the field **Outli
 
 A step is accepted when:
 
-* the sketch exists and the plane of the sketch is on its face with **no offset** (a sketch on a plane off its face is refused);
+* the sketch exists and the plane of the sketch is on its face, or off it on the end of an extrusion or the floor of a pocket that holds all the outlines (see below); a plane anywhere else is refused;
 * the outline lies inside the face, in the frame of the face (`u0`, `v0` of the plane and then the coordinates of the sketch); for a pocket it also keeps the `edge_margin` of the box from the edges, like a hole;
 * the height or depth is positive and a pocket is not deeper than the material of the face (the wall, the lid or the floor); a pocket **through** has the thickness of the face and follows it when the thickness changes;
 * when the parameters of the box change, the extrusions and the pockets are checked again with them and a change that no longer fits is refused like any other.
@@ -220,18 +220,28 @@ Those are `PHOENIX-CAD-037` (and `PHOENIX-CAD-005` for an id used twice). A refu
 
 The volume is the area of the profile (the polygon of the corners with the circular segments of the arcs, or pi r2 for a circle) times the height or depth, rounded to a cubic nanometre. It is a floating point figure, so the volume of a model that has an extrusion or a pocket is marked as not exact; the extrusions are added to the material and the pockets taken away, and where a pocket meets a hole of the same face both are counted.
 
-The STEP and STL files hold the extrusions and pockets (`docs/EXPORT.md`). The model for fabrication **refuses** a box that has them (`PHOENIX-CAD-022`) and the script says in a comment that it does not draw them. The 3D view and the plan draw the outline on the face and at the height or depth it goes to, joined by a line at each corner (an extrusion in the colour of the posts, a pocket in the one of the holes).
+The STEP and STL files and the OpenSCAD script hold the extrusions and pockets (`docs/EXPORT.md`). The model for fabrication **refuses** a box that has them (`PHOENIX-CAD-022`) unless the setting `printer.sketch_outlines` is 1 (0 by default): then it takes their outlines as drawn, with no compensation of the printer. The 3D view and the plan draw each outline where it starts and where it ends, joined by a line at each corner (an extrusion in the colour of the posts, a pocket in the one of the holes).
+
+### Sketches on the end of another shape
+
+The **end** of an extrusion (its top) and the **floor** of a pocket with a floor are planes where another sketch can be drawn. Its plane is the face of the box with an offset equal to the level of that end (positive outwards: the height of an extrusion; negative: the depth of a pocket), and its coordinates are those of the face, from the origin of its own plane. The end is named `feature:<id>:cap` after the id of its step, so the name does not change when other steps are added, removed or reordered; a pocket through the face and an end that is level with the face of the box have no such name.
+
+* Every outline has to lie inside the material of one region of that end, farther from its sides than `profile_chord` plus `profile_join`: not on a hole of the outline below (a shape may stand round such a hole) and not on an island of a pocket.
+* A pocket cut there has a floor: it does not reach the level its host extrusion starts at, or the inner face under a pocket, and it cannot be `through`.
+* A shape that something stands on is not removed (`PHOENIX-CAD-037`): remove what stands on it first.
+* A sketch keeps the offset, not the name: when the height or depth below changes, the step on it is refused until the offset of its sketch is moved to the new end.
 
 From the command line, `eh3d-feature` does the same on a project of the suite:
 
 ```
 eh3d-feature box.eh3d --sketch-file holes.phoenixsketch --extrude 3 --only e5
 eh3d-feature box.eh3d --pocket through --sketch holes
+eh3d-feature box.eh3d --sketch-file boss.phoenixsketch --on feature:<id>:cap --extrude 2
 eh3d-feature box.eh3d --list
 eh3d-feature box.eh3d --remove 2
 ```
 
-`--sketch-file` puts a sketch in the project (a name it already has is refused), and `--sketch` can be left out when the project has one sketch or one is being put in. The new step goes at the tip of the history. `--list` prints `step,kind,sketch,millimetres,only,state,name`, and `--remove` takes the number of its first column. The box is built before the file is written: a step that would be refused, or a removal that would make a built step fail, leaves the file as it was.
+`--sketch-file` puts a sketch in the project (a name it already has is refused), and `--sketch` can be left out when the project has one sketch or one is being put in. The new step goes at the tip of the history. `--list` prints `step,kind,sketch,millimetres,only,state,name,face` (the last one is the name of the end, when it has one), `--on` moves the plane of the sketch of `--sketch-file` to the named end, and `--remove` takes the number of its first column. The box is built before the file is written: a step that would be refused, or a removal that would make a built step fail, leaves the file as it was.
 
 ## Turning a sketch about an axis
 
@@ -278,7 +288,7 @@ The output is `kind,subject,other,value,code` (and a line `freedom,,,N,` when th
 
 ## What is not here yet
 
-A tangent constraint between two curves of which neither is a circle or an arc, the length of a span as a dimension, tapered or symmetric extrusions, sketches on a plane with an offset or on a face of an extrusion (the faces of an extrusion have no names yet), a pocket checked against the holes and posts it meets, and the drawing of extrusions and pockets in the script. The sketch has only been tried on sketches made by its own tests, with values worked out by hand. The drawing code of the window of the sketch has never been opened on a screen: its look, its layout and its behaviour with the mouse are checked by no test.
+A tangent constraint between two curves of which neither is a circle or an arc, the length of a span as a dimension, tapered or symmetric extrusions, sketches on the side walls of an extrusion or a pocket, on a plane with an offset where no end is, or an offset that follows the height below it, pockets that cross the edge of a face or stop at a post or a hole, and a pocket checked against the holes and posts it meets. The sketch has only been tried on sketches made by its own tests, with values worked out by hand. The drawing code of the window of the sketch has never been opened on a screen: its look, its layout and its behaviour with the mouse are checked by no test.
 
 ## Reference dimensions
 

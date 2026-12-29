@@ -1381,6 +1381,15 @@ impl Settings {
             small_hole_limit: c.length("printer.small_hole_limit")?,
             small_hole_extra: c.length("printer.small_hole_extra")?,
             fit_clearance: c.length("printer.fit_clearance")?,
+            sketch_outlines: match c.number("printer.sketch_outlines")? {
+                0 => false,
+                1 => true,
+                _ => {
+                    return Err(CadError::Config(
+                        "printer.sketch_outlines must be 0 or 1".into(),
+                    ))
+                }
+            },
         };
         let counterbore_extra = c.length("screws.counterbore_extra")?;
         let mut screws = BTreeMap::new();

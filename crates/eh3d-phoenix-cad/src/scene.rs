@@ -283,9 +283,10 @@ fn push_feature(out: &mut Vec<Segment>, enclosure: &Enclosure, feature: &Feature
         ]
     };
     let depth = mm(feature.depth_in(enclosure.params()).get());
+    let from = mm(feature.level.get());
     let w = match feature.kind {
-        FeatureKind::Extrude => depth,
-        FeatureKind::Pocket => -depth,
+        FeatureKind::Extrude => from + depth,
+        FeatureKind::Pocket => from - depth,
     };
     let (u0, v0) = (mm(feature.u0.get()), mm(feature.v0.get()));
     let on = |p: (i64, i64)| -> (f64, f64) { (u0 + mm(p.0), v0 + mm(p.1)) };
@@ -295,8 +296,8 @@ fn push_feature(out: &mut Vec<Segment>, enclosure: &Enclosure, feature: &Feature
         for i in 0..n {
             let (a, b) = (on(poly[i]), on(poly[(i + 1) % n]));
             out.push(Segment {
-                a: at(a.0, a.1, 0.0),
-                b: at(b.0, b.1, 0.0),
+                a: at(a.0, a.1, from),
+                b: at(b.0, b.1, from),
                 kind,
             });
             out.push(Segment {
@@ -312,7 +313,7 @@ fn push_feature(out: &mut Vec<Segment>, enclosure: &Enclosure, feature: &Feature
         for p in corners {
             let a = on(p);
             out.push(Segment {
-                a: at(a.0, a.1, 0.0),
+                a: at(a.0, a.1, from),
                 b: at(a.0, a.1, w),
                 kind,
             });

@@ -12,7 +12,8 @@
 use std::fmt::Write as _;
 
 use crate::catalog::{Head, PartInstance, Shape};
-use crate::enclosure::{Enclosure, Face, Hole, HoleStyle, Treatment};
+use crate::datum::Datum;
+use crate::enclosure::{Enclosure, Face, Feature, FeatureKind, Hole, HoleStyle, Treatment};
 use crate::fins::FinSet;
 use crate::mount::{Lid, Lip, Post};
 
@@ -568,6 +569,107 @@ fn mounting_text(enclosure: &Enclosure) -> String {
     out
 }
 
+/// How far, in nanometres, an extrusion goes into what it stands on and a pocket through goes past
+/// the inner face, so that no two faces of the script lie on each other.
+const FUSE_NM: i64 = 1_000;
+
+/// How far, in nanometres, the tool of a pocket goes past the surface it is cut into.
+const PAST_NM: i64 = 1_000_000;
+
+/// One extrusion or pocket: the outlines of its sketch on its face, one polygon for each region
+/// with the holes of the region as further paths (arcs and circles as the straight lines that
+/// stand for them).
+fn feature_text(enclosure: &Enclosure, feature: &Feature) -> String {
+    let datum = Datum::of_face(enclosure, feature.face);
+    let x = datum.rotation.apply([1, 0, 0]);
+    let y = datum.rotation.apply([0, 1, 0]);
+    let z = datum.rotation.apply([0, 0, 1]);
+    let row = |i: usize| {
+        format!(
+            "[{}, {}, {}, {}]",
+            x[i],
+            y[i],
+            z[i],
+            mm_text(datum.origin[i].get())
+        )
+    };
+    let level = feature.level.get();
+    let depth = feature.depth_in(enclosure.params()).get();
+    let (word, from, height) = match feature.kind {
+        FeatureKind::Extrude => ("extrusion", level - FUSE_NM, depth + FUSE_NM),
+        FeatureKind::Pocket => {
+            let inner = if feature.depth.is_none() { FUSE_NM } else { 0 };
+            ("pocket", level - depth - inner, depth + inner + PAST_NM)
+        }
+    };
+    let (u0, v0) = (feature.u0.get(), feature.v0.get());
+    let mut out = String::new();
+    let _ = writeln!(out, "  // {word} of the sketch {}", feature.sketch);
+    for region in &feature.profile.regions {
+        let mut points = Vec::new();
+        let mut paths = Vec::new();
+        for outline in std::iter::once(&region.outer).chain(region.holes.iter()) {
+            let first = points.len();
+            for p in outline.polygon() {
+                points.push(format!("[{}, {}]", mm_text(u0 + p.0), mm_text(v0 + p.1)));
+            }
+            let path: Vec<String> = (first..points.len()).map(|i| i.to_string()).collect();
+            paths.push(format!("[{}]", path.join(", ")));
+        }
+        let _ = writeln!(
+            out,
+            "  multmatrix([{}, {}, {}]) translate([0, 0, {}]) linear_extrude(height = {})",
+            row(0),
+            row(1),
+            row(2),
+            mm_text(from),
+            mm_text(height)
+        );
+        let _ = writeln!(
+            out,
+            "    polygon(points = [{}], paths = [{}]);",
+            points.join(", "),
+            paths.join(", ")
+        );
+    }
+    out
+}
+
+/// The shell with the extrusions and pockets of the sketches: those on the faces of the box
+/// first, then those that stand on them, and so on, so that each one acts on what it stands on.
+fn with_sketch_features(enclosure: &Enclosure, mut solid: String) -> String {
+    let features = enclosure.features();
+    let steps_up = |feature: &Feature| {
+        let mut count = 0;
+        let mut at = feature.host;
+        while let Some(under) = at.and_then(|id| features.get(&id)) {
+            count += 1;
+            at = under.host;
+        }
+        count
+    };
+    let ranked: Vec<(usize, &Feature)> = features.values().map(|f| (steps_up(f), f)).collect();
+    let Some(top) = ranked.iter().map(|(rank, _)| *rank).max() else {
+        return solid;
+    };
+    for rank in 0..=top {
+        for (kind, operation) in [
+            (FeatureKind::Extrude, "union"),
+            (FeatureKind::Pocket, "difference"),
+        ] {
+            let text: String = ranked
+                .iter()
+                .filter(|(r, f)| *r == rank && f.kind == kind)
+                .map(|(_, f)| feature_text(enclosure, f))
+                .collect();
+            if !text.is_empty() {
+                solid = format!("{operation}() {{\n{solid}{text}}}\n");
+            }
+        }
+    }
+    solid
+}
+
 /// The script of the enclosure.
 pub fn to_scad(enclosure: &Enclosure) -> String {
     let p = enclosure.params();
@@ -576,9 +678,6 @@ pub fn to_scad(enclosure: &Enclosure) -> String {
     out.push_str(
         "// Enclosure: the same model always gives this same text. Lengths are in millimetres.\n",
     );
-    if !enclosure.features().is_empty() {
-        out.push_str("// The extrusions and pockets of sketches are not drawn in this script.\n");
-    }
     if !enclosure.turned().is_empty() {
         out.push_str("// The turned bodies are not drawn in this script.\n");
     }
@@ -612,6 +711,7 @@ pub fn to_scad(enclosure: &Enclosure) -> String {
         solid.push_str(&hole_text(enclosure, &hole));
     }
     solid.push_str("}\n");
+    let solid = with_sketch_features(enclosure, solid);
     let added = mounting_text(enclosure);
     if added.is_empty() {
         out.push_str(&solid);

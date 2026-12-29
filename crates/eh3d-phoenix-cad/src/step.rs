@@ -46,7 +46,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::config::{MeshSettings, Settings};
-use crate::enclosure::{Edging, Enclosure, Face, FeatureKind, HoleStyle, Operation, Treatment};
+use crate::enclosure::{
+    Edging, Enclosure, Face, Feature, FeatureKind, HoleStyle, Id, Operation, Treatment,
+};
 use crate::mesh::Mesh;
 use crate::profile::{Outline, Piece};
 use crate::CadError;
@@ -769,54 +771,127 @@ fn flat_at(b: &mut Builder, frame: &FaceFrame, depth: i128, loops: &[Vec<(usize,
     face_of(b, loops, plane, true)
 }
 
-/// Material raised from a face: the walls, the cap and, inside each hole of the outline, the walls
-/// of the hole and the piece of the face at its bottom. Returns the further bound of the face.
+/// Where a shape starts, as a depth under the face of the box (negative above it), and what
+/// stands on its end.
+struct Stand {
+    start: i128,
+    nested: Vec<Vec<(usize, bool)>>,
+}
+
+impl Stand {
+    /// On the face of the box, with nothing on its end.
+    fn on_face() -> Stand {
+        Stand {
+            start: 0,
+            nested: Vec::new(),
+        }
+    }
+}
+
+/// Material raised from a surface: the walls, the cap and, inside each hole of the outline, the
+/// walls of the hole and the piece of the surface at its bottom. Returns the bound it opens in the
+/// surface it starts from.
 fn raised(
     b: &mut Builder,
     frame: &FaceFrame,
     outer: &Opening,
     holes: &[Opening],
     height: i128,
+    stand: Stand,
     faces: &mut Vec<usize>,
 ) -> Vec<(usize, bool)> {
-    let base = ring(b, frame, outer, 0);
-    let top = ring(b, frame, outer, -height);
+    let start = stand.start;
+    let base = ring(b, frame, outer, start);
+    let top = ring(b, frame, outer, start - height);
     faces.extend(walls(b, frame, outer, &base, &top));
     let mut cap = vec![top.along()];
     for hole in holes {
-        let low = ring(b, frame, hole, 0);
-        let high = ring(b, frame, hole, -height);
+        let low = ring(b, frame, hole, start);
+        let high = ring(b, frame, hole, start - height);
         faces.extend(walls(b, frame, hole, &high, &low));
         cap.push(high.against());
-        faces.push(flat_at(b, frame, 0, &[low.along()]));
+        faces.push(flat_at(b, frame, start, &[low.along()]));
     }
-    faces.push(flat_at(b, frame, -height, &cap));
+    cap.extend(stand.nested);
+    faces.push(flat_at(b, frame, start - height, &cap));
     base.against()
 }
 
 /// A pocket that stops inside the material: its walls, its floor and its islands, which stand on
-/// the floor up to the face. Returns the further bound of the face.
+/// the floor up to the surface it is cut into. Returns the bound it opens in that surface.
 fn blind_pocket(
     b: &mut Builder,
     frame: &FaceFrame,
     outer: &Opening,
     islands: &[Opening],
     depth: i128,
+    stand: Stand,
     faces: &mut Vec<usize>,
 ) -> Vec<(usize, bool)> {
-    let mouth = ring(b, frame, outer, 0);
-    let floor = ring(b, frame, outer, depth);
+    let start = stand.start;
+    let mouth = ring(b, frame, outer, start);
+    let floor = ring(b, frame, outer, start + depth);
     faces.extend(walls(b, frame, outer, &mouth, &floor));
     let mut flat = vec![floor.along()];
     for island in islands {
-        let top = ring(b, frame, island, 0);
-        let low = ring(b, frame, island, depth);
+        let top = ring(b, frame, island, start);
+        let low = ring(b, frame, island, start + depth);
         faces.extend(walls(b, frame, island, &low, &top));
         flat.push(low.against());
-        faces.push(flat_at(b, frame, 0, &[top.along()]));
+        faces.push(flat_at(b, frame, start, &[top.along()]));
     }
-    faces.push(flat_at(b, frame, depth, &flat));
+    flat.extend(stand.nested);
+    faces.push(flat_at(b, frame, start + depth, &flat));
     mouth.against()
+}
+
+/// One region of an extrusion or of a pocket with a floor, after what stands on its end (which is
+/// written first, so a model with nothing standing is written as before). Returns the bound it
+/// opens in the surface it starts from.
+fn standing_region(
+    b: &mut Builder,
+    frame: &FaceFrame,
+    enclosure: &Enclosure,
+    id: &Id,
+    feature: &Feature,
+    at: usize,
+    faces: &mut Vec<usize>,
+) -> Option<Vec<(usize, bool)>> {
+    let region = feature.profile.regions.get(at)?;
+    let mut nested = Vec::new();
+    for (child_id, child) in enclosure.standing_on(id, at) {
+        for child_region in 0..child.profile.regions.len() {
+            nested.extend(standing_region(
+                b,
+                frame,
+                enclosure,
+                &child_id,
+                child,
+                child_region,
+                faces,
+            ));
+        }
+    }
+    let (u0, v0) = (feature.u0.get(), feature.v0.get());
+    let outer = outline_opening(&region.outer, u0, v0);
+    let holes: Vec<Opening> = region
+        .holes
+        .iter()
+        .map(|h| outline_opening(h, u0, v0))
+        .collect();
+    let depth = feature
+        .depth
+        .map_or(thickness2(enclosure, feature.face), |d| {
+            2 * i128::from(d.get())
+        });
+    let stand = Stand {
+        start: -2 * i128::from(feature.level.get()),
+        nested,
+    };
+    Some(match feature.kind {
+        FeatureKind::Extrude => raised(b, frame, &outer, &holes, depth, stand, faces),
+        FeatureKind::Pocket => blind_pocket(b, frame, &outer, &holes, depth, stand, faces),
+    })
 }
 
 /// The island of a pocket that goes through its face, as a solid of its own.
@@ -1256,24 +1331,24 @@ fn box_solids(enclosure: &Enclosure) -> (Builder, Vec<usize>) {
     let mut added: Vec<usize> = Vec::new();
     let mut loose: Vec<usize> = Vec::new();
     let mut through = false;
-    for feature in enclosure.features().values() {
+    for (id, feature) in enclosure.features() {
+        // what stands on another feature is written with the end it stands on
+        if feature.host.is_some() {
+            continue;
+        }
         let frame = FaceFrame::of(feature.face, outer_max);
         let thickness = thickness2(enclosure, feature.face);
         let (u0, v0) = (feature.u0.get(), feature.v0.get());
         let depth = feature.depth.map_or(thickness, |d| 2 * i128::from(d.get()));
-        for region in &feature.profile.regions {
-            let outer = outline_opening(&region.outer, u0, v0);
-            let holes: Vec<Opening> = region
-                .holes
-                .iter()
-                .map(|h| outline_opening(h, u0, v0))
-                .collect();
+        for (at, region) in feature.profile.regions.iter().enumerate() {
             let bound = match feature.kind {
-                FeatureKind::Extrude => raised(&mut b, &frame, &outer, &holes, depth, &mut added),
-                FeatureKind::Pocket if depth < thickness => {
-                    blind_pocket(&mut b, &frame, &outer, &holes, depth, &mut added)
-                }
-                FeatureKind::Pocket => {
+                FeatureKind::Pocket if depth >= thickness => {
+                    let outer = outline_opening(&region.outer, u0, v0);
+                    let holes: Vec<Opening> = region
+                        .holes
+                        .iter()
+                        .map(|h| outline_opening(h, u0, v0))
+                        .collect();
                     through = true;
                     let mouth = ring(&mut b, &frame, &outer, 0);
                     let far = ring(&mut b, &frame, &outer, thickness);
@@ -1295,6 +1370,14 @@ fn box_solids(enclosure: &Enclosure) -> (Builder, Vec<usize>) {
                     }
                     mouth.against()
                 }
+                _ => {
+                    let Some(bound) =
+                        standing_region(&mut b, &frame, enclosure, id, feature, at, &mut added)
+                    else {
+                        continue;
+                    };
+                    bound
+                }
             };
             outer_circles.entry(feature.face).or_default().push(bound);
         }
@@ -1304,7 +1387,15 @@ fn box_solids(enclosure: &Enclosure) -> (Builder, Vec<usize>) {
         let height = 2 * i128::from(set.height.get());
         for r in set.rects() {
             let fin = Opening::rectangle((r.u0, r.v0), (r.u1, r.v1));
-            let bound = raised(&mut b, &frame, &fin, &[], height, &mut added);
+            let bound = raised(
+                &mut b,
+                &frame,
+                &fin,
+                &[],
+                height,
+                Stand::on_face(),
+                &mut added,
+            );
             outer_circles.entry(set.face).or_default().push(bound);
         }
     }

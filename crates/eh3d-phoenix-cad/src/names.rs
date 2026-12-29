@@ -8,8 +8,9 @@
 //! A name is built by rule from what the element is, never from a position in a list: the face
 //! `box:face:front`, the edge between two faces `box:edge:front-top` (the two faces in their fixed
 //! order, never two opposite faces), the face that a rounded or chamfered edge turns into
-//! `box:blend:front-top` (it exists only while that edge is treated) and the wall of a hole
-//! `hole:<id>:wall`. Adding, removing or
+//! `box:blend:front-top` (it exists only while that edge is treated), the wall of a hole
+//! `hole:<id>:wall` and the end of an extrusion or the floor of a pocket `feature:<id>:cap` (it
+//! exists while the feature has an end off the face of the box). Adding, removing or
 //! reordering other operations does not change the name of an element, and a name that no longer
 //! exists is an error ([`CadError::Reference`]): nothing ever picks "another similar face".
 
@@ -28,6 +29,8 @@ pub enum Element {
     /// The face made by rounding or chamfering the edge between two faces. It exists only while
     /// that edge has a treatment.
     Blend(Face, Face),
+    /// The end of an extrusion or the floor of a pocket, where a sketch can be drawn.
+    FeatureCap(Id),
 }
 
 impl Element {
@@ -63,6 +66,7 @@ impl Element {
             Element::Edge(a, b) => format!("box:edge:{}-{}", a.name(), b.name()),
             Element::HoleWall(id) => format!("hole:{id}:wall"),
             Element::Blend(a, b) => format!("box:blend:{}-{}", a.name(), b.name()),
+            Element::FeatureCap(id) => format!("feature:{id}:cap"),
         }
     }
 
@@ -84,6 +88,7 @@ impl Element {
                 }
             }
             ["hole", id, "wall"] => Element::HoleWall(id.parse::<Id>().map_err(|_| bad())?),
+            ["feature", id, "cap"] => Element::FeatureCap(id.parse::<Id>().map_err(|_| bad())?),
             _ => return Err(bad()),
         };
         if element.name() == text {
@@ -101,6 +106,7 @@ impl Enclosure {
             Element::Face(_) | Element::Edge(_, _) => true,
             Element::HoleWall(id) => self.holes().contains_key(id),
             Element::Blend(a, b) => !self.edging().treatment_of(*a, *b).is_sharp(),
+            Element::FeatureCap(id) => self.cap_plane(id).is_ok(),
         }
     }
 
@@ -115,7 +121,8 @@ impl Enclosure {
     }
 
     /// The names of every element: the six faces, the twelve edges, the faces made by treated
-    /// edges and the walls of the holes by id. The list is the same whatever the order in which the holes were added.
+    /// edges, the walls of the holes and the ends of the extrusions and pockets, by id. The list
+    /// is the same whatever the order in which they were added.
     pub fn element_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Face::ALL
             .into_iter()
@@ -142,6 +149,12 @@ impl Enclosure {
             }
         }
         names.extend(self.holes().keys().map(|id| Element::HoleWall(*id).name()));
+        names.extend(
+            self.features()
+                .keys()
+                .filter(|id| self.cap_plane(id).is_ok())
+                .map(|id| Element::FeatureCap(*id).name()),
+        );
         names
     }
 }

@@ -16,7 +16,9 @@
 //! holes of the face. A refused operation leaves the model exactly as it was.
 //!
 //! A sketch of the project can be raised from a face (`Extrude`, which adds material) or cut into
-//! it (`Pocket`, which takes it away to a depth or through the whole face). The enclosure keeps
+//! it (`Pocket`, which takes it away to a depth or through the whole face). The plane of the
+//! sketch is the face, or the end of an extrusion or the floor of a pocket that holds all its
+//! outlines. The enclosure keeps
 //! only what is asked (the sketch by its name and the height or depth); the outline is taken from
 //! the sketch every time the enclosure is built, so a change of the sketch changes the feature.
 
@@ -30,8 +32,8 @@ use crate::config::DesignLimits;
 use crate::fins::{FinContext, FinSet};
 use crate::mount::{lid_holes_of, Lid, Post};
 use crate::pattern::{PatternOp, Seed};
-use crate::profile::{Profile, ProfileLimits};
-use crate::sketch::{ElementId, Sketch};
+use crate::profile::{Profile, ProfileLimits, Region};
+use crate::sketch::{ElementId, Sketch, SketchPlane};
 use crate::swept::{SweptBody, SweptSpec};
 use crate::turned::{Turned, TurnedSpec};
 use crate::units::isqrt_u128;
@@ -673,6 +675,14 @@ pub struct Feature {
     pub outlines: Vec<ElementId>,
     /// The height of an extrusion or the depth of a pocket; `None` for a pocket through the face.
     pub depth: Option<Length>,
+    /// Where it starts along the normal of the face, outwards: zero on the face of the box, and
+    /// otherwise the end of the extrusion or the floor of the pocket it stands on.
+    pub level: Length,
+    /// The extrusion or pocket it stands on; `None` on the face of the box.
+    pub host: Option<Id>,
+    /// For one that stands on an extrusion, the level that extrusion starts at, which a pocket
+    /// does not reach.
+    pub host_base: Option<Length>,
 }
 
 impl Feature {
@@ -680,6 +690,39 @@ impl Feature {
     pub fn depth_in(&self, params: &EnclosureParams) -> Length {
         self.depth
             .unwrap_or_else(|| thickness_of(params, self.face))
+    }
+
+    /// The level of its end along the normal of the face, outwards: the top of an extrusion or
+    /// the floor of a pocket; `None` for a pocket with no floor.
+    pub fn end_level(&self, params: &EnclosureParams) -> Option<Length> {
+        let depth = self.depth_in(params);
+        match self.kind {
+            FeatureKind::Extrude => self.level.checked_add(depth).ok(),
+            FeatureKind::Pocket => {
+                let floor = self.level.checked_sub(depth).ok()?;
+                let through = -floor.get() >= thickness_of(params, self.face).get();
+                (!through).then_some(floor)
+            }
+        }
+    }
+
+    /// The region of the profile whose end holds `region`, drawn with its origin at `(u0, v0)`
+    /// on the face.
+    pub(crate) fn region_holding(
+        &self,
+        u0: Length,
+        v0: Length,
+        region: &Region,
+        gap: i64,
+    ) -> Option<usize> {
+        let shift = (
+            u0.get().saturating_sub(self.u0.get()),
+            v0.get().saturating_sub(self.v0.get()),
+        );
+        self.profile
+            .regions
+            .iter()
+            .position(|mine| mine.holds(region, shift, gap))
     }
 
     /// The volume of material it adds or takes away, in cubic nanometres, rounded.
@@ -1109,14 +1152,31 @@ impl Enclosure {
             .find(|s| s.name() == sketch)
             .ok_or_else(|| feature_error(format!("the sketch {sketch} does not exist")))?;
         let plane = found.plane();
-        if plane.offset != Length::ZERO {
-            return Err(feature_error(format!(
-                "the plane of the sketch {sketch} is off its face"
-            )));
-        }
         let limits = self.limits.unwrap_or_else(ProfileLimits::shipped);
         let mut profile = Profile::from_sketch(found, &limits)?;
         profile.keep_outlines(found, outlines, &limits)?;
+        // a plane off the face has to be the end of an extrusion or the floor of a pocket that
+        // holds every outline
+        let (mut host, mut host_base) = (None, None);
+        if plane.offset != Length::ZERO {
+            let gap = self.holding_gap();
+            let under = self.features.iter().find(|(_, f)| {
+                f.face == plane.face
+                    && f.end_level(&self.params) == Some(plane.offset)
+                    && profile
+                        .regions
+                        .iter()
+                        .all(|r| f.region_holding(plane.u0, plane.v0, r, gap).is_some())
+            });
+            let Some((id, under)) = under else {
+                return Err(feature_error(format!(
+                    "the plane of the sketch {sketch} is off its face and no end of an extrusion \
+                     or floor of a pocket there holds its outlines"
+                )));
+            };
+            host = Some(*id);
+            host_base = (under.kind == FeatureKind::Extrude).then_some(under.level);
+        }
         if let Some(d) = depth {
             if d.get() <= 0 {
                 return Err(feature_error("the height or depth is not positive"));
@@ -1131,18 +1191,77 @@ impl Enclosure {
             profile,
             outlines: outlines.to_vec(),
             depth,
+            level: plane.offset,
+            host,
+            host_base,
         };
         Self::check_feature(&self.params, &feature)?;
         Ok(feature)
+    }
+
+    /// The least distance between the sides of an outline and those of the end it stands on.
+    fn holding_gap(&self) -> i64 {
+        let limits = self.limits.unwrap_or_else(ProfileLimits::shipped);
+        limits.chord_nm.saturating_add(limits.join_nm)
+    }
+
+    /// The plane of a sketch on the end of an extrusion or the floor of a pocket, the element
+    /// `feature:<id>:cap`. A feature that does not exist, a pocket with no floor and an end that
+    /// is level with the face of the box are refused.
+    pub fn cap_plane(&self, id: &Id) -> Result<SketchPlane, CadError> {
+        let name = format!("feature:{id}:cap");
+        let feature = self
+            .features
+            .get(id)
+            .ok_or_else(|| CadError::Reference(name.clone()))?;
+        let offset = feature
+            .end_level(&self.params)
+            .filter(|level| *level != Length::ZERO)
+            .ok_or(CadError::Reference(name))?;
+        Ok(SketchPlane {
+            face: feature.face,
+            u0: feature.u0,
+            v0: feature.v0,
+            offset,
+        })
+    }
+
+    /// The extrusions and pockets that stand on one region of the end of a feature.
+    pub(crate) fn standing_on(&self, host: &Id, region: usize) -> Vec<(Id, &Feature)> {
+        let Some(under) = self.features.get(host) else {
+            return Vec::new();
+        };
+        let gap = self.holding_gap();
+        self.features
+            .iter()
+            .filter(|(_, f)| f.host == Some(*host))
+            .filter(|(_, f)| {
+                f.profile
+                    .regions
+                    .first()
+                    .and_then(|r| under.region_holding(f.u0, f.v0, r, gap))
+                    == Some(region)
+            })
+            .map(|(id, f)| (*id, f))
+            .collect()
+    }
+
+    /// Takes the extrusions and pockets of another model with the same parameters and sketches.
+    pub(crate) fn copy_features_from(&mut self, other: &Enclosure) {
+        self.features = other.features.clone();
     }
 
     /// Whether a feature fits the box with these parameters: its outline inside the face (inside
     /// the margin of the edges for a pocket) and a pocket no deeper than the material.
     fn check_feature(params: &EnclosureParams, feature: &Feature) -> Result<(), CadError> {
         let (w, h) = face_size_of(params, feature.face);
+        // the margin of the edges is for what is cut into the face of the box; what stands on
+        // another shape lies inside it
         let margin = match feature.kind {
-            FeatureKind::Extrude => 0,
-            FeatureKind::Pocket => i128::from(params.edge_margin.get()),
+            FeatureKind::Pocket if feature.level == Length::ZERO => {
+                i128::from(params.edge_margin.get())
+            }
+            _ => 0,
         };
         let (lo, hi) = feature.profile.bounds();
         let u0 = i128::from(feature.u0.get());
@@ -1158,6 +1277,9 @@ impl Enclosure {
                 feature.face.name()
             )));
         }
+        if feature.level != Length::ZERO {
+            return Self::check_standing(params, feature);
+        }
         if let (FeatureKind::Pocket, Some(d)) = (feature.kind, feature.depth) {
             if d > thickness_of(params, feature.face) {
                 return Err(feature_error(format!(
@@ -1165,6 +1287,32 @@ impl Enclosure {
                     feature.sketch,
                     feature.face.name()
                 )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The rules of a feature that stands on another one: what it stands on is still there, and
+    /// a pocket has a floor that stays inside the material under it.
+    fn check_standing(params: &EnclosureParams, feature: &Feature) -> Result<(), CadError> {
+        let thickness = thickness_of(params, feature.face).get();
+        let refused = |why: &str| {
+            Err(feature_error(format!(
+                "the sketch {}: {why}",
+                feature.sketch
+            )))
+        };
+        if -feature.level.get() >= thickness {
+            return refused("the floor it stands on is gone");
+        }
+        if feature.kind == FeatureKind::Pocket {
+            let Some(depth) = feature.depth else {
+                return refused("a pocket through cannot start on another shape");
+            };
+            let floor = feature.level.get().saturating_sub(depth.get());
+            let limit = feature.host_base.map_or(-thickness, Length::get);
+            if floor <= limit {
+                return refused("the pocket is deeper than the material under it");
             }
         }
         Ok(())
@@ -1803,6 +1951,11 @@ impl Enclosure {
                 }
             }
             Operation::RemoveFeature { id } => {
+                if self.features.values().any(|f| f.host == Some(id)) {
+                    return Err(feature_error(
+                        "an extrusion or a pocket stands on it: remove that one first",
+                    ));
+                }
                 let feature = self.features.remove(&id).ok_or(CadError::HoleId(id))?;
                 Ok(match feature.kind {
                     FeatureKind::Extrude => Operation::Extrude {
@@ -2656,16 +2809,16 @@ mod feature_tests {
     }
 
     #[test]
-    fn the_step_file_draws_the_extrusions_that_the_script_and_the_compensation_do_not() {
+    fn the_script_and_the_step_file_draw_the_extrusions_that_the_compensation_refuses() {
         let mut e = with_plate();
         assert!(crate::step::export_step(&e).is_ok());
         let printer = crate::config::Settings::defaults().printer;
         assert!(printer.for_fabrication(&e).is_ok());
-        assert!(!crate::scad::to_scad(&e).contains("sketches"));
+        assert!(!crate::scad::to_scad(&e).contains("linear_extrude"));
         e.apply(extrude(1, 10)).unwrap();
         assert!(crate::step::export_step(&e).is_ok());
         assert_eq!(code(printer.for_fabrication(&e)), "PHOENIX-CAD-022");
-        assert!(crate::scad::to_scad(&e).contains("not drawn in this script"));
+        assert!(crate::scad::to_scad(&e).contains("linear_extrude"));
     }
 
     fn tube() -> crate::catalog::Part {
