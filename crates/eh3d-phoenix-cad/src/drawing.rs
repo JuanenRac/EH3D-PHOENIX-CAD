@@ -369,13 +369,19 @@ impl Drawing {
                 }
             } else if feature.kind == FeatureKind::Extrude {
                 let (lo, hi) = feature.profile.bounds();
+                let level = feature.level.get();
                 let corners = [
-                    f.xyz(feature.face, (u0 + lo.0) as f64, (v0 + lo.1) as f64, 0.0),
+                    f.xyz(
+                        feature.face,
+                        (u0 + lo.0) as f64,
+                        (v0 + lo.1) as f64,
+                        -(level as f64),
+                    ),
                     f.xyz(
                         feature.face,
                         (u0 + hi.0) as f64,
                         (v0 + hi.1) as f64,
-                        -(depth as f64),
+                        -((level + depth) as f64),
                     ),
                 ];
                 entities.extend(box_in_view(view, corners[0], corners[1]));

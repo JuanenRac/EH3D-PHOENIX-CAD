@@ -26,7 +26,7 @@
 
 use crate::catalog::{Head, PartInstance, Shape};
 use crate::config::MeshSettings;
-use crate::enclosure::{Enclosure, Face, Feature, FeatureKind, Hole, HoleStyle, Treatment};
+use crate::enclosure::{Enclosure, Face, Feature, FeatureKind, Hole, HoleStyle, Id, Treatment};
 use crate::fins::FinSet;
 use crate::mass::hole_volume_nm3;
 use crate::mesh::{Builder, Circle, Loop, Mesh, Role, P3};
@@ -160,6 +160,18 @@ type Ring2 = (f64, Vec<(f64, f64)>);
 
 fn rect2(u0: f64, v0: f64, u1: f64, v1: f64) -> Vec<(f64, f64)> {
     vec![(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+}
+
+/// One region of an extrusion, a pocket or a fin, on the surface it starts from.
+struct Shaped<'a> {
+    face: Face,
+    label: &'a str,
+    outline: &'a [(f64, f64)],
+    holes: &'a [Vec<(f64, f64)>],
+    /// The depth of that surface under the face of the box, negative above it.
+    start: f64,
+    /// The height of an extrusion or the depth of a pocket.
+    depth: f64,
 }
 
 struct Solid<'a> {
@@ -365,58 +377,60 @@ impl Solid<'_> {
         Ok(())
     }
 
-    /// A prism of outlines raised from a face: each outline with the outlines of its holes, a
-    /// height outwards.
+    /// A prism of outlines raised from the surface it starts on: each outline with the outlines
+    /// of its holes, a height outwards. `nested` are the outlines opened in its cap and `host`
+    /// takes the ones it opens where it starts.
     fn raised(
         &mut self,
-        face: Face,
-        label: &str,
-        outline: &[(f64, f64)],
-        holes: &[Vec<(f64, f64)>],
-        height: f64,
+        s: &Shaped<'_>,
+        nested: Vec<Loop>,
+        host: &mut Vec<Loop>,
     ) -> Result<(), CadError> {
-        let fi = index(face);
-        let base = self.ring3(face, 0.0, outline);
-        let top = self.ring3(face, -height, outline);
-        self.outer[fi].push(Loop::new(base.clone(), Role::Cut, label));
+        let (face, label, start) = (s.face, s.label, s.start);
+        let end = start - s.depth;
+        let base = self.ring3(face, start, s.outline);
+        let top = self.ring3(face, end, s.outline);
+        host.push(Loop::new(base.clone(), Role::Cut, label));
         self.b.strip(&base, &top, true)?;
         let mut cap = vec![Loop::new(top, Role::Boundary, label)];
-        for hole in holes {
-            let hb = self.ring3(face, 0.0, hole);
-            let ht = self.ring3(face, -height, hole);
-            self.outer[fi].push(Loop::new(hb.clone(), Role::Island, label));
+        for hole in s.holes {
+            let hb = self.ring3(face, start, hole);
+            let ht = self.ring3(face, end, hole);
+            host.push(Loop::new(hb.clone(), Role::Island, label));
             self.b.strip(&hb, &ht, false)?;
             cap.push(Loop::new(ht, Role::Cut, label));
         }
+        cap.extend(nested);
         self.b.plane(&cap, out_normal(face))
     }
 
-    /// A pocket cut into a face: the outline with the outlines of its islands, a depth inwards.
+    /// A pocket cut into the surface it starts on: the outline with the outlines of its islands,
+    /// a depth inwards. `nested` are the outlines opened in its floor.
     fn pocket(
         &mut self,
-        face: Face,
-        label: &str,
-        outline: &[(f64, f64)],
-        islands: &[Vec<(f64, f64)>],
-        depth: f64,
+        s: &Shaped<'_>,
+        nested: Vec<Loop>,
+        host: &mut Vec<Loop>,
     ) -> Result<(), CadError> {
+        let (face, label, start) = (s.face, s.label, s.start);
         let fi = index(face);
         let thickness = self.f.thickness(face);
-        let through = depth >= thickness;
-        let bottom_plane = if through { thickness } else { depth };
-        let mouth = self.ring3(face, 0.0, outline);
-        let floor = self.ring3(face, bottom_plane, outline);
-        self.outer[fi].push(Loop::new(mouth.clone(), Role::Cut, label));
+        // only a pocket of the face of the box can go through it
+        let through = start == 0.0 && s.depth >= thickness;
+        let bottom_plane = if through { thickness } else { start + s.depth };
+        let mouth = self.ring3(face, start, s.outline);
+        let floor = self.ring3(face, bottom_plane, s.outline);
+        host.push(Loop::new(mouth.clone(), Role::Cut, label));
         self.b.strip(&mouth, &floor, false)?;
         let mut flat = vec![Loop::new(floor.clone(), Role::Boundary, label)];
         if through {
             self.cavity[fi].push(Loop::new(floor, Role::Cut, label));
             flat.clear();
         }
-        for island in islands {
-            let top = self.ring3(face, 0.0, island);
+        for island in s.holes {
+            let top = self.ring3(face, start, island);
             let low = self.ring3(face, bottom_plane, island);
-            self.outer[fi].push(Loop::new(top.clone(), Role::Island, label));
+            host.push(Loop::new(top.clone(), Role::Island, label));
             self.b.strip(&top, &low, true)?;
             if through {
                 self.cavity[fi].push(Loop::new(low, Role::Island, label));
@@ -424,30 +438,57 @@ impl Solid<'_> {
                 flat.push(Loop::new(low, Role::Cut, label));
             }
         }
+        if !through {
+            flat.extend(nested);
+        }
         if !flat.is_empty() {
             self.b.plane(&flat, out_normal(face))?;
         }
         Ok(())
     }
 
-    /// An extrusion or a pocket of a sketch.
-    fn feature(&mut self, f: &Feature, thickness: f64) -> Result<(), CadError> {
+    /// One region of an extrusion or a pocket of a sketch, with everything that stands on its
+    /// end; `host` takes the outlines it opens in the surface it starts from.
+    fn feature(
+        &mut self,
+        enclosure: &Enclosure,
+        id: &Id,
+        f: &Feature,
+        at: usize,
+        host: &mut Vec<Loop>,
+    ) -> Result<(), CadError> {
+        let Some(region) = f.profile.regions.get(at) else {
+            return Ok(());
+        };
+        let mut nested = Vec::new();
+        for (child_id, child) in enclosure.standing_on(id, at) {
+            for child_region in 0..child.profile.regions.len() {
+                self.feature(enclosure, &child_id, child, child_region, &mut nested)?;
+            }
+        }
         let label = format!("the sketch {}", f.sketch);
         let (u0, v0) = (nm(f.u0.get()), nm(f.v0.get()));
         let shift = |pts: &[(i64, i64)]| -> Vec<(f64, f64)> {
             pts.iter().map(|p| (u0 + nm(p.0), v0 + nm(p.1))).collect()
         };
+        let thickness = self.f.thickness(f.face);
         let depth = f.depth.map_or(thickness, |d| nm(d.get()));
-        for region in &f.profile.regions {
-            let outline = shift(region.outer.polygon());
-            let holes: Vec<Vec<(f64, f64)>> =
-                region.holes.iter().map(|h| shift(h.polygon())).collect();
-            match f.kind {
-                FeatureKind::Extrude => self.raised(f.face, &label, &outline, &holes, depth)?,
-                FeatureKind::Pocket => self.pocket(f.face, &label, &outline, &holes, depth)?,
-            }
+        // depths are inwards, levels outwards
+        let start = -nm(f.level.get());
+        let outline = shift(region.outer.polygon());
+        let holes: Vec<Vec<(f64, f64)>> = region.holes.iter().map(|h| shift(h.polygon())).collect();
+        let shape = Shaped {
+            face: f.face,
+            label: &label,
+            outline: &outline,
+            holes: &holes,
+            start,
+            depth,
+        };
+        match f.kind {
+            FeatureKind::Extrude => self.raised(&shape, nested, host),
+            FeatureKind::Pocket => self.pocket(&shape, nested, host),
         }
-        Ok(())
     }
 
     /// The fins of a set, one box each.
@@ -457,7 +498,17 @@ impl Solid<'_> {
         for r in set.rects() {
             let half = |v: i128| v as f64 / 2.0;
             let rect = rect2(half(r.u0), half(r.v0), half(r.u1), half(r.v1));
-            self.raised(set.face, &label, &rect, &[], height)?;
+            let shape = Shaped {
+                face: set.face,
+                label: &label,
+                outline: &rect,
+                holes: &[],
+                start: 0.0,
+                depth: height,
+            };
+            let mut host = Vec::new();
+            self.raised(&shape, Vec::new(), &mut host)?;
+            self.outer[index(set.face)].extend(host);
         }
         Ok(())
     }
@@ -597,9 +648,16 @@ pub fn enclosure_mesh(
     for hole in enclosure.all_holes() {
         s.hole(&hole)?;
     }
-    for feature in enclosure.features().values() {
-        let thickness = s.f.thickness(feature.face);
-        s.feature(feature, thickness)?;
+    for (id, feature) in enclosure.features() {
+        // what stands on another feature is made with the end it stands on
+        if feature.host.is_some() {
+            continue;
+        }
+        let mut host = Vec::new();
+        for region in 0..feature.profile.regions.len() {
+            s.feature(enclosure, id, feature, region, &mut host)?;
+        }
+        s.outer[index(feature.face)].extend(host);
     }
     for set in enclosure.fins().values() {
         s.fins(set)?;

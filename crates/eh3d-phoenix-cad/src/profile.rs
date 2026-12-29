@@ -213,6 +213,61 @@ pub struct Region {
     pub holes: Vec<Outline>,
 }
 
+impl Region {
+    /// Whether `other`, moved by `shift`, lies strictly inside the material of this region: all
+    /// its outer outline on it, none of its sides nearer than `gap` nanometres to a side of this
+    /// region, and no hole of this region under it (a hole that falls inside a hole of `other`
+    /// is allowed: the shape stands round it).
+    pub(crate) fn holds(&self, other: &Region, shift: (i64, i64), gap: i64) -> bool {
+        let moved = |o: &Outline| -> Vec<Pt> {
+            o.polygon
+                .iter()
+                .map(|p| (p.0.saturating_add(shift.0), p.1.saturating_add(shift.1)))
+                .collect()
+        };
+        let outer = moved(&other.outer);
+        let inner: Vec<Vec<Pt>> = other.holes.iter().map(moved).collect();
+        if !outer.iter().all(|&p| inside(&self.outer.polygon, p)) {
+            return false;
+        }
+        for hole in &self.holes {
+            let under = hole
+                .polygon
+                .iter()
+                .any(|&p| inside(&outer, p) && !inner.iter().any(|ring| inside(ring, p)));
+            if under || outer.iter().any(|&p| inside(&hole.polygon, p)) {
+                return false;
+            }
+        }
+        let mine: Vec<&Vec<Pt>> = std::iter::once(&self.outer)
+            .chain(self.holes.iter())
+            .map(|o| &o.polygon)
+            .collect();
+        std::iter::once(&outer)
+            .chain(inner.iter())
+            .all(|a| mine.iter().all(|b| apart(a, b, gap)))
+    }
+}
+
+/// Whether the sides of two closed polygons stay farther than `gap` from each other.
+fn apart(a: &[Pt], b: &[Pt], gap: i64) -> bool {
+    let gap = gap as f64;
+    let (n, m) = (a.len(), b.len());
+    for i in 0..n {
+        let (p, q) = (a[i], a[(i + 1) % n]);
+        for j in 0..m {
+            let (r, s) = (b[j], b[(j + 1) % m]);
+            if segments_touch(p, q, r, s)
+                || distance_to_segment(p, r, s) <= gap
+                || distance_to_segment(r, p, q) <= gap
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// The regions of a sketch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {

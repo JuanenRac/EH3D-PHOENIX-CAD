@@ -24,6 +24,9 @@ pub struct PrinterProfile {
     pub small_hole_extra: Length,
     /// The gap to leave between two parts that must fit, such as a lid and its box.
     pub fit_clearance: Length,
+    /// Whether the model for fabrication takes the extrusions and pockets of sketches, with
+    /// their outlines as drawn (no compensation). Off, a design that has them is refused.
+    pub sketch_outlines: bool,
 }
 
 impl PrinterProfile {
@@ -39,9 +42,10 @@ impl PrinterProfile {
     /// The enclosure for fabrication: the same parameters and the same holes, under the same ids,
     /// with the compensated diameters. A compensation that makes a hole leave its face or come
     /// too close to another is refused with the error of that hole; the design is not changed. A
-    /// design with an extrusion or a pocket of a sketch is refused with `PHOENIX-CAD-022`.
+    /// design with an extrusion or a pocket of a sketch is refused with `PHOENIX-CAD-022`, unless
+    /// `sketch_outlines` says to take their outlines as drawn.
     pub fn for_fabrication(&self, design: &Enclosure) -> Result<Enclosure, CadError> {
-        if !design.features().is_empty() {
+        if !self.sketch_outlines && !design.features().is_empty() {
             return Err(CadError::NotExported(
                 "the extrusions and pockets of sketches".into(),
             ));
@@ -102,6 +106,11 @@ impl PrinterProfile {
                 })?;
             }
         }
+        // the extrusions and pockets as drawn (only when the settings ask for it, see above)
+        if !design.features().is_empty() {
+            out.set_sketches(design.sketches().to_vec(), design.profile_limits());
+            out.copy_features_from(design);
+        }
         // the mates keep the parts relative to each other
         for (id, mate) in design.mates() {
             out.apply(Operation::AddMate {
@@ -133,6 +142,7 @@ mod tests {
             small_hole_limit: mm(3),
             small_hole_extra: um(100),
             fit_clearance: um(200),
+            sketch_outlines: false,
         }
     }
 

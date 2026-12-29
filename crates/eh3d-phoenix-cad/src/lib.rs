@@ -210,6 +210,8 @@ pub mod sketchcheck;
 pub mod sketchinfo;
 pub mod solid;
 pub mod solidquery;
+#[cfg(test)]
+mod standing_tests;
 pub mod step;
 mod step_curved;
 pub mod step_faceted;
