@@ -1021,6 +1021,8 @@ pub struct SketchEditor {
     pub status: Status,
     /// The file the sketch was opened from or saved to.
     pub path: Option<PathBuf>,
+    /// The sketch files read or written here, to notice that another program changed one.
+    outside: crate::outside::Seen,
     /// True when the sketch has changes that are not saved.
     pub dirty: bool,
     /// What the solver said about the sketch.
@@ -1074,6 +1076,7 @@ impl SketchEditor {
             view,
             status: Status::Ready,
             path: None,
+            outside: crate::outside::Seen::default(),
             dirty: false,
             report: Report {
                 health: Health::Empty,
@@ -3275,6 +3278,7 @@ impl SketchEditor {
                 self.name_input = self.sketch.name().to_string();
                 self.reset_session();
                 self.path = Some(path.to_path_buf());
+                self.outside.remember(path);
                 self.evaluate(false);
                 self.fit();
                 self.status = Status::Done(Msg::Opened, vec![file_name(path)]);
@@ -3316,8 +3320,14 @@ impl SketchEditor {
 
     /// Writes the sketch to `path`, atomically, keeping the copies of the settings.
     pub fn save_to(&mut self, path: &Path) -> bool {
+        // a sketch that another program saved is not written over without a second order to save
+        if self.outside.refuse(path) {
+            self.status = Status::Problem(Msg::ChangedOutside, vec![file_name(path)]);
+            return false;
+        }
         match file::write_file(path, &self.sketch, self.library.backups) {
             Ok(()) => {
+                self.outside.remember(path);
                 self.path = Some(path.to_path_buf());
                 self.dirty = false;
                 self.status = Status::Done(Msg::Saved, vec![file_name(path)]);

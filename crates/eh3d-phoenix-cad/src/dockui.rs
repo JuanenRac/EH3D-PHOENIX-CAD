@@ -291,6 +291,8 @@ pub enum Cmd {
     Language(Lang),
     /// Change the window to the dark or the light look.
     Theme(ThemeMode),
+    /// Turn the notice of a new version on or off (only a window that is shown has the entry).
+    UpdateNotice,
 }
 
 impl From<StdAction> for Cmd {
