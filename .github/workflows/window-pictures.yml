@@ -17,7 +17,7 @@ concurrency:
 
 env:
   # The tag or commit of the sibling repository the window is built against.
-  COMMON_REF: "74d657b4bc0dc5c062a65f589b10bc3ca2b2055f"
+  COMMON_REF: "d48884c68ae8cc195cd46461001de98c039837e2"
 
 jobs:
   pictures:

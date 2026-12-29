@@ -603,6 +603,8 @@ pub struct Window {
     pub(crate) unlocked_file: Option<PathBuf>,
     /// The project file of the suite the window read or saved, with its mark at that moment.
     seen: Option<(PathBuf, String)>,
+    /// The plain project files the window read or saved, to notice that another program changed one.
+    outside: crate::outside::Seen,
     /// The recipe of the box.
     pub mech: Mechanical,
     /// What is selected in the tree.
@@ -836,6 +838,7 @@ impl Window {
             pending_unlock: None,
             unlocked_file: None,
             seen: None,
+            outside: crate::outside::Seen::default(),
             info: Info {
                 outer: [Length::ZERO; 3],
                 inner: [Length::ZERO; 3],
@@ -4420,6 +4423,9 @@ impl Window {
         self.path = path.map(Path::to_path_buf);
         self.changed = None;
         self.seen = None;
+        if let Some(plain) = path.filter(|p| !eh3dfile::is_eh3d(p)) {
+            self.outside.remember(plain);
+        }
         self.dirty = false;
         self.history.clear();
         self.selection = Selection::Body;
@@ -4485,6 +4491,18 @@ impl Window {
         self.status = Status::Problem(Msg::SuiteChanged, vec![name]);
     }
 
+    /// Whether another program changed this plain project since the window read or saved it.
+    #[cfg(feature = "gui")]
+    pub(crate) fn changed_outside(&self, file: &Path) -> bool {
+        self.outside.changed(file)
+    }
+
+    /// Takes the mark of a plain project again after another part of this program wrote it.
+    #[cfg(feature = "gui")]
+    pub(crate) fn wrote_plain(&mut self, file: &Path) {
+        self.outside.remember(file);
+    }
+
     /// Takes the mark again after a write of this program. A save of another program is not
     /// taken in: the old mark stays and the next write is refused.
     pub(crate) fn seen_again(&mut self) {
@@ -4517,6 +4535,15 @@ impl Window {
         }
         // a project of the suite that another program saved meanwhile is not written over
         if eh3dfile::is_eh3d(path) && !self.is_unchanged(path) {
+            return false;
+        }
+        // a plain project that another program saved is not written over without a second order to save
+        if !eh3dfile::is_eh3d(path) && self.outside.refuse(path) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.status = Status::Problem(Msg::ChangedOutside, vec![name]);
             return false;
         }
         let mut document = self.document.clone();
@@ -4559,6 +4586,9 @@ impl Window {
                 self.dirty = false;
                 self.changed = None;
                 self.seen = Self::mark_of(path);
+                if !eh3dfile::is_eh3d(path) {
+                    self.outside.remember(path);
+                }
                 let name = path
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())

@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **Your own keys, files changed outside and a notice of new versions:** a section `[key]` of the settings file (`tools.variants = Ctrl+K`, or `none`) changes the keys of the menu entries of the program, and a line that clashes or uses a key of the window is refused with the reason; a plain project or a sketch file that another program changed since the window read or saved it is not written over without a second save (the project of the suite already was watched); Tools has the switch **Tell me about new versions**, off until you turn it on. Not looked at on a screen.
 - **No word is cut in a narrow panel:** the measures and the fit at the bottom now have a line each, the grid switch and the hint of the tools have their own rows (the words of the switch could fall outside the panel), the buttons of the fit report go to a new row when they do not fit, and the kind of a new variable and its button have their own row. Found by the tests with no screen; not looked at on a screen.
 
 - **The window of the tools fits a small program window:** it was larger than the smallest window the program allows, so part of it, with its buttons, could lie off the screen; it now takes the room there is, and its form and its settings scroll. The panels, the report windows and every form are also drawn by tests with no screen; not looked at on a screen.

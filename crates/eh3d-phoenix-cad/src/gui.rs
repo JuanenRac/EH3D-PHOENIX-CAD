@@ -32,6 +32,7 @@ use crate::sketch_ui::{
 use crate::sketchcheck;
 use crate::suitewin::{self, BoardWork, Branches, Saved};
 use crate::uiconfig::UiSettings;
+use crate::userkeys;
 use crate::vars::VarKind;
 use crate::window::{
     error_text, face_msg, Input, Mark, MeasureTool, NewStep, Selection, Status, ViewKind, Window,
@@ -48,13 +49,14 @@ use eh3d_dock::core::AboutInfo;
 use eh3d_dock::gui::Dock;
 use eh3d_dock::icons::Icon;
 use eh3d_dock::key_store::KeyStore;
-use eh3d_dock::menu::{Chosen as MenuChosen, DockAction, MenuBar, StdAction};
+use eh3d_dock::menu::{Chosen as MenuChosen, DockAction, Entry, Item, Label, MenuBar, StdAction};
 use eh3d_dock::palette;
 use eh3d_dock::style;
-use eh3d_dock::texts::{tr as dock_word, DockText};
+use eh3d_dock::texts::{tr as dock_word, DockText, Text8};
 use eh3d_dock::tokens::ThemeMode;
 use eh3d_project::suitetext::{Said, S};
 use eh3d_project::suiteview;
+use eh3d_update_notice::{words, Notifier};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -263,9 +265,87 @@ struct App {
     plans: PlanState,
     plans_form: PlanForm,
     plans_seen: Option<PathBuf>,
+    /// The notice of a new version: only in the window a person runs, never in the picture mode.
+    notice: Option<Notifier>,
+    /// What the notice does is shown after it was turned on, until the person closes it.
+    notice_explain: bool,
+}
+
+/// What the notice of a new version says about this program.
+const THIS_PROGRAM: eh3d_update_notice::App = eh3d_update_notice::App {
+    repository: "EH3D-PHOENIX-CAD",
+    program: "eh3d-phoenix-cad",
+    version: env!("CARGO_PKG_VERSION"),
+};
+
+/// The id of the entry of the menu Tools that turns the notice on or off.
+const NOTICE_ENTRY: &str = "tools.update_notice";
+
+/// The menu bar with the switch of the notice at the end of Tools, in the words every program of the suite uses.
+fn menu_bar_with_notice() -> MenuBar<Cmd> {
+    let mut bar = dockui::menu_bar();
+    let [en, es, de, fr, it, ja, zh, pt] = words::SWITCH;
+    // the order of the texts of the frame
+    let label = Label::Own(Text8([en, es, it, de, fr, pt, zh, ja]));
+    if let Some(menu) = bar.menus.iter_mut().find(|m| m.id == "tools") {
+        menu.items.push(Item::Entry(Entry::app(
+            NOTICE_ENTRY,
+            label,
+            Cmd::UpdateNotice,
+        )));
+    }
+    bar
+}
+
+/// The language of the shared words for a language of the window.
+fn notice_lang(lang: Lang) -> eh3d_i18n::Lang {
+    eh3d_i18n::Lang::from_code(lang.code()).unwrap_or(eh3d_i18n::Lang::En)
 }
 
 impl App {
+    /// Turns the notice of a new version on or off.
+    fn turn_notice(&mut self) {
+        if let Some(notice) = self.notice.as_mut() {
+            let on = !notice.enabled();
+            // a settings folder that cannot be written keeps the switch for this run only
+            let _ = notice.set_enabled(on);
+            self.notice_explain = on;
+        }
+    }
+
+    /// The line with the new version, when the notice is on and there is one, or with what the notice does when it was just turned on.
+    fn notice_strip(&mut self, ui: &mut egui::Ui) {
+        let lang = notice_lang(self.win.lang);
+        let Some(notice) = self.notice.as_mut() else {
+            return;
+        };
+        if notice.poll() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        let message = notice.message(lang);
+        let explain = self.notice_explain.then(|| words::explain(lang));
+        if message.is_none() && explain.is_none() {
+            return;
+        }
+        let mut close = false;
+        egui::Panel::bottom("new_version").show(ui, |ui| {
+            if let Some(text) = &message {
+                let shown = egui::RichText::new(text).color(title_colour(ui.visuals()));
+                ui.add(egui::Label::new(shown).selectable(true).wrap());
+            }
+            if let Some(text) = explain {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(text).color(dim_ink()));
+                    close = ui.small_button("\u{d7}").clicked();
+                });
+            }
+        });
+        if close {
+            self.notice_explain = false;
+        }
+    }
+
     fn new(win: Window, sketch: SketchEditor, workspace: StartView) -> App {
         let mut panels = PanelState::new(&win.ui.panels, win.ui.export.overwrite);
         panels.mate = win.mate_draft_new();
@@ -319,6 +399,8 @@ impl App {
             plans: PlanState::with_defaults(),
             plans_form: PlanForm::default(),
             plans_seen: None,
+            notice: None,
+            notice_explain: false,
         }
     }
 
@@ -3862,7 +3944,18 @@ impl App {
         let result = match action {
             Some("create") => self.plans.create_sheet(lang),
             Some("refresh") => self.plans.refresh(lang),
-            Some("save") => self.plans.save(lang),
+            Some("save") => {
+                // the sheet is added to what the file holds now: when that was already changed outside, the next save of the project still says so
+                let plain = self.win.path.clone();
+                let was_changed = plain
+                    .as_deref()
+                    .is_some_and(|p| self.win.changed_outside(p));
+                let saved = self.plans.save(lang);
+                if let Some(p) = plain.filter(|_| saved.is_ok() && !was_changed) {
+                    self.win.wrote_plain(&p);
+                }
+                saved
+            }
             Some("svg") => match self.win.path.clone() {
                 Some(path) => self
                     .plans
@@ -4024,6 +4117,7 @@ impl App {
             Cmd::Report(panel) => self.panels.open = Some(panel),
             Cmd::Language(lang) => self.win.lang = lang,
             Cmd::Theme(mode) => self.choose_look(ctx, mode),
+            Cmd::UpdateNotice => self.turn_notice(),
         }
     }
 
@@ -4140,10 +4234,20 @@ impl Shell {
             }
         }
         let watch = LayoutWatch::new(&dock.core().config_pairs());
+        let mut bar = menu_bar_with_notice();
+        let frame = userkeys::frame_keys(&dockui::dock_text_of(settings));
+        let refused = userkeys::apply(&mut bar, &userkeys::lines_of(settings), &frame);
+        if let Some(first) = refused.first() {
+            app.borrow_mut().win.status =
+                Status::Problem(first.why.msg(), vec![first.line.clone()]);
+        }
+        for r in &refused {
+            eprintln!("warning: {}", fill(r.why.msg().tr(lang), &[&r.line]));
+        }
         Shell {
             app,
             dock,
-            bar: dockui::menu_bar(),
+            bar,
             watch,
             ticks: 0,
         }
@@ -4223,6 +4327,13 @@ impl Shell {
         self.dock.set_brand(dockui::about_brand());
         let mut ticked = dockui::checks(lang);
         ticked.extend(dockui::theme_checks(look()));
+        let notice_on = self
+            .app
+            .borrow()
+            .notice
+            .as_ref()
+            .is_some_and(Notifier::enabled);
+        ticked.push((NOTICE_ENTRY.to_string(), notice_on));
         self.dock
             .set_menu_state(dockui::disabled_entries(&facts), ticked);
         // the menu bar, then the name of the file, then the panels
@@ -4234,6 +4345,7 @@ impl Shell {
             let mut app = self.app.borrow_mut();
             let tool = app.tool_strip(ui);
             app.status_strip(ui);
+            app.notice_strip(ui);
             tool
         };
         let chosen = chosen.or_else(|| tool.map(MenuChosen::App));
@@ -4519,6 +4631,10 @@ pub fn run(start: Start) -> Result<(), String> {
             // the path of the signing key used last lives in the folder of the user too
             app.key_store = KeyStore::for_user(Phoenix::Cad);
             open_asked(&mut app, viewer, cut, sign);
+            let mut notice = Notifier::new(THIS_PROGRAM);
+            // nothing is asked while the notice is off
+            notice.start();
+            app.notice = Some(notice);
             let mut shell = Shell::new(app, window, &settings, config);
             // the list of recent projects lives in the folder of the user, with or without `--config`
             shell.dock.keep_user_recent(Phoenix::Cad);
