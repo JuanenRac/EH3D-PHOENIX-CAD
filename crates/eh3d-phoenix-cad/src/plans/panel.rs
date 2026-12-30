@@ -580,8 +580,14 @@ pub struct PlanState {
     pub drag: Option<DragTarget>,
     dag: Option<FeatureDag>,
     sketches: Vec<Sketch>,
+    /// What the last save wrote into the file and the window has not taken yet.
+    written: Option<Written>,
     ids: IdGenerator<eh3d_container::SystemClock, eh3d_container::SystemRandom>,
 }
+
+/// The domains a save of the sheet wrote: the sheet and, when attributes were handed over, the
+/// history.
+pub(crate) type Written = (Plan, Option<FeatureDag>);
 
 /// The largest project file the panel reads.
 const MAX_PROJECT_BYTES: usize = 256 << 20;
@@ -607,6 +613,7 @@ impl PlanState {
             drag: None,
             dag: None,
             sketches: Vec::new(),
+            written: None,
             ids: IdGenerator::system(),
         }
     }
@@ -1301,6 +1308,7 @@ impl PlanState {
             doc.set_history(d)?;
         }
         store::save_atomic(&path, &doc.to_bytes(), 1)?;
+        self.written = Some((plan.clone(), dag.clone().filter(|_| moved > 0)));
         self.plan = Some(plan);
         if moved > 0 {
             self.dag = dag;
@@ -1311,6 +1319,11 @@ impl PlanState {
             Tone::Good,
         ));
         self.evaluate(lang)
+    }
+
+    /// What the last save wrote, once.
+    pub(crate) fn take_written(&mut self) -> Option<Written> {
+        self.written.take()
     }
 
     /// Writes the sheet as an SVG file; never over a file that exists unless `overwrite`.

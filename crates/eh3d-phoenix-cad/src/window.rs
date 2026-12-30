@@ -4502,14 +4502,23 @@ impl Window {
         self.outside.remember(file);
     }
 
-    /// Keeps the sheet of the panel «Planos» in the project file.
+    /// Keeps the sheet of the panel «Planos» in the project file. The document the window holds
+    /// takes what was written, so that the next save of the project does not put the older one
+    /// back.
     pub fn keep_sheet(&mut self, plans: &mut PlanState) -> Result<(), CadError> {
         // the sheet is added to what the file holds now: when that was already changed outside, the next save of the project still says so
         let file = plans.path.clone();
         let was_changed = file.as_deref().is_some_and(|p| self.changed_outside(p));
         let saved = plans.save(self.lang);
-        if let Some(p) = file.filter(|_| saved.is_ok() && !was_changed) {
-            self.wrote_plain(&p);
+        // taken whatever the answer: the file can be written and the evaluation after it fail
+        if let Some((plan, history)) = plans.take_written() {
+            self.document.set_plan(&plan)?;
+            if let Some(history) = history {
+                self.document.set_history(&history)?;
+            }
+            if let Some(p) = file.filter(|_| !was_changed) {
+                self.wrote_plain(&p);
+            }
         }
         saved
     }
