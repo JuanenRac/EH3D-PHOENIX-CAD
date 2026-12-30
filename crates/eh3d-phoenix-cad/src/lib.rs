@@ -31,6 +31,7 @@
 //! * [`schedule`]: the hole schedule for the person who drills: every hole by face and position with a stable tag, its diameter and shape, and the list of tools grouped by diameter and shape;
 //! * [`dxf_import`]: a flat DXF drawing (lines, circles, arcs and polylines with bulges, in any unit) read into the elements of a sketch, with the ends that meet joined into one point and a count of what was left out;
 //! * [`sketch_export`]: a sketch as a flat DXF or SVG drawing of its closed outlines (outer outlines and holes on their own layers, lines, arcs and circles kept as such), for a laser or a router;
+//! * [`toolpath`]: the path of the centre of a round tool along the outlines of a sketch (off unless a diameter and a side are given), with a warning for every corner, narrow place or outline the tool cannot make;
 //! * [`balance`]: the mass of the placed parts and their centre of mass, in integers (exact for profiles, an estimate from the middle of the box for screws and brackets, and the report counts the estimated ones);
 //! * [`panels`]: the reports of the window (cutting plan, hole schedule and tools, clearance, placements, mass and centre of mass) as text in the eight languages, the state of their panels and the safe name of the file of a sketch drawing;
 //! * [`section`]: the section of the model by a plane across one of the axes, cut from the triangles of every solid (the box, the parts and the turned and swept bodies) into closed outlines with their area, as a DXF or SVG drawing and as a report;
@@ -235,6 +236,7 @@ pub mod threemf;
 pub mod titleblock;
 pub mod tolstack;
 pub mod toolbox;
+pub mod toolpath;
 pub mod tools_cli;
 pub mod triangulate;
 pub mod turned;

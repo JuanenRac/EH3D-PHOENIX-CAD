@@ -23,6 +23,7 @@ use crate::scad::mm_text;
 use crate::sketch::settings::SketchSettings;
 use crate::sketch::Sketch;
 use crate::titleblock::TitleBlockSettings;
+use crate::toolpath::{compensate, ToolComp, Warning};
 use crate::CadError;
 
 fn mm(nm: i64) -> f64 {
@@ -203,6 +204,41 @@ pub fn render_titled(
         }
         (true, false) => d.to_svg_with(drawing, Some((title, sketch.name(), lang))),
     })
+}
+
+/// The same as [`render_titled`] with the radius of a tool compensated: the drawing holds the path
+/// of the centre of the tool (see [`crate::toolpath`]) and no dimensions, since the sizes of the
+/// path are not the sizes of the part. The warnings are the places the tool cannot make.
+pub fn render_compensated(
+    sketch: &Sketch,
+    solver: &SketchSettings,
+    drawing: &DrawingSettings,
+    dxf: bool,
+    title: &TitleBlockSettings,
+    lang: Lang,
+    tool: ToolComp,
+) -> Result<(String, Vec<Warning>), CadError> {
+    let limits = ProfileLimits::from_settings(solver);
+    let profile = Profile::from_sketch(sketch, &limits)?;
+    let path = compensate(&profile, tool, &limits, mm(drawing.tool_tolerance.get()))?;
+    let d = path.drawing;
+    if d.entities.len() > drawing.max_entities as usize {
+        return Err(CadError::ExportLimit(format!(
+            "the path of the tool has {} entities, more than the {} the settings allow",
+            d.entities.len(),
+            drawing.max_entities
+        )));
+    }
+    let text = match (title.enabled, dxf) {
+        (false, true) => d.to_dxf(),
+        (false, false) => d.to_svg(drawing),
+        (true, true) => {
+            let block = d.title_block(title, sketch.name(), "1:1", 6.0, lang);
+            d.to_dxf_with(Some(&block))
+        }
+        (true, false) => d.to_svg_with(drawing, Some((title, sketch.name(), lang))),
+    };
+    Ok((text, path.warnings))
 }
 
 #[cfg(test)]
@@ -408,6 +444,24 @@ mod tests {
         assert!(a0.abs() < 1e-9, "{a0}");
         assert!((a1 - 180.0).abs() < 1e-9, "{a1}");
         assert_eq!(d.count(Layer::Outline), 2);
+    }
+
+    #[test]
+    fn the_compensated_drawing_holds_the_path_of_the_tool_without_dimensions() {
+        let (s, dr) = settings();
+        let tool = ToolComp::parse("2 mm", crate::toolpath::ToolSide::Outside).unwrap();
+        let off = TitleBlockSettings::off();
+        let (dxf, warnings) =
+            render_compensated(&plate(), &s, &dr, true, &off, Lang::En, tool).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!dxf.contains("COTAS"));
+        // the hole of radius 3 is cut by a tool of radius 1 on a circle of radius 2
+        assert!(
+            dxf.contains("10\n20.000000\n20\n12.000000\n30\n0.0\n40\n2.000000\n"),
+            "{dxf}"
+        );
+        assert_eq!(dxf.matches("\nARC\n").count(), 4);
+        assert_ne!(dxf, render(&plate(), &s, &dr, true).unwrap());
     }
 
     #[test]

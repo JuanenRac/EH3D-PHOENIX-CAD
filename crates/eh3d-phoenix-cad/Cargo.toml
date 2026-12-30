@@ -12,6 +12,8 @@ description = "The mechanical model of the design: lengths in integer nanometres
 eh3d-phoenix-cad-solver = { version = ">=0.2.7", path = "../eh3d-phoenix-cad-solver" }
 # the object identity (UUID v7) is the one of the shared repository, next to this one; the CI checks out the tag named in SIBLING_REFS
 eh3d-container = { version = ">=0.0.1", path = "../../../EH3D-COMMON/crates/container" }
+# the offset of the outlines for the radius of a tool, shared with the programs that make tool paths
+eh3d-geometry = { version = ">=0.2.5", path = "../../../EH3D-CORE-LIBS/crates/eh3d-geometry" }
 # the project file of the suite (`.eh3d`): one branch for each program, shared by all of them
 eh3d-project = { version = ">=0.0.1", path = "../../../EH3D-COMMON/crates/project" }
 # the panel of the attachments of a project of the suite that every program shows: list, attach, link to a part, extract with a

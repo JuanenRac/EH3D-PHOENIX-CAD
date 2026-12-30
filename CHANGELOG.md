@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **The radius of the tool compensated in the drawing of a sketch:** in the window (panel «Sketch as a drawing», in the eight languages) and in `sketch-export` with `--tool-diameter LENGTH --tool-side inside|outside`, the DXF or SVG file holds the path of the centre of a round tool, with exact circles and arcs where the path has them. It is off unless both the diameter and the side are given. Every corner the tool leaves rounded, every narrow place it does not fit and every outline that gets no path is warned with its position; a tool that fits nowhere writes nothing. The new setting `drawing.tool_tolerance` (0.02 mm) is how far the result may be from the outline without a warning. The offset is the one of `eh3d-geometry` (EH3D-CORE-LIBS 0.2.5), now a sibling repository the program is built against.
+
 ### Fixed
 
 - **Saving the project no longer removes the drawing sheet just kept:** after the panel «Planos» kept the sheet in the project file, the next save of the project wrote the document without it (or with the older one), with the attributes of the parts handed over to the history lost in the same way. The window now holds what the panel wrote. Tried only by the tests.

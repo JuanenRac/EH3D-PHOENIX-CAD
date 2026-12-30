@@ -18,6 +18,7 @@ concurrency:
 env:
   # The tag or commit of the sibling repository the window is built against.
   COMMON_REF: "v0.5.6"
+  CORE_LIBS_REF: "v0.2.5"
 
 jobs:
   pictures:
@@ -35,6 +36,9 @@ jobs:
           git init --quiet EH3D-COMMON
           git -C EH3D-COMMON fetch --quiet --depth 1 "https://github.com/${GITHUB_REPOSITORY_OWNER}/EH3D-COMMON.git" "${COMMON_REF}"
           git -C EH3D-COMMON -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+          git init --quiet EH3D-CORE-LIBS
+          git -C EH3D-CORE-LIBS fetch --quiet --depth 1 "https://github.com/${GITHUB_REPOSITORY_OWNER}/EH3D-CORE-LIBS.git" "${CORE_LIBS_REF}"
+          git -C EH3D-CORE-LIBS -c advice.detachedHead=false checkout --quiet FETCH_HEAD
       - name: Libraries of the window and a virtual screen
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libgl1-mesa-dri xvfb fonts-noto-cjk
       - name: Rust toolchain

@@ -31,6 +31,7 @@ use crate::sketch_ui::{
 };
 use crate::sketchcheck;
 use crate::suitewin::{self, BoardWork, Branches, Saved};
+use crate::toolpath::ToolSide;
 use crate::uiconfig::UiSettings;
 use crate::userkeys;
 use crate::vars::VarKind;
@@ -2308,8 +2309,39 @@ impl App {
                             );
                         });
                         ui.checkbox(&mut self.panels.overwrite, Msg::ExportOverwrite.tr(lang));
+                        ui.checkbox(&mut self.panels.tool_on, Msg::ToolCompensate.tr(lang));
+                        if self.panels.tool_on {
+                            ui.horizontal(|ui| {
+                                ui.label(Msg::ToolDiameter.tr(lang));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.panels.tool_diameter)
+                                        .hint_text("3 mm")
+                                        .desired_width(90.0),
+                                );
+                                ui.selectable_value(
+                                    &mut self.panels.tool_side,
+                                    Some(ToolSide::Outside),
+                                    Msg::ToolOutside.tr(lang),
+                                );
+                                ui.selectable_value(
+                                    &mut self.panels.tool_side,
+                                    Some(ToolSide::Inside),
+                                    Msg::ToolInside.tr(lang),
+                                );
+                            });
+                            ui.label(egui::RichText::new(Msg::ToolHelp.tr(lang)).color(dim_ink()));
+                        }
                         if ui.button(Msg::PanelWrite.tr(lang)).clicked() {
                             write = true;
+                        }
+                        if self.panels.tool_on {
+                            egui::ScrollArea::vertical()
+                                .max_height(220.0)
+                                .show(ui, |ui| {
+                                    for line in &self.panels.tool_report {
+                                        ui.label(line);
+                                    }
+                                });
                         }
                     }
                 } else {
@@ -2472,8 +2504,23 @@ impl App {
             } else {
                 self.panels.file.clone()
             };
-            self.win
-                .write_sketch_drawing(&sketch, format, &file, self.panels.overwrite);
+            if self.panels.tool_on {
+                self.panels.tool_report = self
+                    .win
+                    .write_tool_drawing(
+                        &sketch,
+                        format,
+                        &file,
+                        self.panels.overwrite,
+                        &self.panels.tool_diameter,
+                        self.panels.tool_side,
+                    )
+                    .unwrap_or_default();
+            } else {
+                self.panels.tool_report.clear();
+                self.win
+                    .write_sketch_drawing(&sketch, format, &file, self.panels.overwrite);
+            }
         }
         if !open {
             self.panels.open = None;

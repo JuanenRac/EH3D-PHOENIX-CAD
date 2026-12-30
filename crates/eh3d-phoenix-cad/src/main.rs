@@ -36,7 +36,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad bom PROJECT.phoenixproj [--text] [--group material|kind|name | --by-assembly] [--lang CODE] [--config FILE]                  the bill of materials with cost: the parts and bodies grouped into lines with quantity, material, mass, the price of the material (price_per_kg of the settings) and the cost, with the subtotal, the markup and the total, as comma separated values for a spreadsheet; --text prints lines for a person in the language of --lang (any of the eight); --by-assembly gives a bill for each assembly (the parts that mates join, each set priced alone, and the parts and bodies that no mate holds last, as (no assembly)) instead of one bill for the model
   eh3d-phoenix-cad partlist PROJECT.phoenixproj [--text] [--lang CODE] [--config FILE]           the placed parts with their properties (name, kind, part, material, density, volume, mass, corner and size of the box) and the totals, as comma separated values; --text prints lines for a person in the language of --lang (any of the eight)
   eh3d-phoenix-cad holes PROJECT.phoenixproj [--tools] [--text] [--lang CODE] [--config FILE]            the schedule of the holes of the box for the person who drills (a tag, the face, the position, the diameter and the shape of each) as comma separated values, or with --tools the drills and cutters they need grouped by diameter and shape
-  eh3d-phoenix-cad sketch-export PROJECT.phoenixproj|SKETCH.phoenixsketch --format dxf|svg|step [--height LENGTH] [--sketch NAME] [--out FILE] [--overwrite] [--lang CODE] [--config FILE]   writes a sketch (the only one of the project, or the one named) as a flat drawing of its closed outlines for a laser or a router, or with --format step (which needs --height) as a STEP file of the prism that its outlines make when raised by that height, with the holes through it and a circle or an arc as the polygon of the profile; never over a file that exists unless --overwrite is given
+  eh3d-phoenix-cad sketch-export PROJECT.phoenixproj|SKETCH.phoenixsketch --format dxf|svg|step [--height LENGTH] [--tool-diameter LENGTH --tool-side inside|outside] [--sketch NAME] [--out FILE] [--overwrite] [--lang CODE] [--config FILE]   writes a sketch (the only one of the project, or the one named) as a flat drawing of its closed outlines for a laser or a router, or with --format step (which needs --height) as a STEP file of the prism that its outlines make when raised by that height, with the holes through it and a circle or an arc as the polygon of the profile; never over a file that exists unless --overwrite is given; with --tool-diameter and --tool-side (both, never one alone; DXF and SVG only) the drawing is the path of the centre of a round tool, outside the drawn area (the part keeps its size) or inside it (the opening keeps its size), and every corner, narrow place or outline the tool cannot make is warned
   eh3d-phoenix-cad balance PROJECT.phoenixproj [--lang CODE] [--config FILE]                     the mass of the placed parts and where their centre of mass is (exact for profiles, an estimate for screws and brackets, and the number of estimated parts is said)
   eh3d-phoenix-cad revolve PROJECT.phoenixproj|SKETCH.phoenixsketch --axis x|y [--angle DEGREES] [--sketch NAME] [--material NAME] [--out FILE.stl|.obj|.3mf [--overwrite]] [--lang CODE] [--config FILE]   turns a sketch (the only one of the project, or the one named) about its first or second axis, by a full turn unless --angle says less, and prints the volume, the surface and the distances from the axis of the solid made and, with a material of the settings, its mass; the profile must not cross the axis; with --out the triangles of the solid are written to a file of the format its extension says (never over a file that exists unless --overwrite is given)
   eh3d-phoenix-cad sweep PROFILE --path PATH [--profile-sketch NAME] [--path-sketch NAME] [--material NAME] [--out FILE.stl|.obj|.3mf [--overwrite]] [--lang CODE] [--config FILE]   sweeps the profile (a project or a sketch file, and the sketch of it) along the path (the lines and arcs of another sketch, or one circle) and prints the length of the path, the volume and the surface of the solid made and, with a material of the settings, its mass; the profile starts on the path, its first axis to the left of the way the path is walked from the free end of its first element; with --out the triangles of the solid are written as for revolve
@@ -867,6 +867,8 @@ fn run_sketch_export(args: &[String]) -> Result<bool, String> {
     let mut name: Option<String> = None;
     let mut height: Option<String> = None;
     let mut overwrite = false;
+    let mut diameter = None;
+    let mut side = None;
     let mut lang = Lang::En;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -884,6 +886,16 @@ fn run_sketch_export(args: &[String]) -> Result<bool, String> {
                 );
             }
             "--height" => height = Some(iter.next().ok_or("--height needs a length")?.clone()),
+            "--tool-diameter" => {
+                diameter = Some(iter.next().ok_or("--tool-diameter needs a length")?.clone());
+            }
+            "--tool-side" => {
+                let word = iter.next().ok_or("--tool-side needs inside or outside")?;
+                side = Some(
+                    eh3d_phoenix_cad::toolpath::ToolSide::from_name(word)
+                        .ok_or("--tool-side needs inside or outside")?,
+                );
+            }
             "--sketch" => name = Some(iter.next().ok_or("--sketch needs a name")?.clone()),
             "--out" => out = Some(PathBuf::from(iter.next().ok_or("--out needs a file")?)),
             "--overwrite" => overwrite = true,
@@ -910,6 +922,17 @@ fn run_sketch_export(args: &[String]) -> Result<bool, String> {
     if height.is_some() && !step {
         return Err("--height is for --format step".to_owned());
     }
+    let tool = match (&diameter, side) {
+        (None, None) => None,
+        (Some(_), Some(_)) if step => {
+            return Err("--tool-diameter is for --format dxf or svg".to_owned());
+        }
+        (Some(d), Some(s)) => Some(
+            eh3d_phoenix_cad::toolpath::ToolComp::parse(d, s).map_err(|e| error_text(&e, lang))?,
+        ),
+        _ => return Err("--tool-diameter and --tool-side go together".to_owned()),
+    };
+    let mut warnings = Vec::new();
     let (sketch, project, settings, ui, solver) =
         read_sketch(&file, name.as_deref(), config.as_deref(), lang)?;
     let text = if step {
@@ -924,6 +947,19 @@ fn run_sketch_export(args: &[String]) -> Result<bool, String> {
         .map_err(|e| error_text(&e, lang))?;
         eh3d_phoenix_cad::step::prism_to_step(sketch.name(), &profile, 0, raised.get())
             .map_err(|e| error_text(&e, lang))?
+    } else if let Some(tool) = tool {
+        let (text, found) = eh3d_phoenix_cad::sketch_export::render_compensated(
+            &sketch,
+            &solver,
+            &settings.drawing,
+            dxf,
+            &settings.title_block,
+            lang,
+            tool,
+        )
+        .map_err(|e| error_text(&e, lang))?;
+        warnings = found.iter().map(|w| w.text(lang, tool.diameter)).collect();
+        text
     } else {
         eh3d_phoenix_cad::sketch_export::render_titled(
             &sketch,
@@ -963,6 +999,18 @@ fn run_sketch_export(args: &[String]) -> Result<bool, String> {
             &[&target.display().to_string(), &written.to_string()]
         )
     );
+    for warning in &warnings {
+        eprintln!("{warning}");
+    }
+    if !warnings.is_empty() {
+        eprintln!(
+            "{}",
+            eh3d_phoenix_cad::lang::fill(
+                Msg::ToolWarnCount.tr(lang),
+                &[&warnings.len().to_string()]
+            )
+        );
+    }
     Ok(true)
 }
 

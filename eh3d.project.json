@@ -23,6 +23,7 @@
     "pattern": "^(\\d+\\.\\d+\\.\\d+)"
   },
   "depends_on": [
-    "EH3D-COMMON"
+    "EH3D-COMMON",
+    "EH3D-CORE-LIBS"
   ]
 }

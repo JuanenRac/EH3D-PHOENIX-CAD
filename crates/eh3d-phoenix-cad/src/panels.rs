@@ -273,6 +273,14 @@ pub struct PanelState {
     pub file: String,
     /// Whether a file that exists is written over.
     pub overwrite: bool,
+    /// Whether the drawing of the sketch compensates the radius of a tool; off at the start.
+    pub tool_on: bool,
+    /// The diameter of that tool being typed, with its unit.
+    pub tool_diameter: String,
+    /// The side of that tool, none until one is chosen.
+    pub tool_side: Option<crate::toolpath::ToolSide>,
+    /// The places the tool could not make in the last drawing written.
+    pub tool_report: Vec<String>,
     /// The axis the sketch of the revolve panel is turned about.
     pub revolve_axis: Axis,
     /// The angle being typed for the revolve panel, in degrees.
@@ -343,6 +351,10 @@ impl PanelState {
             format: settings.sketch_format,
             file: String::new(),
             overwrite,
+            tool_on: false,
+            tool_diameter: String::new(),
+            tool_side: None,
+            tool_report: Vec::new(),
             revolve_axis: settings.revolve_axis,
             revolve_angle: settings.revolve_angle.to_string(),
             revolve_material: String::new(),
