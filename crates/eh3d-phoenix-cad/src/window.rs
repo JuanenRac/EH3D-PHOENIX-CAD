@@ -48,6 +48,7 @@ use crate::messages;
 use crate::mount::{Lid, Post};
 use crate::parametric::{ParamModel, Parameter};
 use crate::pattern::{Layout, PatternOp, Seed};
+use crate::plans::panel::PlanState;
 use crate::profile::ProfileLimits;
 use crate::project::{Document, ProjectUnits, MAX_UNIT_DECIMALS};
 use crate::scad::mm_text;
@@ -4492,15 +4493,25 @@ impl Window {
     }
 
     /// Whether another program changed this plain project since the window read or saved it.
-    #[cfg(feature = "gui")]
     pub(crate) fn changed_outside(&self, file: &Path) -> bool {
         self.outside.changed(file)
     }
 
     /// Takes the mark of a plain project again after another part of this program wrote it.
-    #[cfg(feature = "gui")]
     pub(crate) fn wrote_plain(&mut self, file: &Path) {
         self.outside.remember(file);
+    }
+
+    /// Keeps the sheet of the panel «Planos» in the project file.
+    pub fn keep_sheet(&mut self, plans: &mut PlanState) -> Result<(), CadError> {
+        // the sheet is added to what the file holds now: when that was already changed outside, the next save of the project still says so
+        let file = plans.path.clone();
+        let was_changed = file.as_deref().is_some_and(|p| self.changed_outside(p));
+        let saved = plans.save(self.lang);
+        if let Some(p) = file.filter(|_| saved.is_ok() && !was_changed) {
+            self.wrote_plain(&p);
+        }
+        saved
     }
 
     /// Takes the mark again after a write of this program. A save of another program is not

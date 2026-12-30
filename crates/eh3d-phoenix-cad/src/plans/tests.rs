@@ -2946,5 +2946,6 @@ fn fuzz_second() {
 mod attrs_history;
 mod broken_section;
 mod cc23;
+mod sheet_kept;
 mod w16_export;
 mod w16_sheet;

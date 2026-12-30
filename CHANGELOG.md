@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Saving the project no longer removes the drawing sheet just kept:** after the panel «Planos» kept the sheet in the project file, the next save of the project wrote the document without it (or with the older one), with the attributes of the parts handed over to the history lost in the same way. The window now holds what the panel wrote. Tried only by the tests.
+
 ### Changed
 
 - **Pictures of the README:** taken again with the current window of the program.

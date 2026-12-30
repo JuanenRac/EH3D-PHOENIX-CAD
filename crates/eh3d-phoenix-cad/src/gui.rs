@@ -3944,18 +3944,7 @@ impl App {
         let result = match action {
             Some("create") => self.plans.create_sheet(lang),
             Some("refresh") => self.plans.refresh(lang),
-            Some("save") => {
-                // the sheet is added to what the file holds now: when that was already changed outside, the next save of the project still says so
-                let plain = self.win.path.clone();
-                let was_changed = plain
-                    .as_deref()
-                    .is_some_and(|p| self.win.changed_outside(p));
-                let saved = self.plans.save(lang);
-                if let Some(p) = plain.filter(|_| saved.is_ok() && !was_changed) {
-                    self.win.wrote_plain(&p);
-                }
-                saved
-            }
+            Some("save") => self.win.keep_sheet(&mut self.plans),
             Some("svg") => match self.win.path.clone() {
                 Some(path) => self
                     .plans
