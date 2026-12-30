@@ -853,8 +853,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "eh3d-geometry"
+version = "0.2.5"
+dependencies = [
+ "eh3d-parser-excellon",
+ "eh3d-parser-gerber",
+]
+
+[[package]]
 name = "eh3d-i18n"
 version = "0.0.1"
+
+[[package]]
+name = "eh3d-parser-common"
+version = "0.2.5"
+
+[[package]]
+name = "eh3d-parser-excellon"
+version = "0.2.5"
+dependencies = [
+ "eh3d-parser-common",
+]
+
+[[package]]
+name = "eh3d-parser-gerber"
+version = "0.2.5"
+dependencies = [
+ "eh3d-parser-common",
+]
 
 [[package]]
 name = "eh3d-phoenix-cad"
@@ -864,6 +890,7 @@ dependencies = [
  "eh3d-attachpanel",
  "eh3d-container",
  "eh3d-dock",
+ "eh3d-geometry",
  "eh3d-i18n",
  "eh3d-phoenix-cad-solver",
  "eh3d-project",

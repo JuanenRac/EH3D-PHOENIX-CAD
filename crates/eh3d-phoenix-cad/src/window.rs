@@ -2793,6 +2793,60 @@ impl Window {
         }
     }
 
+    /// [`Window::write_sketch_drawing`] with the radius of a tool compensated (see
+    /// [`crate::toolpath`]). The diameter is written with its unit and the side must be chosen.
+    /// Returns the sentences of the places the tool cannot make, none when it can make everything,
+    /// or nothing when the file was not written; the status bar says what happened.
+    pub fn write_tool_drawing(
+        &mut self,
+        sketch: &str,
+        format: crate::panels::SketchFormat,
+        file: &str,
+        overwrite: bool,
+        diameter: &str,
+        side: Option<crate::toolpath::ToolSide>,
+    ) -> Option<Vec<String>> {
+        let Some(side) = side else {
+            self.status = Status::Problem(Msg::ToolSideMissing, Vec::new());
+            return None;
+        };
+        let written = crate::toolpath::ToolComp::parse(diameter, side).and_then(|tool| {
+            let found = self.find_sketch(Some(sketch))?;
+            let (text, warnings) = crate::sketch_export::render_compensated(
+                &found,
+                &self.sketch_settings,
+                &self.settings.drawing,
+                format.is_dxf(),
+                &self.settings.title_block,
+                self.lang,
+                tool,
+            )?;
+            let (name, bytes) = self.write_drawing_text(&text, file, overwrite)?;
+            let lines: Vec<String> = warnings
+                .iter()
+                .map(|w| w.text(self.lang, tool.diameter))
+                .collect();
+            Ok((name, bytes, lines))
+        });
+        match written {
+            Ok((name, bytes, lines)) => {
+                self.status = if lines.is_empty() {
+                    Status::Done(Msg::Exported, vec![name, bytes.to_string()])
+                } else {
+                    Status::Problem(
+                        Msg::ToolWritten,
+                        vec![name, bytes.to_string(), lines.len().to_string()],
+                    )
+                };
+                Some(lines)
+            }
+            Err(e) => {
+                self.status = Status::Error(e);
+                None
+            }
+        }
+    }
+
     fn sketch_drawing_file(
         &self,
         sketch: &str,
@@ -2809,10 +2863,19 @@ impl Window {
             &self.settings.title_block,
             self.lang,
         )?;
+        self.write_drawing_text(&text, file, overwrite)
+    }
+
+    fn write_drawing_text(
+        &self,
+        text: &str,
+        file: &str,
+        overwrite: bool,
+    ) -> Result<(String, usize), CadError> {
         let target = crate::panels::drawing_target(self.path.as_deref(), file)?;
         let bytes = export::write_file(
             &target,
-            &text,
+            text,
             overwrite,
             self.path.as_deref(),
             self.ui.export.max_kib,
@@ -8966,6 +9029,38 @@ total,0,
             Msg::PanelNoSketch.tr(Lang::En)
         );
         assert_eq!(new.panel_text(Panel::Holes, &none), "holes: 0\n");
+    }
+
+    #[test]
+    fn the_window_compensates_the_tool_only_with_a_diameter_and_a_side() {
+        use crate::panels::SketchFormat;
+        use crate::toolpath::ToolSide;
+        let dir = Scratch::new("tool-drawing");
+        let plate = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/examples/plate.phoenixproj"
+        ));
+        let copy = dir.0.join("plate.phoenixproj");
+        std::fs::copy(&plate, &copy).unwrap();
+        let mut w = fresh();
+        assert!(w.open(&copy), "{:?}", w.status);
+        let name = w.sketch_names()[0].clone();
+        let dxf = SketchFormat::Dxf;
+        let inside = Some(ToolSide::Inside);
+        // neither a diameter without a side nor a side without a diameter writes anything
+        assert!(w
+            .write_tool_drawing(&name, dxf, "a.dxf", false, "1 mm", None)
+            .is_none());
+        assert!(w
+            .write_tool_drawing(&name, dxf, "a.dxf", false, "", inside)
+            .is_none());
+        assert!(!dir.0.join("a.dxf").exists());
+        let warnings = w
+            .write_tool_drawing(&name, dxf, "a.dxf", false, "1 mm", inside)
+            .unwrap_or_else(|| panic!("{:?}", w.status));
+        assert!(!warnings.is_empty());
+        assert!(matches!(w.status, Status::Problem(Msg::ToolWritten, _)));
+        assert!(dir.0.join("a.dxf").exists());
     }
 
     #[test]

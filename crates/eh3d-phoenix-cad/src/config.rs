@@ -621,6 +621,9 @@ pub struct DrawingSettings {
     pub max_entities: u32,
     /// The width of the page of the SVG drawing, which is scaled to fit it.
     pub svg_width: Length,
+    /// With the radius of a tool compensated, how far what the tool leaves may be from the drawn
+    /// outline without a warning.
+    pub tool_tolerance: Length,
     /// Whether the SVG drawing has the dimensions of the box and the sizes of the holes (1) or
     /// not (0).
     pub dimensions: bool,
@@ -745,6 +748,12 @@ impl DrawingSettings {
                 Self::ENTITIES_CAP
             )));
         }
+        let tool_tolerance = c.length("drawing.tool_tolerance")?;
+        if tool_tolerance.get() < 1_000 || tool_tolerance.get() > 1_000_000 {
+            return Err(CadError::Config(
+                "drawing.tool_tolerance must be from 0.001 mm to 1 mm".into(),
+            ));
+        }
         let svg_width = c.length("drawing.svg_width")?;
         if svg_width.get() < 10_000_000 || svg_width.get() > 10_000_000_000 {
             return Err(CadError::Config(
@@ -856,6 +865,7 @@ impl DrawingSettings {
         }
         Ok(DrawingSettings {
             max_entities,
+            tool_tolerance,
             svg_width,
             dimensions,
             axis_overshoot,
@@ -2054,6 +2064,7 @@ markup_percent = 1000
             s.drawing,
             DrawingSettings {
                 max_entities: 20_000,
+                tool_tolerance: Length::new(20_000).unwrap(),
                 svg_width: Length::new(200_000_000).unwrap(),
                 dimensions: true,
                 axis_overshoot: Length::new(3_000_000).unwrap(),

@@ -78,6 +78,16 @@
         "the shared object identity",
         "(UUID v7)"
       ]
+    },
+    {
+      "id": "core",
+      "column": 2,
+      "level": "external",
+      "title": "EH3D-CORE-LIBS",
+      "lines": [
+        "the offset of outlines",
+        "for the radius of a tool"
+      ]
     }
   ],
   "edges": [
@@ -102,6 +112,12 @@
     {
       "from": "code",
       "to": "common",
+      "label": "builds on",
+      "level": "tested"
+    },
+    {
+      "from": "code",
+      "to": "core",
       "label": "builds on",
       "level": "tested"
     }

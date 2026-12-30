@@ -640,3 +640,45 @@ fn the_sheet_is_written_as_a_pdf_file_and_a_pdf_takes_no_single_view() {
     assert_eq!(code, 0, "{text} {err}");
     assert_eq!(fs::read(&again).unwrap(), bytes);
 }
+
+#[test]
+fn a_sketch_is_compensated_only_with_a_diameter_and_a_side() {
+    let sketch = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/box.phoenixsketch");
+    let dir = Scratch::new("tool");
+    let plain = dir.file("plain.dxf");
+    let (code, _, err) = run(&["sketch-export", sketch, "--format", "dxf", "--out", &plain]);
+    assert_eq!(code, 0, "{err}");
+    let inside = dir.file("inside.dxf");
+    let args = [
+        "sketch-export",
+        sketch,
+        "--format",
+        "dxf",
+        "--out",
+        &inside,
+        "--tool-diameter",
+        "1 mm",
+        "--tool-side",
+        "inside",
+    ];
+    let (code, _, err) = run(&args);
+    assert_eq!(code, 0, "{err}");
+    assert_ne!(fs::read(&plain).unwrap(), fs::read(&inside).unwrap());
+    // one without the other is refused and nothing is written
+    let none = dir.file("none.dxf");
+    for extra in [["--tool-diameter", "1 mm"], ["--tool-side", "outside"]] {
+        let (code, _, err) = run(&[
+            "sketch-export",
+            sketch,
+            "--format",
+            "dxf",
+            "--out",
+            &none,
+            extra[0],
+            extra[1],
+        ]);
+        assert_ne!(code, 0);
+        assert!(err.contains("go together"), "{err}");
+    }
+    assert!(!dir.0.join("none.dxf").exists());
+}
