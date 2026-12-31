@@ -17,6 +17,14 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **Bills and lists count what is really there:** bodies of one name and box that weigh differently are separate lines of the bill of a list of parts; profiles and parts of one name and material but other sizes are billed and cut apart, with the sizes in the name; and the table of holes lists the holes of the screws of the lid.
+
+- **Drawings that are imported keep their size and only what they show:** a DXF file no longer brings in the paper space, invisible entities, layers that are off or frozen (when no layer is chosen), polygon meshes, polyfaces or the frame points of a fitted spline; an SVG file keeps lengths written with units (`25.4mm`), cuts scaled curves as finely as the tolerance says, and leaves out, and counts, what is not displayed and shapes sized in percentages.
+
+- **Solid tools refuse or finish what they used to get wrong:** a cut through a flush face leaves no skin over the opening, a cut through tubes one inside another is capped, the drawing of a section keeps every solid apart and is not written when the plane meets none, a draft that would cross the walls of a thin part is refused, and so is a rounding larger than the faces of a box edge or a rim. A cut whose surfaces pinch to a point, such as a threaded rod flush with both faces of a block, no longer runs without end.
+
+- **Sketches, sheets and boards:** an inward offset that makes an outline touch itself is refused; the sketch check follows the ends of spans of splines; a drag with the solver off moves at the drop; a PDF sheet with Japanese or Chinese text carries its font; tables taller than a sheet are reported; and an opening whose step is suppressed is updated instead of added twice (message in the eight languages).
+
 - **Work that is not saved is asked about:** closing the program, a new project, opening another one (by the menu, a recent file, a file dropped on the window, the branches window or the server) and leaving with unsaved changes of the sketch or of the drawing sheet ask first (Save, Discard, Cancel; in the eight languages). Saving under the name of another file that exists needs the same order twice, and a drawing sheet that is not saved goes with the project to its new name.
 
 - **Saving cannot destroy the older copies:** the copies (`.bak1`, `.bak2`...) are moved only after the new file is in place, so a save that fails (a file another program holds open) leaves every copy as it was.

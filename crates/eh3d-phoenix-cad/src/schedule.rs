@@ -78,20 +78,15 @@ fn detail_of(style: &HoleStyle) -> String {
 
 /// The holes of the box in order, with their tags.
 pub fn rows(enclosure: &Enclosure) -> Vec<HoleRow> {
-    let mut holes: Vec<_> = enclosure.holes().iter().collect();
-    holes.sort_by(|(ia, a), (ib, b)| {
-        (a.face, a.u.get(), a.v.get(), &a.name, *ia).cmp(&(
-            b.face,
-            b.u.get(),
-            b.v.get(),
-            &b.name,
-            *ib,
-        ))
+    // the holes of the screws of the lid are drilled too
+    let mut holes = enclosure.all_holes();
+    holes.sort_by(|a, b| {
+        (a.face, a.u.get(), a.v.get(), &a.name).cmp(&(b.face, b.u.get(), b.v.get(), &b.name))
     });
     holes
         .into_iter()
         .enumerate()
-        .map(|(n, (_, h))| HoleRow {
+        .map(|(n, h)| HoleRow {
             tag: format!("H{}", n + 1),
             name: h.name.clone(),
             face: h.face.name(),
@@ -319,5 +314,20 @@ mod tests {
         let r = rows(&e);
         assert_eq!(r[0].detail, "head 6 depth 1.5");
         assert_eq!(r[0].style, "counterbored");
+    }
+
+    #[test]
+    fn the_holes_of_the_screws_of_the_lid_are_in_the_table() {
+        let mut e = model();
+        e.apply(Operation::SetLid(Some(crate::mount::Lid {
+            fixing: crate::mount::LidFixing::Corners { inset: mm(5) },
+            screw: "M3".into(),
+            hole_diameter: mm(3),
+            style: HoleStyle::Plain,
+            clearance: Length::new(200_000).unwrap(),
+            lip: None,
+        })))
+        .unwrap();
+        assert_eq!(rows(&e).len(), 4);
     }
 }

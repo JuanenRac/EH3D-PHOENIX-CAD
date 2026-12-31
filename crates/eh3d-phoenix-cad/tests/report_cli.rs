@@ -85,15 +85,15 @@ fn the_hole_schedule_is_a_list_for_the_person_who_drills() {
     let (code, text, err) = run(&["holes", BOX, "--text"]);
     assert_eq!(code, 0, "{err}");
     assert!(text.starts_with("H1 "), "{text}");
-    assert!(text.ends_with("holes: 2\n"), "{text}");
+    assert!(text.ends_with("holes: 6\n"), "{text}");
     let (code, text, _) = run(&["holes", BOX, "--text", "--lang", "es"]);
     assert_eq!(code, 0);
     assert!(text.contains(": cara "), "{text}");
-    assert!(text.ends_with("agujeros: 2\n"), "{text}");
+    assert!(text.ends_with("agujeros: 6\n"), "{text}");
     let (code, tools, _) = run(&["holes", BOX, "--tools", "--text", "--lang", "fr"]);
     assert_eq!(code, 0);
     assert!(tools.contains(" mm, simple : 1\n"), "{tools}");
-    assert!(tools.ends_with("trous : 2\n"), "{tools}");
+    assert!(tools.ends_with("trous : 6\n"), "{tools}");
 }
 
 #[test]

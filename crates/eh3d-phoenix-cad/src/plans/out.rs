@@ -14,6 +14,8 @@ use std::fmt::Write as _;
 use super::prim::{mm_text, Anchor, Prim, Shape};
 use super::scene::Scene;
 use super::settings::LineType;
+use crate::cjkfont::Face;
+use crate::lang::Lang;
 use crate::pdf::{Anchor as PdfAnchor, Canvas, POINTS_PER_MM};
 use crate::titleblock::{dxf_text, xml_text};
 
@@ -413,13 +415,37 @@ fn hex_unit(hex: &str) -> String {
     format!("#{hex}")
 }
 
+/// The font that the texts of a sheet need when its language does not say: the Japanese one when
+/// there is kana, the Chinese one when there are only ideographs.
+fn face_of_texts(scene: &Scene) -> Option<Face> {
+    let mut ideographs = false;
+    for p in &scene.prims {
+        if let Shape::Text { text, .. } = &p.shape {
+            for c in text.chars() {
+                match c {
+                    '\u{3040}'..='\u{30ff}' => return Some(Face::Jp),
+                    '\u{3400}'..='\u{9fff}' => ideographs = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    ideographs.then_some(Face::Sc)
+}
+
 /// The sheet as a PDF page.
 pub fn to_pdf(scene: &Scene, title: &str) -> Vec<u8> {
+    to_pdf_in(scene, title, Lang::En)
+}
+
+/// The sheet as a PDF page, its Japanese or Chinese texts in the forms of the language.
+pub fn to_pdf_in(scene: &Scene, title: &str, lang: Lang) -> Vec<u8> {
     let (w, h) = (
         scene.width_um as f64 / 1000.0,
         scene.height_um as f64 / 1000.0,
     );
-    let mut c = Canvas::new(w, h, POINTS_PER_MM);
+    let face = Face::of(lang).or_else(|| face_of_texts(scene));
+    let mut c = Canvas::new(w, h, POINTS_PER_MM).with_face(face);
     let page = |p: (i64, i64)| (p.0 as f64 / 1000.0, h - p.1 as f64 / 1000.0);
     for (name, (color, width, line)) in &scene.layers {
         c.begin_layer(name);

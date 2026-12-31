@@ -178,6 +178,18 @@ pub fn draft(
     if shifts.is_empty() {
         return Err("no side face lies on the pull side of the neutral plane".to_owned());
     }
+    // walls that lean past each other turn over the faces between them, whatever the whole solid
+    // still weighs
+    let turned = solid.triangles.iter().any(|t| {
+        let (before, after) = (solid.normal(t), mesh.normal(t));
+        before.iter().zip(after).map(|(a, b)| a * b).sum::<f64>() < 0.0
+    });
+    if turned {
+        return Err(
+            "the draft turns the solid inside out: the angle is too large for a thin part of it"
+                .to_owned(),
+        );
+    }
     if mesh.volume_nm3() <= 0.0 {
         return Err("the draft turns the solid inside out: the angle is too large".to_owned());
     }
@@ -328,5 +340,19 @@ mod tests {
         // an angle so large that the top would pass its own centre
         let thin = cuboid([0.0, 0.0, 0.0], [1.0, 1.0, 20.0]);
         assert!(draft(&thin, 2, 0.0, 10.0).is_err());
+    }
+
+    #[test]
+    fn a_draft_that_crosses_the_walls_of_a_thin_rib_is_refused() {
+        let mut solid = cuboid([0.0; 3], [100.0, 100.0, 10.0]);
+        let rib = cuboid([49.5, 25.0, 10.0], [50.5, 75.0, 60.0]);
+        let first = solid.vertices.len() as u32;
+        solid.vertices.extend(rib.vertices.iter().copied());
+        solid
+            .triangles
+            .extend(rib.triangles.iter().map(|t| t.map(|i| i + first)));
+        let refused = draft(&solid, 2, 10.0, 2.0).unwrap_err();
+        assert!(refused.contains("inside out"), "{refused}");
+        assert!(draft(&solid, 2, 10.0, 0.5).is_ok());
     }
 }

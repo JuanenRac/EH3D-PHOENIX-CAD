@@ -225,7 +225,7 @@ pub fn plan<'a>(
     instances: impl Iterator<Item = &'a PartInstance>,
     settings: &StockSettings,
 ) -> Result<Plan, CadError> {
-    let mut groups: BTreeMap<(String, String), (i64, Vec<i64>)> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String), (i64, Vec<i64>)> = BTreeMap::new();
     for i in instances {
         if i.part.kind() != Kind::Profile {
             continue;
@@ -233,14 +233,30 @@ pub fn plan<'a>(
         let (Shape::Profile { max_cut, .. }, Some(cut)) = (&i.part.shape, i.cut_length()) else {
             continue;
         };
+        let sizes = format!(
+            "{}; bar {}",
+            i.part.shape.sizes_text(),
+            mm_text(max_cut.get())
+        );
         let entry = groups
-            .entry((i.part.name.clone(), i.part.material.clone()))
+            .entry((i.part.name.clone(), i.part.material.clone(), sizes))
             .or_insert((max_cut.get(), Vec::new()));
         entry.1.push(cut.get());
     }
+    // two profiles of one name and material but other sizes are named apart
+    let mut named: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (part, material, _) in groups.keys() {
+        *named.entry((part.clone(), material.clone())).or_insert(0) += 1;
+    }
     let mut lines = Vec::with_capacity(groups.len());
     let mut total = 0usize;
-    for ((part, material), (bar_nm, cuts)) in groups {
+    for ((mut part, material, sizes), (bar_nm, cuts)) in groups {
+        if named
+            .get(&(part.clone(), material.clone()))
+            .is_some_and(|n| *n > 1)
+        {
+            part = format!("{part} [{sizes}]");
+        }
         let bars = pack(cuts, bar_nm, settings, &part)?;
         total += bars.len();
         if total > settings.max_bars {
@@ -543,5 +559,25 @@ mod tests {
         assert!(text.starts_with("b (aluminium): 2 bars of 1000 mm, 4 pieces, 60.0 % used\n"));
         assert!(text.contains("  bar 1: 400 + 300 + 200 (offcut 81 mm)\n"));
         assert!(text.ends_with("2 bars in all\n"));
+    }
+
+    fn walled(wall_mm: i64) -> Part {
+        let mut part = bar("tube", 1000);
+        if let Shape::Profile { wall, .. } = &mut part.shape {
+            *wall = mm(wall_mm);
+        }
+        part
+    }
+
+    #[test]
+    fn two_profiles_with_one_name_and_other_walls_are_cut_and_billed_apart() {
+        let placed = [cut(&walled(1), 300), cut(&walled(2), 300)];
+        let made = plan(placed.iter(), &settings()).unwrap();
+        assert_eq!(made.lines.len(), 2);
+        assert_ne!(made.lines[0].part, made.lines[1].part);
+        let densities = std::collections::BTreeMap::from([("aluminium".to_owned(), 2700u32)]);
+        let bill = crate::catalog::bill(placed.iter(), &densities).unwrap();
+        assert_eq!(bill.lines.len(), 2);
+        assert_ne!(bill.lines[0].part, bill.lines[1].part);
     }
 }

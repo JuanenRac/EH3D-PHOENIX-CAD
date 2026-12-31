@@ -1160,6 +1160,50 @@ pub struct Bill {
     pub mass_ug: i128,
 }
 
+impl Shape {
+    /// The sizes that make a part what it is, as a short text without commas. The length of a cut
+    /// is not one of them.
+    pub(crate) fn sizes_text(&self) -> String {
+        let mm = |l: &Length| mm_text(l.get());
+        match self {
+            Shape::Profile {
+                width,
+                height,
+                wall,
+                ..
+            } => format!("{} x {} x {} mm", mm(width), mm(height), mm(wall)),
+            Shape::Screw {
+                metric,
+                diameter,
+                length,
+                head,
+                head_diameter,
+                head_height,
+            } => format!(
+                "{metric} x {} mm; shank {}; {head:?} head {} x {}",
+                mm(length),
+                mm(diameter),
+                mm(head_diameter),
+                mm(head_height)
+            ),
+            Shape::Bracket {
+                leg_a,
+                leg_b,
+                width,
+                thickness,
+                hole_diameter,
+            } => format!(
+                "{} x {} x {} x {} mm; hole {}",
+                mm(leg_a),
+                mm(leg_b),
+                mm(width),
+                mm(thickness),
+                mm(hole_diameter)
+            ),
+        }
+    }
+}
+
 /// The bill of materials of some instances. The density of each material is in `densities`
 /// (kilograms per cubic metre, the table of the settings); a material that is not there is
 /// refused with `PHOENIX-CAD-045`.
@@ -1167,13 +1211,14 @@ pub fn bill<'a>(
     instances: impl Iterator<Item = &'a PartInstance>,
     densities: &BTreeMap<String, u32>,
 ) -> Result<Bill, CadError> {
-    type Key = (Kind, String, String, Option<i64>);
+    type Key = (Kind, String, String, String, Option<i64>);
     let mut groups: BTreeMap<Key, (u32, i128)> = BTreeMap::new();
     for i in instances {
         let key = (
             i.part.kind(),
             i.part.name.clone(),
             i.part.material.clone(),
+            i.part.shape.sizes_text(),
             i.cut_length().map(Length::get),
         );
         let volume = i.volume_nm3()?;
@@ -1184,15 +1229,28 @@ pub fn bill<'a>(
             .checked_add(volume)
             .ok_or(CadError::Overflow("volume"))?;
     }
+    // parts of two libraries can share a name and a material: their sizes then tell them apart
+    let mut shapes: BTreeMap<(Kind, String, String), std::collections::BTreeSet<String>> =
+        BTreeMap::new();
+    for (kind, part, material, sizes, _) in groups.keys() {
+        shapes
+            .entry((*kind, part.clone(), material.clone()))
+            .or_default()
+            .insert(sizes.clone());
+    }
     let mut lines = Vec::with_capacity(groups.len());
     let (mut pieces, mut volume, mut mass) = (0u32, 0i128, 0i128);
-    for ((kind, part, material, cut), (count, vol)) in groups {
+    for ((kind, mut part, material, sizes, cut), (count, vol)) in groups {
         let density = *densities.get(&material).ok_or_else(|| {
             part_error(format!(
                 "the material {material} of {part} is not in the settings"
             ))
         })?;
         let line_mass = mass_micrograms(vol, density)?;
+        let shared = shapes.get(&(kind, part.clone(), material.clone()));
+        if shared.is_some_and(|all| all.len() > 1) {
+            part = format!("{part} [{sizes}]");
+        }
         pieces += count;
         volume += vol;
         mass += line_mass;

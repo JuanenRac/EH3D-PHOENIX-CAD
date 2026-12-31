@@ -287,7 +287,7 @@ eh3d-feature box.eh3d --remove 2
 |---|---|---|
 | `conflicting`, `redundant` | constraints that contradict or repeat others | `PHOENIX-CAD-033` |
 | `not-converged` | the solver ran out of steps | `PHOENIX-CAD-034` |
-| `open-end` | an end of a line or an arc of the profile that meets no other end within `profile_join` | `PHOENIX-CAD-036` |
+| `open-end` | an end of a line, an arc or a span of a spline of the profile that meets no other end within `profile_join` (the end of a span is named by the control point next to it) | `PHOENIX-CAD-036` |
 | `near` | two points within `check_near` that no coincidence or concentricity joins | none |
 | `horizontal`, `vertical` | a line of the profile within `check_angle` of an axis, not on it and not held by a horizontal, vertical or line angle constraint | none |
 

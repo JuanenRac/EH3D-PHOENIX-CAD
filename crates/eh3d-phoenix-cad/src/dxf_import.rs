@@ -32,10 +32,13 @@
 //! of the format gives its first axis the sign of the first axis reversed), so its first
 //! coordinates change sign, an arc swaps its two angles about the vertical and a bulge changes
 //! sign; one whose direction is neither up nor down is left out and counted as `tilted`.
+//! What the drawing does not show is left out and counted too: entities of the paper space,
+//! invisible ones and, when no layer is chosen, those on layers that are off or frozen. The
+//! meshes and polyfaces that `POLYLINE` can hold are surfaces, not outlines.
 //! A binary DXF file is not understood. The number of lines, circles and arcs is limited by the
 //! caller (`drawing.max_entities` in the settings) and the size of the file by the caller too.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
 use crate::drawing::DIMENSION_LAYER;
@@ -225,6 +228,8 @@ struct Poly {
     mirrored: bool,
     /// Whether its extrusion direction is neither up nor down: it is left out.
     tilted: bool,
+    /// What it is when it is a surface and not an outline: it is left out.
+    surface: Option<&'static str>,
 }
 
 impl Poly {
@@ -320,6 +325,8 @@ struct Reader<'a> {
     pairs: &'a [(i32, &'a str)],
     blocks: BTreeMap<String, Block>,
     wanted: Vec<String>,
+    /// The layers that are switched off or frozen, in small letters.
+    hidden: BTreeSet<String>,
     xf: Xf,
     /// The most a chord may sag, in drawing units before the placement.
     sag: f64,
@@ -442,6 +449,10 @@ impl Reader<'_> {
             self.skip("POLYLINE (tilted)");
             return Ok(());
         }
+        if let Some(what) = poly.surface {
+            self.skip(what);
+            return Ok(());
+        }
         let n = poly.vertices.len();
         let segments = if poly.closed { n } else { n.saturating_sub(1) };
         for i in 0..segments {
@@ -557,6 +568,7 @@ impl Reader<'_> {
                     vertices: Vec::new(),
                     mirrored: direction == Some(true),
                     tilted: direction.is_none(),
+                    surface: None,
                 };
                 for (code, value) in self.group {
                     match *code {
@@ -582,11 +594,19 @@ impl Reader<'_> {
             }
             "POLYLINE" => {
                 let direction = self.mirrored()?;
+                let flags = self.first(70)? as i64;
                 *poly = Some(Poly {
-                    closed: (self.first(70)? as i64) & 1 == 1,
+                    closed: flags & 1 == 1,
                     vertices: Vec::new(),
                     mirrored: direction == Some(true),
                     tilted: direction.is_none(),
+                    surface: if flags & 16 != 0 {
+                        Some("POLYLINE (mesh)")
+                    } else if flags & 64 != 0 {
+                        Some("POLYLINE (polyface)")
+                    } else {
+                        None
+                    },
                 });
                 Ok(())
             }
@@ -596,8 +616,12 @@ impl Reader<'_> {
                     y: self.first(20)?,
                     bulge: self.first(42)?,
                 };
+                // a control point of the frame of a fitted spline is not on the outline
+                let frame = (self.first(70)? as i64) & 16 != 0;
                 if let Some(p) = poly {
-                    p.vertices.push(vertex);
+                    if !frame {
+                        p.vertices.push(vertex);
+                    }
                 }
                 Ok(())
             }
@@ -878,6 +902,16 @@ impl Reader<'_> {
             self.spend()?;
             self.group = &pairs[i + 1..j];
             if name != "VERTEX" && name != "SEQEND" {
+                if self.first(67)? as i64 == 1 {
+                    self.skip("paper space");
+                    i = j;
+                    continue;
+                }
+                if self.first(60)? as i64 == 1 {
+                    self.skip("invisible");
+                    i = j;
+                    continue;
+                }
                 let mut own = self.layer_of_group().to_lowercase();
                 if own == "0" {
                     if let Some(outer) = layer {
@@ -886,6 +920,12 @@ impl Reader<'_> {
                 }
                 if name == "INSERT" {
                     self.insert(depth, &own)?;
+                    i = j;
+                    continue;
+                }
+                // with no layer chosen what the drawing does not show is left out
+                if self.wanted.is_empty() && self.hidden.contains(&own) {
+                    self.skip("hidden layer");
                     i = j;
                     continue;
                 }
@@ -965,6 +1005,29 @@ impl Reader<'_> {
         self.xf = outer;
         Ok(())
     }
+}
+
+/// The layers of the table of layers that are switched off (a negative colour) or frozen.
+fn hidden_layers(pairs: &[(i32, &str)]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for (i, pair) in pairs.iter().enumerate() {
+        if *pair != (0, "LAYER") {
+            continue;
+        }
+        let (mut name, mut off) = (None, false);
+        for (code, value) in pairs[i + 1..].iter().take_while(|(c, _)| *c != 0) {
+            match *code {
+                2 => name = Some(value.to_lowercase()),
+                62 => off |= value.trim().starts_with('-'),
+                70 => off |= value.trim().parse::<i64>().is_ok_and(|f| f & 1 != 0),
+                _ => {}
+            }
+        }
+        if let (Some(name), true) = (name, off) {
+            out.insert(name);
+        }
+    }
+    out
 }
 
 /// The blocks of the section `BLOCKS` by their names in capitals.
@@ -1157,6 +1220,7 @@ pub fn from_dxf_layers(
         pairs: &pairs,
         blocks: blocks_of(&pairs)?,
         wanted,
+        hidden: hidden_layers(&pairs),
         xf: Xf::ID,
         sag: chord_nm.max(1) as f64 / unit_nm as f64,
         curves: 0,
@@ -2171,5 +2235,50 @@ mod tests {
         let err =
             from_dxf(&text, "d", SketchPlane::on_face(Face::Front), MM, 1_000, 10).unwrap_err();
         assert_eq!(err.code(), "PHOENIX-CAD-050");
+    }
+
+    fn one_line(extra: &str) -> String {
+        format!("0\nLINE\n8\n0\n{extra}10\n0\n20\n0\n11\n5\n21\n5\n")
+    }
+
+    fn vertex(x: i32, y: i32, flags: u32) -> String {
+        format!("0\nVERTEX\n8\n0\n10\n{x}\n20\n{y}\n70\n{flags}\n")
+    }
+
+    #[test]
+    fn the_frame_of_a_spline_and_a_polyface_are_not_read_as_outlines() {
+        let fitted = format!(
+            "0\nPOLYLINE\n8\n0\n66\n1\n70\n4\n{}{}{}{}0\nSEQEND\n8\n0\n",
+            vertex(0, 0, 8),
+            vertex(9, 9, 16),
+            vertex(10, 0, 8),
+            vertex(10, 10, 8),
+        );
+        assert_eq!(read(&dxf(&fitted)).unwrap().lines, 2);
+        for flags in [16u32, 64] {
+            let faces = format!(
+                "0\nPOLYLINE\n8\n0\n66\n1\n70\n{flags}\n{}{}{}0\nSEQEND\n8\n0\n",
+                vertex(0, 0, 64),
+                vertex(10, 0, 64),
+                vertex(10, 10, 64),
+            );
+            let import = read(&dxf(&format!("{}{faces}", one_line("")))).unwrap();
+            assert_eq!(import.lines, 1, "{flags}");
+            assert!(!import.skipped.is_empty(), "{flags}");
+        }
+    }
+
+    #[test]
+    fn paper_space_invisible_and_hidden_layers_are_left_out_and_counted() {
+        let tables = "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n0\nLAYER\n2\noff\n70\n0\n62\n-7\n0\nLAYER\n2\nfrozen\n70\n1\n62\n7\n0\nENDTAB\n0\nENDSEC\n";
+        let entities = format!(
+            "{}{}{}0\nLINE\n8\noff\n10\n0\n20\n1\n11\n5\n21\n1\n0\nLINE\n8\nfrozen\n10\n0\n20\n2\n11\n5\n21\n2\n",
+            one_line(""),
+            one_line("67\n1\n"),
+            one_line("60\n1\n"),
+        );
+        let import = read(&format!("{tables}{}", dxf(&entities))).unwrap();
+        assert_eq!(import.lines, 1);
+        assert_eq!(import.skipped.values().sum::<usize>(), 4);
     }
 }

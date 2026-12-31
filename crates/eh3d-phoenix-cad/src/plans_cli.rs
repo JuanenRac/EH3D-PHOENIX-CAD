@@ -405,7 +405,7 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
     let bytes: Vec<u8> = match fmt.as_str() {
         "svg" => out::to_svg(&eval.scene, &title).into_bytes(),
         "dxf" => out::to_dxf(&eval.scene).into_bytes(),
-        "pdf" => out::to_pdf(&eval.scene, &title),
+        "pdf" => out::to_pdf_in(&eval.scene, &title, a.lang),
         "stack" => stacks_csv(&eval).into_bytes(),
         _ => to_csv_cols(&eval.bom, &e.sheet.bom_attr_columns).into_bytes(),
     };

@@ -412,34 +412,53 @@ pub fn slice(mesh: &Mesh, axis: Axis, at_nm: f64) -> Slice {
 /// The section as an SVG drawing (millimetres, the first axis to the right and the second up),
 /// the holes cut out with the even-odd rule.
 pub fn slice_svg(section: &Slice) -> String {
+    slice_svg_of(std::slice::from_ref(section))
+}
+
+/// The sections of several solids in one drawing, each a path of its own: the even-odd rule cuts
+/// the holes of one solid and never the place where two solids overlap.
+pub fn slice_svg_of(sections: &[Slice]) -> String {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-    for p in section.loops.iter().flatten() {
+    for p in sections.iter().flat_map(|s| s.loops.iter().flatten()) {
         for k in 0..2 {
             lo[k] = lo[k].min(p[k]);
             hi[k] = hi[k].max(p[k]);
         }
     }
-    if section.loops.is_empty() {
+    if sections.iter().all(|s| s.loops.is_empty()) {
         lo = [0.0; 2];
         hi = [1.0; 2];
     }
     let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
-    let mut d = String::new();
-    for l in &section.loops {
-        for (i, p) in l.iter().enumerate() {
-            d.push_str(&format!(
-                "{}{:.6} {:.6} ",
-                if i == 0 { "M" } else { "L" },
-                p[0] - lo[0],
-                hi[1] - p[1]
-            ));
+    let width = (w.max(h) / 400.0).max(1e-6);
+    let path = |section: &Slice| {
+        let mut d = String::new();
+        for l in &section.loops {
+            for (i, p) in l.iter().enumerate() {
+                d.push_str(&format!(
+                    "{}{:.6} {:.6} ",
+                    if i == 0 { "M" } else { "L" },
+                    p[0] - lo[0],
+                    hi[1] - p[1]
+                ));
+            }
+            d.push_str("Z ");
         }
-        d.push_str("Z ");
+        format!(
+            "<path d=\"{}\" fill=\"#cccccc\" fill-rule=\"evenodd\" stroke=\"#000000\" stroke-width=\"{width:.4}\"/>\n",
+            d.trim_end()
+        )
+    };
+    let mut paths: String = sections
+        .iter()
+        .filter(|s| !s.loops.is_empty())
+        .map(path)
+        .collect();
+    if paths.is_empty() {
+        paths = sections.first().map(path).unwrap_or_default();
     }
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}mm\" height=\"{h:.3}mm\" viewBox=\"0 0 {w:.6} {h:.6}\">\n<path d=\"{}\" fill=\"#cccccc\" fill-rule=\"evenodd\" stroke=\"#000000\" stroke-width=\"{:.4}\"/>\n</svg>\n",
-        d.trim_end(),
-        (w.max(h) / 400.0).max(1e-6)
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.3}mm\" height=\"{h:.3}mm\" viewBox=\"0 0 {w:.6} {h:.6}\">\n{paths}</svg>\n"
     )
 }
 
@@ -583,12 +602,24 @@ pub fn clip_plane(
     }
     let before = out.triangles.len();
     let mut capped = !open;
-    for outline in &outers {
-        // a hole belongs to the outline that contains its first point
+    // a hole belongs to the smallest outline that contains its first point
+    let owners: Vec<Option<usize>> = holes
+        .iter()
+        .map(|h| {
+            (0..outers.len())
+                .filter(|i| inside(&outers[*i], (h[0].1, h[0].2)))
+                .min_by(|a, b| {
+                    let size = |i: usize| crate::triangulate::area2(&outers[i]).abs();
+                    size(*a).total_cmp(&size(*b))
+                })
+        })
+        .collect();
+    for (index, outline) in outers.iter().enumerate() {
         let mine: Vec<Vec<Pt>> = holes
             .iter()
-            .filter(|h| inside(outline, (h[0].1, h[0].2)))
-            .cloned()
+            .zip(&owners)
+            .filter(|(_, owner)| **owner == Some(index))
+            .map(|(h, _)| h.clone())
             .collect();
         match triangulate(outline, &mine) {
             Some(tris) => {
@@ -954,5 +985,31 @@ mod tests {
                 / 1.0e12;
             assert!((cap - section.area_mm2).abs() < 1e-3 * section.area_mm2.max(1.0));
         }
+    }
+
+    #[test]
+    fn a_cut_through_tubes_one_inside_another_is_capped() {
+        let parts = [
+            (cuboid([0.0, 0.0, 0.0], [30.0, 30.0, 10.0]), false),
+            (cuboid([5.0, 5.0, 2.0], [20.0, 20.0, 6.0]), true),
+            (cuboid([10.0, 10.0, 3.0], [10.0, 10.0, 4.0]), false),
+            (cuboid([13.0, 13.0, 4.0], [4.0, 4.0, 2.0]), true),
+        ];
+        let mut solid = Mesh::default();
+        for (part, hollow) in parts {
+            let first = solid.vertices.len() as u32;
+            solid.vertices.extend(part.vertices.iter().copied());
+            solid.triangles.extend(part.triangles.iter().map(|t| {
+                let [a, b, c] = t.map(|i| i + first);
+                if hollow {
+                    [a, c, b]
+                } else {
+                    [a, b, c]
+                }
+            }));
+        }
+        let cut = clip_plane(&solid, Axis::Z, 5.0 * NM_PER_MM, true).unwrap();
+        assert!(cut.capped);
+        assert!((mm3(&cut.mesh) - 3484.0).abs() < 1e-6, "{}", mm3(&cut.mesh));
     }
 }

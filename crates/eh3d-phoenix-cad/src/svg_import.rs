@@ -581,8 +581,44 @@ fn path(d: &str, tol: f64) -> Result<Vec<Subpath>, String> {
 fn number_attr(a: &[(String, String)], key: &str, default: f64) -> Result<f64, String> {
     match attr(a, key) {
         None => Ok(default),
-        Some(t) => length(t).map(|(v, _)| v).map_err(|e| format!("{key}: {e}")),
+        Some(t) => {
+            let (value, unit) = length(t).map_err(|e| format!("{key}: {e}"))?;
+            // a length with a unit is worth its pixels, 96 to the inch
+            let millimetres =
+                unit.ok_or_else(|| format!("{key}: {t} is a relative length, which is not read"))?;
+            Ok(value * millimetres / (25.4 / 96.0))
+        }
     }
+}
+
+/// The attributes that give a shape its places and sizes.
+const GEOMETRY: [&str; 13] = [
+    "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2",
+];
+
+/// Whether a place or a size of an element is a percentage of the page.
+fn in_percent(a: &[(String, String)]) -> bool {
+    GEOMETRY
+        .iter()
+        .any(|key| attr(a, key).is_some_and(|v| v.trim().ends_with('%')))
+}
+
+/// A property of an element, from its `style` or else its attribute.
+fn property<'a>(a: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    attr(a, "style")
+        .unwrap_or("")
+        .split(';')
+        .filter_map(|d| d.split_once(':'))
+        .find(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.trim())
+        .or_else(|| attr(a, key).map(str::trim))
+}
+
+/// The most that a transformation stretches a length.
+fn stretch(m: &Matrix) -> f64 {
+    let e = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3];
+    let det = m[0] * m[3] - m[1] * m[2];
+    ((e + (e * e - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt()
 }
 
 /// A rectangle (with rounded corners when `rx` or `ry` is given) as path data.
@@ -634,7 +670,8 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
     let mut page = 25.4 / 96.0;
     let mut origin = [0.0f64; 2];
     let mut seen_svg = false;
-    let mut stack: Vec<(String, Matrix, bool)> = Vec::new();
+    // name, matrix, whether nothing inside is drawn, whether it is visible
+    let mut stack: Vec<(String, Matrix, bool, bool)> = Vec::new();
     // the named layers that are open, with the depth of the group of each
     let mut layers: Vec<(usize, String)> = Vec::new();
     let mut drawn: Vec<(Drawn, String)> = Vec::new();
@@ -661,14 +698,27 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                 attributes: a,
                 empty,
             } => {
-                let (parent, parent_hidden) =
-                    stack.last().map_or((IDENTITY, false), |(_, m, h)| (*m, *h));
+                let (parent, parent_hidden, parent_visible) = stack
+                    .last()
+                    .map_or((IDENTITY, false, true), |(_, m, h, v)| (*m, *h, *v));
                 let own = match attr(&a, "transform") {
                     Some(t) => parse_transform(t)?,
                     None => IDENTITY,
                 };
                 let m = compose(&parent, &own);
-                let is_hidden = parent_hidden || hidden(&name);
+                let off = property(&a, "display") == Some("none");
+                let visible = match property(&a, "visibility") {
+                    Some("hidden" | "collapse") => false,
+                    Some("visible") => true,
+                    _ => parent_visible,
+                };
+                let is_hidden = parent_hidden || hidden(&name) || off;
+                let shape = matches!(
+                    name.as_str(),
+                    "line" | "polyline" | "polygon" | "rect" | "circle" | "ellipse" | "path"
+                );
+                // what a definition holds is not part of the drawing at all
+                let defined = stack.iter().any(|e| hidden(&e.0));
                 if let Some(layer) = layer_of(&name, &a).filter(|_| !empty) {
                     layers.push((stack.len(), layer));
                 }
@@ -693,7 +743,12 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                             }
                         }
                     }
-                } else if !is_hidden {
+                } else if shape && !defined && (is_hidden || !visible) {
+                    *report.skipped.entry("hidden".to_owned()).or_insert(0) += 1;
+                } else if shape && !is_hidden && in_percent(&a) {
+                    *report.skipped.entry("percent".to_owned()).or_insert(0) += 1;
+                } else if !is_hidden && visible {
+                    let tol = tol_mm / page / stretch(&m).max(1e-12);
                     let mut lines: Vec<Subpath> = Vec::new();
                     let mut circle: Option<([f64; 2], f64)> = None;
                     match name.as_str() {
@@ -713,7 +768,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                                 lines.push((pts, name == "polygon"));
                             }
                         }
-                        "rect" => lines = path(&rect_path(&a)?, tol_mm / page)?,
+                        "rect" => lines = path(&rect_path(&a)?, tol)?,
                         "circle" => {
                             let r = number_attr(&a, "r", 0.0)?;
                             if r > 0.0 {
@@ -739,12 +794,12 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                                             cx - rx,
                                             cx + rx
                                         ),
-                                        tol_mm / page,
+                                        tol,
                                     )?;
                                 }
                             }
                         }
-                        "path" => lines = path(attr(&a, "d").unwrap_or(""), tol_mm / page)?,
+                        "path" => lines = path(attr(&a, "d").unwrap_or(""), tol)?,
                         "text" | "image" | "use" | "foreignObject" | "switch" => {
                             *report.skipped.entry(name.clone()).or_insert(0) += 1;
                         }
@@ -794,7 +849,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                                     c[0] + r,
                                     c[1]
                                 ),
-                                tol_mm / page / scale.max(1e-12),
+                                tol,
                             )?;
                             for (p, closed) in pts {
                                 let mapped =
@@ -812,11 +867,11 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                     }
                 }
                 if !empty {
-                    stack.push((name, m, is_hidden));
+                    stack.push((name, m, is_hidden, visible));
                 }
             }
             Token::Close(name) => {
-                if stack.pop().map(|(n, _, _)| n).as_deref() != Some(name.as_str()) {
+                if stack.pop().map(|(n, ..)| n).as_deref() != Some(name.as_str()) {
                     return Err(format!(
                         "the drawing is not well formed: </{name}> closes nothing"
                     ));
@@ -830,7 +885,7 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
             }
         }
     }
-    if let Some((open, _, _)) = stack.last() {
+    if let Some((open, ..)) = stack.last() {
         return Err(format!(
             "the drawing is not well formed: <{open}> is not closed"
         ));
@@ -1069,5 +1124,36 @@ mod tests {
             let cut = next() % (bytes.len() + 1);
             let _ = to_dxf(&String::from_utf8_lossy(&bytes[..cut]), 0.005, 5000);
         }
+    }
+
+    #[test]
+    fn a_length_with_a_unit_in_an_attribute_keeps_its_size() {
+        let text = dxf("<svg><line x1='0' y1='0' x2='25.4mm' y2='0'/></svg>");
+        assert!(text.contains("11\n25.400000\n"), "{text}");
+        let report = to_dxf(
+            "<svg><rect width='100%' height='100%'/><line x1='0' y1='0' x2='9' y2='0'/></svg>",
+            0.005,
+            1000,
+        )
+        .unwrap()
+        .1;
+        assert_eq!(report.shapes, 1);
+        assert_eq!(report.skipped.get("percent"), Some(&1));
+    }
+
+    #[test]
+    fn a_curve_that_is_scaled_up_gets_as_many_lines_as_a_large_one() {
+        let small = dxf("<svg><path transform='scale(50)' d='M0 0 A10 10 0 0 1 20 0'/></svg>");
+        let large = dxf("<svg><path d='M0 0 A500 500 0 0 1 1000 0'/></svg>");
+        let (small, large) = (count(&small, "LINE"), count(&large, "LINE"));
+        assert!(small * 10 >= large * 9, "{small} {large}");
+    }
+
+    #[test]
+    fn what_is_not_shown_is_not_drawn_and_is_counted() {
+        let svg = "<svg><g style='display:none'><line x1='0' y1='0' x2='9' y2='0'/></g><line x1='0' y1='1' x2='9' y2='1' visibility='hidden'/><line x1='0' y1='2' x2='9' y2='2'/></svg>";
+        let report = to_dxf(svg, 0.005, 1000).unwrap().1;
+        assert_eq!(report.shapes, 1);
+        assert_eq!(report.skipped.get("hidden"), Some(&2));
     }
 }

@@ -338,20 +338,32 @@ fn almost_square(sketch: &Sketch, limit: f64) -> Vec<Finding> {
     out
 }
 
-/// The ends of the lines and arcs of the profile that meet no end of another one (within the
-/// join of the settings, on each axis, as the outlines are made).
+/// The ends of the lines, arcs and spans of splines of the profile that meet no end of another one
+/// (within the join of the settings, on each axis, as the outlines are made). A span does not pass
+/// through its control points: its ends are where the curve is, and are named by the control point
+/// next to each.
 fn open_ends(sketch: &Sketch, join: f64) -> Vec<Finding> {
     let mut ends = Vec::new();
+    let place = |x: f64, y: f64| (x / NM_PER_MM, y / NM_PER_MM);
     for entry in sketch.elements().iter().filter(|e| !e.construction) {
         let pair = match entry.element {
             Element::Line { a, b } => [a, b],
             Element::Arc { start, end, .. } => [start, end],
+            Element::Spline { controls } => {
+                // only the ends are wanted, so the chords may be coarse
+                if let Some(flat) = sketch.curve_polyline_nm(entry.id, 1.0e6) {
+                    if let (Some(first), Some(last)) = (flat.first(), flat.last()) {
+                        ends.push((controls[1], entry.id, place(first.0, first.1)));
+                        ends.push((controls[2], entry.id, place(last.0, last.1)));
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         for point in pair {
             if let Ok((x, y)) = sketch.point(point) {
-                let place = (x.get() as f64 / NM_PER_MM, y.get() as f64 / NM_PER_MM);
-                ends.push((point, entry.id, place));
+                ends.push((point, entry.id, place(x.get() as f64, y.get() as f64)));
             }
         }
     }
@@ -634,5 +646,31 @@ mod tests {
             let first = check(&s, &settings).unwrap();
             assert_eq!(first, check(&s, &settings).unwrap());
         }
+    }
+
+    #[test]
+    fn a_line_that_meets_a_spline_has_no_open_end_there() {
+        let mut s = Sketch::new("curve", SketchPlane::on_face(Face::Top)).unwrap();
+        let a = s.add_point(mm(0), mm(0)).unwrap();
+        let b = s.add_point(mm(12), mm(0)).unwrap();
+        s.add_line(a, b).unwrap();
+        let p0 = s.add_point(mm(12), mm(-6)).unwrap();
+        let p2 = s.add_point(mm(12), mm(6)).unwrap();
+        let p3 = s.add_point(mm(6), mm(12)).unwrap();
+        let spline = s.add_spline([p0, b, p2, p3]).unwrap();
+        let report = check(&s, &SketchSettings::defaults()).unwrap();
+        let open: Vec<_> = report
+            .findings
+            .iter()
+            .filter_map(|f| match f {
+                Finding::OpenEnd { point, element } => Some((*point, *element)),
+                _ => None,
+            })
+            .collect();
+        assert!(!open.iter().any(|(point, _)| *point == b), "{open:?}");
+        assert!(
+            open.iter().any(|(_, element)| *element == spline),
+            "{open:?}"
+        );
     }
 }
