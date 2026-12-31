@@ -417,7 +417,6 @@ mod tests {
             "--extrude",
             "3",
             "--only",
-            "--taper",
             &first,
         ])
         .unwrap();
@@ -490,7 +489,6 @@ mod tests {
             "--extrude",
             "3",
             "--only",
-            "--taper",
             &first,
         ])
         .unwrap();

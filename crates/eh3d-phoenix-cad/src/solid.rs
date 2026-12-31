@@ -728,8 +728,10 @@ pub fn enclosure_volume_nm3(enclosure: &Enclosure) -> Result<f64, CadError> {
         }
     }
     for feature in enclosure.features().values() {
-        let depth = nm(feature.depth_in(p).get());
-        let volume = feature.profile.area_nm2() * depth;
+        let volume = match feature.end {
+            Some(_) => feature.volume_nm3(p) as f64,
+            None => feature.profile.area_nm2() * nm(feature.depth_in(p).get()),
+        };
         match feature.kind {
             FeatureKind::Extrude => v += volume,
             FeatureKind::Pocket => v -= volume,
