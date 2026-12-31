@@ -459,6 +459,7 @@ impl Window {
                 .ok_or_else(|| CadError::UnknownName(key.clone()))?;
             step.suppressed = *suppressed;
         }
+        self.recalculate_sketches(&mut next)?;
         Ok(next)
     }
 

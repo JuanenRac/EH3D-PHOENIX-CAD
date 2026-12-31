@@ -1078,7 +1078,8 @@ pub const COMMANDS: &[Command] = &[
             OVERW,
             arg("--ascii", ASCIIW, Kind::Flag(false)),
             arg("--title-field", TITLEW, Kind::Text),
-            arg("--cut-line", CUTLINE, Kind::Text)
+            arg("--cut-line", CUTLINE, Kind::Text),
+            arg("--force", FORCEW, Kind::Flag(false))
         ]
     ),
     command!(
@@ -1994,7 +1995,8 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             MESHOUT,
             arg("--seal", NAME, Kind::Text),
-            arg("--backup", BACKUPW, Kind::Flag(false))
+            arg("--backup", BACKUPW, Kind::Flag(false)),
+            OVERW
         ]
     ),
     command!(
@@ -2354,6 +2356,7 @@ pub const COMMANDS: &[Command] = &[
             PROJ,
             arg("--name", NAME, Kind::Text),
             arg("--comment", COMMENT, Kind::Text),
+            OVERW,
             USERA,
             PASS
         ]

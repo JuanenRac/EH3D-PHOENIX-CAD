@@ -74,6 +74,10 @@ impl LinkPane {
     pub fn handle(&mut self, action: Action, link: &mut sc::Settings) -> bool {
         match self.panel.handle(action, &mut self.conn) {
             Some(applied) => {
+                // a login belongs to the server that gave it: another address starts with none
+                if applied.server_address != link.server_address {
+                    sc::TokenStore::clear(&self.store);
+                }
                 *link = applied;
                 self.conn =
                     sc::Client::connect(link.clone()).with_store(Box::new(self.store.clone()));
@@ -91,4 +95,27 @@ pub fn view_lang(lang: Lang) -> eh3d_view::texts::Lang {
         .into_iter()
         .find(|l| l.code() == lang.code())
         .unwrap_or(eh3d_view::texts::Lang::En)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_login_is_not_carried_to_another_server() {
+        let mut link = sc::Settings {
+            server_address: "127.0.0.1:1".to_owned(),
+            server_mdns: false,
+            server_timeout_s: 1,
+            server_retries: 0,
+            ..sc::Settings::default()
+        };
+        let mut pane = LinkPane::new(&link);
+        sc::TokenStore::save(&pane.store, &sc::Secret::new("of the first server")).unwrap();
+        assert!(pane.handle(Action::Apply, &mut link));
+        assert!(sc::TokenStore::load(&pane.store).is_some());
+        pane.panel.form.address = "127.0.0.1:2".to_owned();
+        assert!(pane.handle(Action::Apply, &mut link));
+        assert!(sc::TokenStore::load(&pane.store).is_none());
+    }
 }

@@ -52,6 +52,35 @@ impl Drop for Scratch {
 }
 
 #[test]
+fn a_project_with_a_step_that_cannot_be_applied_is_not_exported_unless_forced() {
+    use eh3d_phoenix_cad::config::Settings;
+    use eh3d_phoenix_cad::lang::Lang;
+    use eh3d_phoenix_cad::uiconfig::UiSettings;
+    use eh3d_phoenix_cad::window::{NewStep, Window};
+
+    let dir = Scratch::new("failed-step");
+    let project = dir.file("broken.phoenixproj");
+    let mut window = Window::new(Lang::En, Settings::defaults(), UiSettings::defaults()).unwrap();
+    window.add_step(NewStep::Hole);
+    // the same hole twice: the second one cannot be applied
+    let again = window.mech.steps.last().unwrap().clone();
+    window.mech.steps.push(again);
+    window.mech.tip = window.mech.steps.len();
+    assert!(window.save_to(std::path::Path::new(&project)));
+    let out = dir.file("broken.stl");
+    let (code, _, err) = run(&["export", &project, "--format", "stl", "--out", &out]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--force"), "{err}");
+    assert!(!std::path::Path::new(&out).exists());
+    let (code, text, err) = run(&[
+        "export", &project, "--format", "stl", "--out", &out, "--force", "--lang", "en",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert!(text.contains("WITHOUT 1 step"), "{text}");
+    assert!(std::path::Path::new(&out).exists());
+}
+
+#[test]
 fn the_solid_is_written_as_a_binary_file_by_default_and_as_text_when_asked() {
     let dir = Scratch::new("stl");
     let bin = dir.file("box.stl");

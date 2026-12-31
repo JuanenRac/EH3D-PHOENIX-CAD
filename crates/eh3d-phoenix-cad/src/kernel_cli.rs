@@ -246,6 +246,12 @@ fn round_rim(args: &[String]) -> Result<(String, bool), String> {
                 out.push(Body::new(body.name.clone(), r.mesh));
             }
             Err(e) => {
+                // a solid that goes to the file as it was is always named, with the reason
+                text.push_str(&fill(
+                    Msg::MeshNotChanged.tr(a.lang),
+                    &[&body.name, &e.to_string()],
+                ));
+                text.push('\n');
                 first_error.get_or_insert(e);
                 out.push(Body::new(body.name.clone(), body.mesh.clone()));
             }
@@ -375,11 +381,19 @@ fn draft_cmd(args: &[String]) -> Result<(String, bool), String> {
                 out.push(Body::new(body.name.clone(), r.mesh));
             }
             Err(e) => {
+                // a solid that goes to the file as it was is always named, with the reason
+                text.push_str(&fill(
+                    Msg::MeshNotChanged.tr(a.lang),
+                    &[&body.name, &e.to_string()],
+                ));
+                text.push('\n');
                 first_error.get_or_insert(e);
                 out.push(Body::new(body.name.clone(), body.mesh.clone()));
             }
         }
     }
+    // a part without its draft angle is not a success
+    ok &= first_error.is_none();
     if done == 0 {
         text.push_str(Msg::MeshDraftNone.tr(a.lang));
         text.push('\n');
@@ -472,6 +486,12 @@ fn round(args: &[String]) -> Result<(String, bool), String> {
                 out.push(Body::new(body.name.clone(), r.mesh));
             }
             Err(e) => {
+                // a solid that goes to the file as it was is always named, with the reason
+                text.push_str(&fill(
+                    Msg::MeshNotChanged.tr(a.lang),
+                    &[&body.name, &e.to_string()],
+                ));
+                text.push('\n');
                 first_error.get_or_insert(e);
                 out.push(Body::new(body.name.clone(), body.mesh.clone()));
             }

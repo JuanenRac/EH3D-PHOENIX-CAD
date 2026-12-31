@@ -19,7 +19,7 @@ The model is written to a file from the **Export** menu of the window or with th
 
 ```
 eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|dxf|svg|pdf|step|script|report|bill|order
-                        [--view top|front|side|sheet] [--out FILE] [--overwrite] [--ascii|--binary]
+                        [--view top|front|side|sheet] [--out FILE] [--overwrite] [--force] [--ascii|--binary]
                         [--title-field KEY=TEXT]... [--cut-line AXIS=POSITION[:LETTERS]]
 ```
 
@@ -28,6 +28,7 @@ eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|dxf|svg|pdf|ste
 * `--view` is for `dxf` and `svg` only (`top` is the default; `sheet` puts the plan, the front and the side on one drawing, see below); `--ascii` and `--binary` are for `stl` only and override `mesh.stl_binary`.
 * `--title-field` (`organisation`, `title`, `number`, `revision` or `author`, as often as needed) and `--cut-line` are for `dxf` and `svg` only: they are the same as the settings `title_block.*` and `drawing.cut_*` for this export alone, and `--title-field` also turns the title block on (see below).
 * The exit code is 0 when the file was written and 1 when it was not; the code of the reason is printed.
+* When a step of the project cannot be applied (a hole outside its face, say), the command writes **nothing**, names the steps and exits with 1; `--force` writes the part without them. The window writes the file and says that it is incomplete.
 
 ## The order sheet
 
@@ -238,7 +239,7 @@ In `phoenix-cad.default.cfg` (the `config` command writes them):
 | `mesh.step_max_entities` | 1000000 | the most entities of a STEP file that is read (from 10 to 50000000) |
 | `mesh.step_max_faces` | 100000 | the most faces of a STEP file that is read (from 6 to 10000000) |
 | `mesh.step_segments_per_turn` | 72 | the straight pieces of a whole turn of a circle of a STEP file that is read (from 8 to 720) |
-| `mesh.step_place_occurrences` | 0 | 1 gives each part of a STEP assembly in each place that its occurrences give it (see below), 0 once in its own frame |
+| `mesh.step_place_occurrences` | 0 | 1 gives each part of a STEP assembly in each place that its occurrences give it (see below), 0 once in its own frame. With 1 a part in more than 64 places is refused |
 | `mesh.step_spline_max_degree` | 12 | the highest degree of a B-spline curve or surface of a STEP file that is read (from 1 to 32) |
 | `mesh.step_spline_max_control` | 100000 | the most control points of one B-spline curve or surface of a STEP file that is read (from 4 to 4000000) |
 | `mesh.step_spline_max_knots` | 4096 | the most knots, with their repeats, of one direction of a B-spline of a STEP file that is read (from 4 to 1000000) |

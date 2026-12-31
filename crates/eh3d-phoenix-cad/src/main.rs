@@ -44,12 +44,12 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad section PROJECT.phoenixproj --axis x|y|z --at LENGTH [--format dxf|svg] [--out FILE] [--overwrite] [--lang CODE] [--config FILE]   cuts the solids of a project (the box, the parts and the turned and swept bodies) with the plane across an axis at a position (a length: 15, 15 mm, 0.5 in) and prints the outlines and the area of the material; with --out the section is written as a DXF or SVG drawing (the format is --format or the extension of the file; never over a file that exists unless --overwrite is given)
   eh3d-phoenix-cad library FILE.phoenixlib [--config FILE]                        reads a library of parts, checks it and lists its parts
   eh3d-phoenix-cad mesh-info FILE.stl|.obj|.3mf|.step|.stp|.ply|.off|.dxf|.glb [--density KG_M3 | --material NAME] [--config FILE]   reads a file of triangles (the ones this program writes or another program's stored 3MF) or a STEP file of solids made of flat faces (the limits are mesh.step_max_kib, mesh.step_max_entities and mesh.step_max_faces; a whole ball or torus whose face turns its normal inward (the material would have no end), a sphere that is not a cap, a zone between two circles about its axis or the whole of it, a surface of revolution or of extrusion of a curve that is not a B-spline or a circle, or a curved edge that is not an arc of a circle, is refused with the entity and its name) and prints, for each solid in it, its vertices, triangles, whether its surface is closed, its volume, its surface and its size, and, for a prism along an axis, its height and outlines; with a density (or a material of the settings) also its mass, centre of mass and tensor of inertia; it exits with 0 when every solid is closed and with 1 when one is not
-  eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|glb|dxf|svg|pdf|step|script|report|bill|order [--view top|front|side|sheet] [--out FILE] [--overwrite] [--ascii|--binary] [--title-field KEY=TEXT]... [--cut-line AXIS=POSITION[:LETTERS]] [--lang CODE] [--config FILE]   writes the model to a file: the solid as triangles (stl), as a Wavefront file (obj), as a 3MF package (3mf) or as a glTF scene with a node and a colour for each solid (glb), the plan, front or side, or all three on one sheet, as a drawing (dxf, svg), all three on one sheet as a PDF file of one page (pdf, which is always the sheet), the STEP file, the OpenSCAD-style script, the fit report, the bill of materials or the order sheet (an HTML page with the bars to buy, the holes to drill and the parts with their cost, in the language of --lang)
+  eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|glb|dxf|svg|pdf|step|script|report|bill|order [--view top|front|side|sheet] [--out FILE] [--overwrite] [--force] [--ascii|--binary] [--title-field KEY=TEXT]... [--cut-line AXIS=POSITION[:LETTERS]] [--lang CODE] [--config FILE]   (nothing is written while a step of the project cannot be applied, unless --force is given) writes the model to a file: the solid as triangles (stl), as a Wavefront file (obj), as a 3MF package (3mf) or as a glTF scene with a node and a colour for each solid (glb), the plan, front or side, or all three on one sheet, as a drawing (dxf, svg), all three on one sheet as a PDF file of one page (pdf, which is always the sheet), the STEP file, the OpenSCAD-style script, the fit report, the bill of materials or the order sheet (an HTML page with the bars to buy, the holes to drill and the parts with their cost, in the language of --lang)
   eh3d-phoenix-cad faces PROJECT.phoenixproj --from FACE[:inner|:outer] --to FACE[:inner|:outer] [--lang CODE] [--config FILE]   measures between two faces of the box (front, back, left, right, top or bottom, the outer face of the wall unless :inner is given): the distance in millimetres between parallel faces (a wall, the inner height, the outer width) and the angle, 0 for parallel faces and 90 for faces that meet; the same face on the same side is refused
   eh3d-phoenix-cad sketch-edit SKETCH.phoenixsketch --op chamfer|trim|extend|linear|circular|offset|reference|driving|ellipse|spline|tangent [--out FILE] [--overwrite] [--config FILE] ...   edits a sketch file the way the buttons of the sketch window do (elements are named as in the file, like e5; lengths are in mm or with a unit): chamfer --lines e5,e6 --distance 3; trim --line e5 --cutter e6 [--drop e1]; extend --line e5 --to e6; linear --items e1,e2 --step DX,DY --count N; circular --items e1 --center e3 --count N [--step DEGREES]; offset --items e5,e6,e7,e8 --distance D (negative goes inwards); ellipse --points \"CX,CY;AX,AY\" --distance B (centre, end of the first semi-axis, second semi-axis); spline --points \"X,Y;X,Y;X,Y;X,Y\" (four or more control points); tangent --items e3 --points \"FX,FY;SX,SY\" (a line from the first place that touches a circle, arc, ellipse or span of a spline on the side of the second) or --items e3,e7 --points \"SX,SY;SX,SY\" (a line that touches two circles or arcs on the sides given); reference --constraint c3 makes a dimension a reference (it reads the drawing and holds nothing, with the value of now and no formula) and driving --constraint c3 makes it hold the drawing again; the edited sketch is written to --out, or over the file itself with --overwrite, and a refused edit writes nothing
   eh3d-phoenix-cad server-status [--metrics] [--lang CODE] [--config FILE]        asks the EH3D server named in the [server] section of the settings (server_address, server_token, server_machine, server_timeout_s, server_retries, server_mdns, server_max_answer_mib, server_token_fixed, server_error_body_bytes) how it is: its name, version and state; --metrics adds what the link has done (requests, tries, retries, answers, losses and the latency of the answers, never a token or an address); with no address nothing is sent anywhere
   eh3d-phoenix-cad server-list [TEXT] [--user NAME] [--lang CODE] [--config FILE]        lists the projects this program keeps on the server (those whose name has TEXT, in any letter case); without a token in the settings, --user logs in with the password in the variable PHOENIX_CAD_SERVER_PASSWORD
-  eh3d-phoenix-cad server-save PROJECT.phoenixproj [--name NAME] [--comment TEXT] [--user NAME] [--lang CODE] [--config FILE]   saves a project file on the server as a new version of the file of the project NAME (the name of the file without --name; the project is made when the server has none of that name, the write says which version it is made from, and the same bytes make no version)
+  eh3d-phoenix-cad server-save PROJECT.phoenixproj [--name NAME] [--comment TEXT] [--overwrite] [--user NAME] [--lang CODE] [--config FILE]   saves a project file on the server as a new version of the file of the project NAME (the name of the file without --name; the project is made when the server has none of that name, another version that is already there is replaced only with --overwrite, and the same bytes make no version)
   eh3d-phoenix-cad server-load NAME --out FILE [--overwrite] [--user NAME] [--lang CODE] [--config FILE]   reads the project NAME from the server, checks it is a project file and writes it to FILE, never over a file that exists unless --overwrite is given
   eh3d-phoenix-cad server-report NAME --from FILE [--report NAME] [--comment TEXT] [--user NAME] [--lang CODE] [--config FILE]   sends a report (a text file such as the output of bom, partlist or holes) to the folder of reports of the project NAME on the server, as a new version of the file REPORT (the name of the file without --report)
   eh3d-phoenix-cad server-check PROJECT [--name NAME] [--kind check|report] [--user NAME] [--lang CODE] [--config FILE]   asks the station cad of the server (the machine of server_machine) to check the structure of a project (sketches, features and parts) and tells what it found in the language of --lang; --kind report adds the counts; --stored NAME takes the project.json that the last server-save wrote instead of a file
@@ -95,7 +95,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad drawing-check PROJECT.phoenixproj [--text] [--lang CODE] [--config FILE]   builds the history and the sketches of a project and works its drawing sheet out against them: the views of the solids (front, top, right and isometric, with the visible and the hidden edges), the dimensions tied to the nodes of the history and the elements of the sketches (a dimension whose node or element is gone is an orphan, PHOENIX-CAD-055), the balloons tied to the bill of materials of the history; it reports every view, dimension and balloon as comma separated values (record,name,state,code,detail) or, with --text, as lines in the language of --lang; it exits with 0 when the sheet agrees with the model, with 1 when the verification did not pass and with 1 when it could not run
   eh3d-phoenix-cad drawing-export PROJECT.phoenixproj OUT.svg|OUT.pdf|OUT.dxf|OUT.csv [--format svg|pdf|dxf|bom|stack] [--create] [--sheet NAME] [--portrait] [--scale auto|N:D] [--view NAME] [--hide LAYER,...] [--only LAYER,...] [--force] [--overwrite] [--lang CODE] [--config FILE]   writes the drawing sheet of a project as an SVG, PDF or DXF file, or its bill of materials as comma separated values, the same bytes for the same project; it writes nothing while the check does not pass (exit 1) unless --force is given, never over a file that exists unless --overwrite is given, and --create makes the four views of the result of the history when the project has no sheet
   eh3d-phoenix-cad eh3d-info FILE.eh3d [--text] [--key PUBLIC.pub] [--lang CODE] [--config FILE]   the branches of a project file of the suite, the ones derived from a branch that has changed since, what its checks find and what is known about each signature: with the public key of --key or of suite.trusted_keys a signature is checked (valid, wrong or made by a key that is not trusted), without one it is only seen; exit 1 when the checks find anything or a signature is wrong
-  eh3d-phoenix-cad eh3d-save PROJECT FILE.eh3d [--time T] [--audit T] [--seal NAME] [--backup] [--lang CODE]   puts a project in the branch cad of the file of the suite (made when it is not there); the other branches keep their bytes
+  eh3d-phoenix-cad eh3d-save PROJECT FILE.eh3d [--time T] [--audit T] [--seal NAME] [--backup] [--overwrite] [--lang CODE]   puts a project in the branch cad of the file of the suite (made when it is not there); the other branches keep their bytes; the box of another project is replaced only with --overwrite
   eh3d-phoenix-cad eh3d-open FILE.eh3d --out PROJECT.phoenixproj [--overwrite] [--lang CODE]   writes the project of the branch cad to a file of its own
   eh3d-phoenix-cad eh3d-new FILE.eh3d [--gap L] [--headroom L] [--post-height L] [--screw M3] [--kind insert|self-tapping] [--overwrite] [--time T] [--lang CODE] [--config FILE]   makes the box round the board of the branch pcb with a post under every mounting hole (what is not given comes from the section [suite] of the settings)
   eh3d-phoenix-cad eh3d-board FILE.eh3d [--time T] [--lang CODE] [--config FILE]   takes the board of the branch pcb as it is now, moves the posts with their holes and says what changed; exit 1 when something could not be followed
@@ -1171,6 +1171,10 @@ fn run_sketch_import(args: &[String]) -> Result<bool, String> {
             lang,
         ));
     }
+    imported
+        .sketch
+        .check_limits(&solver)
+        .map_err(|e| error_text(&e, lang))?;
     eh3d_phoenix_cad::sketch::file::write_file(&target, &imported.sketch, settings.backups)
         .map_err(|e| error_text(&e, lang))?;
     println!(
@@ -1728,8 +1732,32 @@ fn run_sketch_edit(args: &[String]) -> Result<bool, String> {
         }
     };
     done.map_err(|e| error_text(&e, Lang::En))?;
-    sketch
+    // an edit that leaves the sketch contradictory or unsolved writes nothing
+    match sketch
         .solve(&solver)
+        .map_err(|e| error_text(&e, Lang::En))?
+    {
+        eh3d_phoenix_cad::sketch::solver::Outcome::Solved { .. } => {}
+        eh3d_phoenix_cad::sketch::solver::Outcome::OverConstrained { .. } => {
+            return Err(error_text(
+                &eh3d_phoenix_cad::CadError::SketchOverConstrained(
+                    "the edit would leave the sketch over-constrained; nothing was written"
+                        .to_owned(),
+                ),
+                Lang::En,
+            ))
+        }
+        eh3d_phoenix_cad::sketch::solver::Outcome::NotConverged { .. } => {
+            return Err(error_text(
+                &eh3d_phoenix_cad::CadError::SketchNoConvergence(
+                    "the edited sketch cannot be solved; nothing was written".to_owned(),
+                ),
+                Lang::En,
+            ))
+        }
+    }
+    sketch
+        .check_limits(&solver)
         .map_err(|e| error_text(&e, Lang::En))?;
     let target = options.get("--out").map(PathBuf::from).unwrap_or(file);
     if target.exists() && !overwrite {
@@ -1778,6 +1806,7 @@ fn run_export(args: &[String]) -> Result<bool, String> {
     let mut view: Option<View> = None;
     let mut sheet = false;
     let mut overwrite = false;
+    let mut force = false;
     let mut binary: Option<bool> = None;
     let mut title_fields: Vec<(String, String)> = Vec::new();
     let mut cut_line: Option<String> = None;
@@ -1816,6 +1845,7 @@ fn run_export(args: &[String]) -> Result<bool, String> {
             }
             "--out" => out = Some(PathBuf::from(iter.next().ok_or("--out needs a file")?)),
             "--overwrite" => overwrite = true,
+            "--force" => force = true,
             "--ascii" => binary = Some(false),
             "--binary" => binary = Some(true),
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
@@ -1867,6 +1897,15 @@ fn run_export(args: &[String]) -> Result<bool, String> {
         return Err(format!("{}: {}", file.display(), win.status.text(lang)));
     }
     let path = out.unwrap_or_else(|| PathBuf::from(win.export_name(format)));
+    let failed = win.failed_steps();
+    if !failed.is_empty() && !force {
+        eprintln!(
+            "nothing was written: {} step(s) could not be applied and the part would be incomplete: {} (give --force to write it all the same)",
+            failed.len(),
+            failed.join(", ")
+        );
+        return Ok(false);
+    }
     if win.export_to(format, &path, overwrite) {
         println!("{}", win.status.text(lang));
         Ok(true)
@@ -1946,9 +1985,9 @@ fn run(args: &[String]) -> Result<bool, String> {
             Ok(ok)
         }
         c if eh3d_phoenix_cad::server_cli::COMMANDS.contains(&c) => {
-            let out = eh3d_phoenix_cad::server_cli::run(c, rest)?;
+            let (out, passed) = eh3d_phoenix_cad::server_cli::run_judged(c, rest)?;
             print!("{out}");
-            Ok(true)
+            Ok(passed)
         }
         "gui" => Err("this build has no window: build it with --features gui".to_owned()),
         other => Err(format!("{other}: unknown command (see help)")),

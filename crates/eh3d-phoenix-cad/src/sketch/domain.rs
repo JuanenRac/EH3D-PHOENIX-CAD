@@ -80,6 +80,7 @@ pub fn to_bytes(sketches: &[Sketch], settings: &SketchSettings) -> Result<Vec<u8
     }
     let mut out = format!("{HEADER} {SKETCH_DOMAIN_VERSION}\n");
     for sketch in ordered {
+        sketch.check_limits(settings)?;
         let text = to_text(sketch);
         if text.len() as u64 > settings.max_file_bytes {
             return Err(bad(format!(

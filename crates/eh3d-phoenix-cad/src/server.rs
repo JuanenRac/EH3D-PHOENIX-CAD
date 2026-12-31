@@ -142,6 +142,17 @@ pub struct RemoteFile {
     pub size: u64,
 }
 
+/// The project file the server holds under a name, compared with the bytes a save would send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The number of its current version.
+    pub version: u64,
+    /// The tag of that version.
+    pub tag: String,
+    /// It holds exactly those bytes: saving them writes nothing.
+    pub same: bool,
+}
+
 /// What a write to the store did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
@@ -595,6 +606,26 @@ impl Store {
         // a byte that was not text came back as U+FFFD and changed the lengths of the domains, which the reading of the project file notices
         self.project_text(name, &bytes)?;
         Ok(bytes)
+    }
+
+    /// The project file the server holds under this name, if it has one: what a save of `bytes` would replace.
+    pub fn held(&mut self, name: &str, bytes: &[u8]) -> Result<Option<Held>, ServerError> {
+        let Some(project) = self.find(name)? else {
+            return Ok(None);
+        };
+        let Some(file) = self
+            .files(&project.id)?
+            .into_iter()
+            .find(|f| f.name == PROJECT_FILE)
+        else {
+            return Ok(None);
+        };
+        let same = self.read_file(&project.id, PROJECT_FILE)?.as_bytes() == bytes;
+        Ok(Some(Held {
+            version: file.version,
+            tag: file.tag,
+            same,
+        }))
     }
 
     /// Writes a report (a text) into the folder of reports of the project of this name, which is made when it does not exist; the report is a new

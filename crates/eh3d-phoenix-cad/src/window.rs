@@ -604,6 +604,10 @@ pub struct Window {
     /// The file whose branches the person unlocked with a password in this window: the password lives in memory only while it is the open
     /// project, and is wiped when another project takes its place.
     pub(crate) unlocked_file: Option<PathBuf>,
+    /// The name and the tag of the version of the server this window opened or saved, or was told about.
+    pub(crate) server_seen: Option<(String, String)>,
+    /// The drawing and the sketch name an import was refused for because the project has that name.
+    import_asked: Option<(PathBuf, String)>,
     /// The project file of the suite the window read or saved, with its mark at that moment.
     seen: Option<(PathBuf, String)>,
     /// The plain project files the window read or saved, to notice that another program changed one.
@@ -840,6 +844,8 @@ impl Window {
             changed: None,
             pending_unlock: None,
             unlocked_file: None,
+            server_seen: None,
+            import_asked: None,
             seen: None,
             outside: crate::outside::Seen::default(),
             info: Info {
@@ -920,6 +926,7 @@ impl Window {
         self.path = None;
         self.changed = None;
         self.seen = None;
+        self.server_seen = None;
         self.read_only = false;
         self.dirty = false;
         self.history.clear();
@@ -2927,6 +2934,15 @@ impl Window {
             self.refresh_fields();
             return;
         }
+        // The text of a field is rounded for the screen: a field left as it was shown must not
+        // write that rounded value over the exact one.
+        if self
+            .make_fields()
+            .get(index)
+            .is_some_and(|shown| shown.text == field.text)
+        {
+            return;
+        }
         let label = field.label.tr(self.lang).to_string();
         let result = if let Key::Fit(k) = field.key {
             self.set_manual(k, &field.text)
@@ -3346,6 +3362,10 @@ impl Window {
         if next == self.mech {
             return Ok(());
         }
+        let mut next = next;
+        if next.vars != self.mech.vars {
+            self.recalculate_sketches(&mut next)?;
+        }
         let built = self.rebuild(&next)?;
         if let Some(index) = check_step {
             if let Some(StepState::Failed(e)) = built.states.get(index) {
@@ -3358,6 +3378,43 @@ impl Window {
         self.dirty = true;
         self.status = done;
         self.refresh();
+        Ok(())
+    }
+
+    /// Calculates the dimensions of the sketches of `next` that are written as formulas with its variables and solves them
+    /// again, so that what is built from a sketch follows the variables. A sketch that cannot be solved with them refuses
+    /// the change and is named; one whose formulas could not be calculated before either is left as it is.
+    fn recalculate_sketches(&self, next: &mut Mechanical) -> Result<(), CadError> {
+        let names: Vec<String> = next.sketches.iter().map(|s| s.name().to_string()).collect();
+        for name in names {
+            let Some(held) = next.sketch(&name) else {
+                continue;
+            };
+            let mut sketch = held.clone();
+            if let Err(e) = sketch.resolve_dimensions(&next.vars, &self.settings) {
+                if held
+                    .clone()
+                    .resolve_dimensions(&self.mech.vars, &self.settings)
+                    .is_err()
+                {
+                    continue;
+                }
+                return Err(CadError::SketchConstraint(format!("{name}: {e}")));
+            }
+            if sketch == *held {
+                continue;
+            }
+            if !matches!(
+                sketch.solve(&self.sketch_settings)?,
+                crate::sketch::solver::Outcome::Solved { .. }
+            ) {
+                return Err(CadError::SketchOverConstrained(format!(
+                    "the sketch {name} cannot be solved with these values"
+                )));
+            }
+            next.put_sketch(sketch);
+            self.follow_sketch(next, &name)?;
+        }
         Ok(())
     }
 
@@ -4083,30 +4140,37 @@ impl Window {
 
     /// Puts a sketch in the project (replacing the one of the same name) and makes it the one
     /// the next extrusion or pocket uses. One entry of the history; the steps that use the sketch
-    /// are built again from it.
-    pub fn keep_sketch(&mut self, sketch: Sketch) {
+    /// are built again from it. False when the project did not take it (the status bar says why).
+    pub fn keep_sketch(&mut self, sketch: Sketch) -> bool {
         if self.read_only_refusal() {
-            return;
+            return false;
+        }
+        // what cannot be read back is not put in the project
+        if let Err(e) = sketch.check_limits(&self.sketch_settings) {
+            self.status = Status::Error(e);
+            return false;
         }
         let name = sketch.name().to_string();
         let mut next = self.mech.clone();
         if next.sketches.len() >= self.sketch_settings.max_sketches && next.sketch(&name).is_none()
         {
             self.status = Status::Error(CadError::ValueOutOfRange("sketches"));
-            return;
+            return false;
         }
         next.put_sketch(sketch);
         if let Err(e) = self.follow_sketch(&mut next, &name) {
             self.finish(Err(e));
-            return;
+            return false;
         }
         let title = fill(Msg::SketchKept.tr(self.lang), &[&name]);
         let done = Status::Done(Msg::SketchKept, vec![name.clone()]);
         let result = self.change(&title, done, next, None);
-        if result.is_ok() {
+        let kept = result.is_ok();
+        if kept {
             self.active_sketch = Some(name);
         }
         self.finish(result);
+        kept
     }
 
     /// Reads a sketch file (`.phoenixsketch`) and puts it in the project: the way in for the
@@ -4215,6 +4279,15 @@ impl Window {
                     report.push('\n');
                     report.push_str(&note);
                 }
+                // a drawing does not take the place of a sketch of the project without a second order to import it
+                let kept = imported.sketch.name().to_string();
+                let asked = Some((path.to_path_buf(), kept.clone()));
+                if self.mech.sketch(&kept).is_some() && self.import_asked != asked {
+                    self.import_asked = asked;
+                    self.status = Status::Problem(Msg::SketchNameTaken, vec![kept]);
+                    return None;
+                }
+                self.import_asked = None;
                 self.keep_sketch(imported.sketch);
                 (!self.status.is_problem()).then_some(report)
             }
@@ -4502,6 +4575,15 @@ impl Window {
             }
             Err(e) => damaged.or(Some(e)),
         };
+        // a file kept with sketches behind its variables is brought up to them, and then has changes to save
+        let mut stale = false;
+        if damaged.is_none() && !opened.read_only {
+            let mut fresh = mech.clone();
+            if self.recalculate_sketches(&mut fresh).is_ok() && fresh != mech {
+                mech = fresh;
+                stale = true;
+            }
+        }
         let built = self.rebuild(&mech).map_err(Status::Error)?;
         // the units of the project win over the ones of the settings; units that cannot be read
         // leave the project open in the units of the settings
@@ -4519,10 +4601,11 @@ impl Window {
         self.path = path.map(Path::to_path_buf);
         self.changed = None;
         self.seen = None;
+        self.server_seen = None;
         if let Some(plain) = path.filter(|p| !eh3dfile::is_eh3d(p)) {
             self.outside.remember(plain);
         }
-        self.dirty = false;
+        self.dirty = stale;
         self.history.clear();
         self.selection = Selection::Body;
         let name = path
@@ -5114,7 +5197,15 @@ impl Window {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                self.status = Status::Done(Msg::Exported, vec![name, bytes.to_string()]);
+                // a file that lacks steps the model refused is never announced as a plain success
+                self.status = if self.info.failed > 0 {
+                    Status::Problem(
+                        Msg::ExportIncomplete,
+                        vec![name, self.info.failed.to_string()],
+                    )
+                } else {
+                    Status::Done(Msg::Exported, vec![name, bytes.to_string()])
+                };
                 true
             }
             Err(e) => {
@@ -5122,6 +5213,17 @@ impl Window {
                 false
             }
         }
+    }
+
+    /// The steps the model refused and left out of the part, by their names.
+    pub fn failed_steps(&self) -> Vec<String> {
+        self.mech
+            .steps
+            .iter()
+            .zip(self.states())
+            .filter(|(_, state)| matches!(state, StepState::Failed(_)))
+            .map(|(step, _)| step_label(step))
+            .collect()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -5729,6 +5831,22 @@ mod tests {
         let i = field(w, key);
         w.type_in(i, text.to_string());
         w.commit(i);
+    }
+
+    #[test]
+    fn a_field_left_as_it_was_shown_keeps_the_exact_value() {
+        let mut w = fresh();
+        set(&mut w, Key::Param(Param::Wall), "3.4 mm");
+        assert!(w.set_project_units(Some(crate::project::ProjectUnits {
+            unit: crate::units::Unit::Inch,
+            decimals: 3,
+        })));
+        let kept = w.mech.clone();
+        let changes = w.undo_names().len();
+        let wall = field(&w, Key::Param(Param::Wall));
+        w.commit(wall);
+        assert_eq!(w.mech, kept);
+        assert_eq!(w.undo_names().len(), changes);
     }
 
     /// A fresh folder for one test, removed at the end of it.
@@ -7014,10 +7132,26 @@ mod tests {
     }
 
     #[test]
+    fn the_prefilled_step_of_a_pattern_stays_in_millimetres_in_a_project_in_inches() {
+        let (mut w, _) = pattern_window();
+        assert!(w.set_project_units(Some(crate::project::ProjectUnits {
+            unit: crate::units::Unit::Inch,
+            decimals: 3,
+        })));
+        let mut draft = w.part_pattern_draft_new();
+        draft.count = "2".into();
+        assert!(w.add_part_pattern(&draft), "{:?}", w.status);
+        assert_eq!(part_of(&w, 1).at[0], mm_len(10));
+    }
+
+    #[test]
     fn a_pattern_of_a_part_adds_a_step_for_each_copy_in_one_entry_of_the_history() {
         let (mut w, mut draft) = pattern_window();
         assert_eq!(draft.kind, "linear");
-        assert_eq!((draft.count.as_str(), draft.step[0].as_str()), ("4", "10"));
+        assert_eq!(
+            (draft.count.as_str(), draft.step[0].as_str()),
+            ("4", "10 mm")
+        );
         draft.step[0] = "100".into();
         draft.count = "3".into();
         let before = w.mech.steps.len();

@@ -3315,6 +3315,7 @@ impl SketchEditor {
 
     /// Says in the status bar that the sketch was kept in the project.
     pub fn mark_kept(&mut self) {
+        self.dirty = false;
         self.status = Status::Done(Msg::SketchKept, vec![self.sketch.name().to_string()]);
     }
 
