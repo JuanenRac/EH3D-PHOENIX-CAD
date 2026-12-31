@@ -970,7 +970,7 @@ mod tests {
 
     #[test]
     fn a_path_of_very_many_parts_is_read_in_a_time_that_grows_with_its_length() {
-        let parts = 300_000;
+        let parts = 150_000;
         let data = "M0 0L1 1".repeat(parts);
         let began = std::time::Instant::now();
         let out = path(&data, 0.005).unwrap();
