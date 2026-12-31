@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The bill of the window says why its list by sets cannot be made instead of leaving it out
+
 - Rounding a corner with a line that has no length is refused instead of adding an arc at the origin
 
 - A history whose result is a solid of triangles (turned by an angle or threaded) is no longer reported as having no result when it is measured or put on a drawing sheet

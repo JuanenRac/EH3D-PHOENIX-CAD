@@ -2657,10 +2657,12 @@ impl Window {
                     text.push_str(&crate::bom::groups_text_in(&b, by, lang));
                 }
                 if options.bom_by_assembly {
-                    if let Ok(sets) = self.bom_assemblies() {
-                        text.push('\n');
-                        text.push_str(&crate::bom::assemblies_text_in(&sets, lang));
-                    }
+                    // a list by sets that cannot be made says why, it is not left out
+                    let sets = self
+                        .bom_assemblies_text()
+                        .unwrap_or_else(|e| error_text(&e, lang));
+                    text.push('\n');
+                    text.push_str(&sets);
                 }
                 text
             }),
