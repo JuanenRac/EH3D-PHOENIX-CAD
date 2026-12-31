@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The sheet can be exported from its panel again:** a file that is there is replaced when the export is ordered a second time.
+
 - **The centre lines of a DXF drawing have their line type:** long and short strokes, as the SVG and PDF drawings already had.
 
 - **A misspelled setting is no longer ignored in silence:** a key that is one or two letters away from a setting of its section is named at start with the setting meant.

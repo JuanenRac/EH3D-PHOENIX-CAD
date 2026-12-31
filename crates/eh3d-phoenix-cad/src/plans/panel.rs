@@ -601,6 +601,8 @@ pub struct PlanState {
     pub drag: Option<DragTarget>,
     /// The sheet as it was before each change, the latest last.
     undo: Vec<Plan>,
+    /// The file the window was told it would replace, waiting for a second order.
+    replace_asked: Option<PathBuf>,
     /// The sheet as it was when the drag began.
     dragged_from: Option<Plan>,
     dag: Option<FeatureDag>,
@@ -637,6 +639,7 @@ impl PlanState {
             note: None,
             drag: None,
             undo: Vec::new(),
+            replace_asked: None,
             dragged_from: None,
             dag: None,
             sketches: Vec::new(),
@@ -1518,6 +1521,19 @@ impl PlanState {
             Tone::Good,
         ));
         Ok(())
+    }
+
+    /// [`PlanState::export_svg`] as the window asks for it: a file that is there is replaced only
+    /// when the same order is given a second time.
+    pub fn export_svg_asking(&mut self, target: &Path, lang: Lang) -> Result<(), CadError> {
+        let again = self.replace_asked.take().is_some_and(|p| p == target);
+        if !again && target.exists() {
+            self.replace_asked = Some(target.to_path_buf());
+            let name = target.display().to_string();
+            self.note = Some(line(fill(Msg::PlReplaceAsk.tr(lang), &[&name]), Tone::Bad));
+            return Ok(());
+        }
+        self.export_svg(target, again, lang)
     }
 
     /// What the panel shows now.

@@ -1580,6 +1580,13 @@ fn panel_save() {
         "PHOENIX-CAD-040"
     );
     again.export_svg(&svg, true, Lang::En).unwrap();
+    // from the window a file that is there is replaced by the same order given again
+    std::fs::write(&svg, "mine").unwrap();
+    again.export_svg_asking(&svg, Lang::En).unwrap();
+    assert_eq!(std::fs::read_to_string(&svg).unwrap(), "mine");
+    assert!(again.note.as_ref().unwrap().text.contains("already exists"));
+    again.export_svg_asking(&svg, Lang::En).unwrap();
+    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
     // the sheet is worked out again when the model changes in the file
     let mut grown = hollow("40 mm");
     grown.set_expression(id(1), None, "70 mm", &cfg()).unwrap();

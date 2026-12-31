@@ -4063,7 +4063,7 @@ impl App {
             Some("svg") => match self.win.path.clone() {
                 Some(path) => self
                     .plans
-                    .export_svg(&path.with_extension("svg"), false, lang),
+                    .export_svg_asking(&path.with_extension("svg"), lang),
                 None => Ok(()),
             },
             _ => Ok(()),
