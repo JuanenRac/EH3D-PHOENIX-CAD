@@ -7154,6 +7154,8 @@ mod tests {
     #[test]
     fn the_prefilled_step_of_a_pattern_stays_in_millimetres_in_a_project_in_inches() {
         let (mut w, _) = pattern_window();
+        // wider than the tube, so that the copy does not share its place
+        w.ui.new_step.pattern_step = mm_len(100);
         assert!(w.set_project_units(Some(crate::project::ProjectUnits {
             unit: crate::units::Unit::Inch,
             decimals: 3,
@@ -7161,7 +7163,7 @@ mod tests {
         let mut draft = w.part_pattern_draft_new();
         draft.count = "2".into();
         assert!(w.add_part_pattern(&draft), "{:?}", w.status);
-        assert_eq!(part_of(&w, 1).at[0], mm_len(10));
+        assert_eq!(part_of(&w, 1).at[0], mm_len(100));
     }
 
     #[test]
