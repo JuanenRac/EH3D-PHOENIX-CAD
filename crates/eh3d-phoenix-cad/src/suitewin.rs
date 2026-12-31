@@ -1342,4 +1342,25 @@ mod drop_tests {
             assert!(!opens_file(Path::new(other)), "{other}");
         }
     }
+
+    #[test]
+    fn texts_read_from_one_project_are_not_written_into_another() {
+        let dir = crate::eh3dfile::tests::Scratch::new("othertexts");
+        let (first, second) = (dir.path("one.eh3d"), dir.path("two.eh3d"));
+        let mut win = Window::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            crate::uiconfig::UiSettings::defaults(),
+        )
+        .unwrap();
+        assert!(win.save_to(&first), "{:?}", win.status);
+        let read_from = current_file(&win);
+        assert!(win.save_to(&second), "{:?}", win.status);
+        let why = write_texts_of(&mut win, read_from.as_deref(), Lang::En, "One", "").unwrap_err();
+        assert_eq!(why, Msg::SuiteTextsOtherFile.tr(Lang::En));
+        assert_eq!(read_texts(&second, Lang::En).unwrap(), Default::default());
+        let read_from = current_file(&win);
+        write_texts_of(&mut win, read_from.as_deref(), Lang::En, "Two", "").unwrap();
+        assert_eq!(read_texts(&second, Lang::En).unwrap().0, "Two");
+    }
 }

@@ -891,4 +891,18 @@ mod password_tests {
         let decrypt = toolbox::command("eh3d-decrypt").unwrap();
         assert!(password_repeated(decrypt, &toolbox::blank(decrypt), ""));
     }
+
+    #[test]
+    fn every_command_that_rewrites_the_file_of_the_suite_asks_first() {
+        for id in [
+            "eh3d-feature",
+            "eh3d-encrypt",
+            "eh3d-decrypt",
+            "eh3d-sign",
+            "eh3d-save",
+        ] {
+            assert!(toolbox::command(id).is_some(), "{id}");
+            assert!(WRITES_SUITE.contains(&id), "{id}");
+        }
+    }
 }
