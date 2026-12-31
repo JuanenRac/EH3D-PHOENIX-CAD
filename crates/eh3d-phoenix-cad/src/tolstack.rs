@@ -107,6 +107,11 @@ pub fn parse_link(text: &str, table: &Table) -> Result<Link, String> {
             (l.upper_dev_nm as f64 / 1.0e6, l.lower_dev_nm as f64 / 1.0e6)
         }
         [one] => {
+            if one.trim().starts_with('-') {
+                return Err(bad(
+                    "one deviation is plus and minus: write it without the sign, or give both",
+                ));
+            }
             let t = number(one)?.abs();
             (t, -t)
         }

@@ -355,12 +355,20 @@ fn um(nm: i64) -> String {
     }
 }
 
+/// Millimetres with three decimals, or as many more (up to six) as the value needs.
 fn mm(nm: i64) -> String {
-    format!(
-        "{}.{:03}",
+    let mut out = format!(
+        "{}.{:06}",
         nm.div_euclid(1_000_000),
-        (nm.rem_euclid(1_000_000)) / 1000
-    )
+        nm.rem_euclid(1_000_000)
+    );
+    for _ in 0..3 {
+        if !out.ends_with('0') {
+            break;
+        }
+        out.pop();
+    }
+    out
 }
 
 /// The limits of one class as a sentence in the language.

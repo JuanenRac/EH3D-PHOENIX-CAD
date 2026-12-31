@@ -172,7 +172,9 @@ fn shapes(placed: &Placed) -> Vec<Shape> {
 /// The layout as a text DXF drawing (R12) in millimetres: one layer per face, the name of the
 /// face being the name of the layer.
 pub fn to_dxf(layout: &Layout) -> String {
-    let mut out = String::from("0\nSECTION\n2\nENTITIES\n");
+    let mut out = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
     for placed in &layout.placed {
         let layer = placed.panel.face.name();
         for shape in shapes(placed) {

@@ -3351,7 +3351,12 @@ pub fn line(
     out.args
         .extend(command.fixed.iter().map(|s| (*s).to_string()));
     for (i, a) in command.args.iter().enumerate() {
-        let value = values.get(i).map_or("", |v| v.trim());
+        let value = values.get(i).map_or("", String::as_str);
+        // the spaces of a password are part of it
+        let value = match a.kind {
+            Kind::ServerPassword | Kind::KeyPassword => value,
+            _ => value.trim(),
+        };
         if value.is_empty() {
             if a.required {
                 return Err(i);

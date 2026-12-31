@@ -152,7 +152,11 @@ fn sections(text: &str) -> Result<Vec<Section>, CadError> {
         let Some(first) = record.first() else {
             continue;
         };
-        if let Some(keyword) = first.strip_prefix('.') {
+        // a number such as `.5` starts with a point too
+        let keyword = first
+            .strip_prefix('.')
+            .filter(|k| k.starts_with(|c: char| c.is_ascii_alphabetic()));
+        if let Some(keyword) = keyword {
             let keyword = keyword.to_ascii_uppercase();
             match open.take() {
                 None => {

@@ -557,6 +557,15 @@ impl Reader<'_> {
                         sweep * PI / 180.0,
                     );
                 }
+                // an arc of a whole number of turns ends where it starts: it is the circle
+                if to != from && (to - from).rem_euclid(360.0) == 0.0 {
+                    let r = self.nm(radius * self.xf.stretch())?;
+                    let ic = self.point_at(centre.0, centre.1)?;
+                    self.count()?;
+                    self.sketch.add_circle(ic, Length::new(r)?)?;
+                    self.circles += 1;
+                    return Ok(());
+                }
                 let a = self.point_at(start.0, start.1)?;
                 let b = self.point_at(end.0, end.1)?;
                 self.arc(centre, a, b)

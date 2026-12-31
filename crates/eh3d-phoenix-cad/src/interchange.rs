@@ -591,8 +591,14 @@ fn nanometres(text: &str, per_unit: f64, what: &str) -> Result<f64, String> {
 /// that is not a group, a vertex or a face. A face that uses a vertex of another solid, an index
 /// that does not exist or a face with fewer than three corners is an error that says its line.
 pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
+    read_obj_within(text, usize::MAX)
+}
+
+/// [`read_obj`], refused when the faces make more than `max_triangles` triangles.
+fn read_obj_within(text: &str, max_triangles: usize) -> Result<Vec<Body>, String> {
     let mut bodies: Vec<Body> = Vec::new();
     let mut total = 0usize;
+    let mut faces = 0usize;
     // the first vertex (counted from 0 over the file) of the solid that is being read
     let mut first = 0usize;
     // the colour of every vertex of the file, and of every triangle of every solid
@@ -667,6 +673,12 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                         .copied()
                         .flatten()
                 };
+                faces = faces.saturating_add(corners.len() - 2);
+                if faces > max_triangles {
+                    return Err(format!(
+                        "the file holds more than {max_triangles} triangles"
+                    ));
+                }
                 for k in 1..corners.len() - 1 {
                     let triangle = [corners[0], corners[k], corners[k + 1]];
                     let one = colour_of(triangle[0])
@@ -871,7 +883,7 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             }
             bodies
         }
-        "obj" => read_obj(&text(bytes)?)?,
+        "obj" => read_obj_within(&text(bytes)?, limits.max_triangles)?,
         "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,
         "step" | "stp" => {
             let (bodies, notes) =

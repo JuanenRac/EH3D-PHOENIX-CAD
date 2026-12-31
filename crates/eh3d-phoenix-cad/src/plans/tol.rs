@@ -137,10 +137,12 @@ pub fn annotate(
     style: TolDisplay,
     decimals: u32,
 ) -> Result<String, String> {
-    let a = apply(tol, size_nm, table)?;
+    // a negative ordinate has the tolerance of its length, and limits on its own side of zero
+    let a = apply(tol, size_nm.saturating_abs(), table)?;
     if style == TolDisplay::Limits {
         // what stands before the number (the sign of a diameter, the R of a radius) stays
         let prefix = &base[..base.find(|c: char| c.is_ascii_digit()).unwrap_or(0)];
+        let prefix = prefix.trim_end_matches('-');
         let pairs = a
             .devs
             .iter()

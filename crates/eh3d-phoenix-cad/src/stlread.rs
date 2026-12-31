@@ -32,6 +32,8 @@ pub enum ReadWarning {
     NonFinite(usize),
     /// The file is binary although its header starts with `solid`.
     BinaryWithSolidHeader,
+    /// A text file stops after a facet without the `endsolid` that closes its solid.
+    MissingEndSolid,
     /// Something of the file is not read (what).
     Ignored(String),
     /// A STEP file has faces on a surface of revolution or of linear extrusion, read as the
@@ -53,6 +55,7 @@ impl ReadWarning {
             ReadWarning::Truncated(..) => "truncated",
             ReadWarning::NonFinite(_) => "non_finite",
             ReadWarning::BinaryWithSolidHeader => "binary_with_solid_header",
+            ReadWarning::MissingEndSolid => "missing_end_solid",
             ReadWarning::Ignored(_) => "ignored",
             ReadWarning::UnverifiedSweptSurface => "unverified_swept_surface",
             ReadWarning::UnverifiedPlacement => "unverified_placement",
@@ -297,6 +300,9 @@ fn read_text(
     }
     if in_facet {
         return Err("the file ends inside a facet".to_owned());
+    }
+    if current.is_some() {
+        warnings.push(ReadWarning::MissingEndSolid);
     }
     solids.retain(|(_, t)| !t.is_empty());
     if solids.is_empty() {
