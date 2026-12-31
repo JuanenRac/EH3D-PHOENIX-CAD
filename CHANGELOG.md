@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Rounding a corner with a line that has no length is refused instead of adding an arc at the origin
+
 - A history whose result is a solid of triangles (turned by an angle or threaded) is no longer reported as having no result when it is measured or put on a drawing sheet
 
 - A part used many times through copies and unions is counted by visiting each feature once, so a bill that doubled a part over and over no longer stops the whole drawing sheet
