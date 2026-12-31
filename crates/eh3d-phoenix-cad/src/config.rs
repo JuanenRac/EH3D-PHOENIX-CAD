@@ -9,7 +9,9 @@
 //! shown, the compensation of a printer, the table of screws) lives in one plain text file with
 //! sections, `key = value` lines and comments. The file that ships with the crate
 //! ([`DEFAULT_CONFIG`]) holds the defaults and documents each key; a user file only needs the keys
-//! it changes. A key that is missing, repeated or not understood is refused with its line number.
+//! it changes. A key that is missing, repeated or has a value that is not understood is refused
+//! with its line number; a key that is not a setting is ignored, and the program warns when it looks
+//! like a misspelling of one.
 //!
 //! The same file holds the limits of the language of expressions (`[expr]`) and the constants that
 //! expressions can use (`[constants]`, and the sizes of the screws and the compensation of the
