@@ -467,6 +467,8 @@ pub struct Info {
     pub fit_from_board: bool,
     /// Which placed parts share volume (`None` when the check could not be made).
     pub interference: Option<Report>,
+    /// Why that check could not be made.
+    pub interference_error: Option<CadError>,
 }
 
 /// The two views.
@@ -872,6 +874,7 @@ impl Window {
                 ),
                 fit_from_board: false,
                 interference: None,
+                interference_error: None,
             },
             settings,
             ui,
@@ -4951,6 +4954,7 @@ impl Window {
         let p = e.params();
         let (ox, oy, oz) = p.outer();
         let (envelope, from_board) = self.envelope();
+        let interference = e.interference();
         Info {
             outer: [ox, oy, oz],
             inner: [p.inner_length, p.inner_width, p.inner_height],
@@ -4966,7 +4970,8 @@ impl Window {
                 .count(),
             fit: check_fit(e, &envelope, self.settings.printer.fit_clearance),
             fit_from_board: from_board,
-            interference: e.interference().ok(),
+            interference_error: interference.as_ref().err().cloned(),
+            interference: interference.ok(),
         }
     }
 
@@ -5051,6 +5056,16 @@ impl Window {
         )
     }
 
+    /// The line that says why the parts could not be checked for shared volume, so that a check
+    /// that was not made is never read as one that found nothing.
+    pub(crate) fn interference_unchecked(&self) -> Option<String> {
+        let error = self.info.interference_error.as_ref()?;
+        Some(fill(
+            Msg::InterferenceUnchecked.tr(self.lang),
+            &[&error_text(error, self.lang)],
+        ))
+    }
+
     /// The text of the check of the assembly, in the language of the window: how many mates there
     /// are and which pairs of parts share volume. It is what the `interference` command prints.
     pub fn assembly_text(&self) -> String {
@@ -5080,6 +5095,7 @@ impl Window {
             return lines;
         }
         let Some(report) = &self.info.interference else {
+            lines.extend(self.interference_unchecked());
             return lines;
         };
         if report.conflicts.is_empty() {
@@ -5846,6 +5862,17 @@ mod tests {
 
     fn mm_len(v: i64) -> Length {
         Length::from_mm(v).unwrap()
+    }
+
+    #[test]
+    fn a_check_of_shared_volume_that_could_not_be_made_is_not_told_as_clear() {
+        let mut w = example();
+        w.info.interference = None;
+        w.info.interference_error = Some(CadError::Mate("a part is out of range".into()));
+        let text = w.assembly_text();
+        assert!(text.contains("could not be checked for shared volume"));
+        assert!(text.contains("a part is out of range"));
+        assert!(!w.assembly_clear());
     }
 
     fn example_path() -> PathBuf {

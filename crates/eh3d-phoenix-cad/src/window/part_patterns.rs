@@ -327,7 +327,8 @@ impl Window {
                     Msg::PartPatConflicts.tr(lang),
                     &[&r.conflicts.len().to_string()],
                 )),
-                _ => lines.push(Msg::PartPatClear.tr(lang).to_string()),
+                Some(_) => lines.push(Msg::PartPatClear.tr(lang).to_string()),
+                None => lines.extend(trial.interference_unchecked()),
             },
         }
         lines.join("\n")

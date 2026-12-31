@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A check that could not be made is not told as clear:** when the parts cannot be checked for shared volume, the report and the previews of a mate and of a pattern of parts say so and why.
+
 - **Geometry that is read or written keeps its shape:** concave faces of OBJ and PLY files are cut inside their outline; `section-broken` refuses an open mesh instead of closing its outline with a line that is not there; a STEP plane that stands far from its face is refused; a left hand thread has the same volume as a right hand one; a line that is its own mirror image is not drawn a second time.
 
 - **Drawings keep their size and their entities:** an SVG page without a width takes its height and keeps the proportions; a mirrored circle stays a circle; DXF faces in mils, yards and decimetres are read and an assumed unit is told; the DXF outlines written use the `POLYLINE` of the declared version and texts that other programs read as orders are written as codes.
