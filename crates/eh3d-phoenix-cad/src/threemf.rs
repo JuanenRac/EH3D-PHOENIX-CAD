@@ -466,6 +466,12 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
     Ok(model)
 }
 
+/// What may still be put together: triangles, and objects and vertices visited.
+struct Budget {
+    triangles: usize,
+    work: usize,
+}
+
 /// The vertices and triangles of an object and of its components, put in the place the
 /// transformation says.
 fn flatten(
@@ -475,8 +481,7 @@ fn flatten(
     depth: usize,
     mesh: &mut Mesh,
     colours: &mut Vec<Option<[u8; 3]>>,
-    budget: &mut usize,
-    work: &mut usize,
+    budget: &mut Budget,
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err(format!(
@@ -494,7 +499,8 @@ fn flatten(
     }
     // components without triangles cost nothing of the budget of triangles: a few lines of them
     // can still be visited more times than any computer can count
-    *work = work
+    budget.work = budget
+        .work
         .checked_sub(object.vertices.len().saturating_add(1))
         .ok_or("the components put together are far more than the model can hold")?;
     let flip = determinant(transform) < 0.0;
@@ -514,7 +520,8 @@ fn flatten(
         }
         mesh.vertices.push(nm);
     }
-    *budget = budget
+    budget.triangles = budget
+        .triangles
         .checked_sub(object.triangles.len())
         .ok_or("the solids put together hold more triangles than the model")?;
     let of_object = object.paint.and_then(|at| model.colour(at));
@@ -538,7 +545,6 @@ fn flatten(
             mesh,
             colours,
             budget,
-            work,
         )?;
     }
     Ok(())
@@ -627,8 +633,10 @@ pub fn read_package(
     } else {
         model.build.clone()
     };
-    let mut budget = max_triangles;
-    let mut work = max_triangles.saturating_mul(4).saturating_add(10_000);
+    let mut budget = Budget {
+        triangles: max_triangles,
+        work: max_triangles.saturating_mul(4).saturating_add(10_000),
+    };
     let mut bodies = Vec::new();
     for (id, transform) in items {
         let mut mesh = Mesh::default();
@@ -641,7 +649,6 @@ pub fn read_package(
             &mut mesh,
             &mut colours,
             &mut budget,
-            &mut work,
         )?;
         let object = model.objects.get(&id);
         let name = object.map(|o| o.name.clone()).unwrap_or_default();
