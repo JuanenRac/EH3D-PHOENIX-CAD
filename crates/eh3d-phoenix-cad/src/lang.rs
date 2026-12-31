@@ -113,7 +113,7 @@ fn of_windows() -> Option<Lang> {
     const NO_WINDOW: u32 = 0x0800_0000;
     let root = std::env::var_os("SystemRoot")?;
     let reg = std::path::Path::new(&root).join("System32").join("reg.exe");
-    WINDOWS_LANGUAGE.iter().find_map(|(key, name)| {
+    WINDOWS_LANGUAGE.iter().find_map(|&(key, name)| {
         let answer = std::process::Command::new(&reg)
             .args(["query", key, "/v", name])
             .creation_flags(NO_WINDOW)
