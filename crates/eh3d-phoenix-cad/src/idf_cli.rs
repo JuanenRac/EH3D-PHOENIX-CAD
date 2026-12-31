@@ -162,6 +162,16 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
         ));
         out.push('\n');
     }
+    if got.library_loops_left + got.library_repeats > 0 {
+        out.push_str(&fill(
+            Msg::IdfLibraryLeft.tr(a.lang),
+            &[
+                &got.library_loops_left.to_string(),
+                &got.library_repeats.to_string(),
+            ],
+        ));
+        out.push('\n');
+    }
     if got.cutouts + got.keepouts > 0 {
         out.push_str(&fill(
             Msg::IdfShapes.tr(a.lang),

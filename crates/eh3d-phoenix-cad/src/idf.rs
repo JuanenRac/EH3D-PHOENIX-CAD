@@ -103,6 +103,10 @@ pub struct IdfImport {
     pub unplaced: usize,
     /// Placed components with no outline in the library, or no height above the board.
     pub without_shape: usize,
+    /// Loops of components of the library after their first one, which are not drawn.
+    pub library_loops_left: usize,
+    /// Components the library lists again: the last one of a name and part number is the one used.
+    pub library_repeats: usize,
 }
 
 fn bad(why: impl Into<String>) -> CadError {
@@ -333,11 +337,22 @@ struct Shape {
     height: f64,
 }
 
+/// The components of a library and what of it is not used.
+#[derive(Default)]
+struct Library {
+    /// The components by geometry name and part number.
+    shapes: BTreeMap<(String, String), Shape>,
+    /// Loops after the first one of a component.
+    loops_left: usize,
+    /// Components listed again.
+    repeats: usize,
+}
+
 /// The components of a library by geometry name and part number.
-fn library(text: &str, sag: f64) -> Result<BTreeMap<(String, String), Shape>, CadError> {
+fn library(text: &str, sag: f64) -> Result<Library, CadError> {
     let all = sections(text)?;
     header(&all, "LIBRARY_FILE")?;
-    let mut out = BTreeMap::new();
+    let mut out = Library::default();
     for section in all
         .iter()
         .filter(|s| s.name == "ELECTRICAL" || s.name == "MECHANICAL")
@@ -353,14 +368,17 @@ fn library(text: &str, sag: f64) -> Result<BTreeMap<(String, String), Shape>, Ca
             .filter(|r| r.first().is_none_or(|t| !t.eq_ignore_ascii_case("PROP")))
             .map(|r| point(r, unit))
             .collect::<Result<Vec<_>, _>>()?;
-        let outline = loops(&points, sag)?.into_iter().next().unwrap_or_default();
-        out.insert(
-            (first[0].clone(), first[1].clone()),
-            Shape {
-                outline,
-                height: number(first, 3)? * unit,
-            },
-        );
+        let mut found = loops(&points, sag)?.into_iter();
+        let outline = found.next().unwrap_or_default();
+        out.loops_left += found.count();
+        let shape = Shape {
+            outline,
+            height: number(first, 3)? * unit,
+        };
+        let key = (first[0].clone(), first[1].clone());
+        if out.shapes.insert(key, shape).is_some() {
+            out.repeats += 1;
+        }
     }
     Ok(out)
 }
@@ -477,7 +495,7 @@ pub fn read(
     )?;
     let components = match library_text {
         Some(text) => library(text, sag)?,
-        None => BTreeMap::new(),
+        None => Library::default(),
     };
 
     let outline = all
@@ -643,7 +661,7 @@ pub fn read(
             let at = (number(place, 0)? * unit, number(place, 1)? * unit);
             let offset = number(place, 2)? * unit;
             let (sin, cos) = (number(place, 3)? * PI / 180.0).sin_cos();
-            let shape = components.get(&(who[0].clone(), who[1].clone()));
+            let shape = components.shapes.get(&(who[0].clone(), who[1].clone()));
             let Some(shape) = shape.filter(|s| !s.outline.is_empty()) else {
                 without_shape += 1;
                 continue;
@@ -713,6 +731,8 @@ pub fn read(
         holes_left_out,
         unplaced,
         without_shape,
+        library_loops_left: components.loops_left,
+        library_repeats: components.repeats,
     })
 }
 
@@ -993,6 +1013,20 @@ mod tests {
             let _ = read(&damaged, Some(LIBRARY), Holes::All, 5_000, &limits());
             let _ = read(&good, Some(&damaged), Holes::All, 5_000, &limits());
         }
+    }
+
+    #[test]
+    fn the_extra_outlines_and_repeats_of_a_library_are_counted() {
+        let part = ".ELECTRICAL\nBOX PN1 MM 2.0\n0 0.0 0.0 0.0\n0 1.0 0.0 0.0\n0 1.0 1.0 0.0\n0 0.0 0.0 0.0\n\
+                    1 0.2 0.2 0.0\n1 0.4 0.2 0.0\n1 0.4 0.4 0.0\n1 0.2 0.2 0.0\n.END_ELECTRICAL\n";
+        let text = format!(
+            ".HEADER\nLIBRARY_FILE 3.0 \"t\" 2000/01/01.00:00:00 1\n.END_HEADER\n{part}{part}"
+        );
+        let got = library(&text, 1000.0).unwrap();
+        assert_eq!(
+            (got.shapes.len(), got.loops_left, got.repeats),
+            (1, 2, 1)
+        );
     }
 
     #[test]

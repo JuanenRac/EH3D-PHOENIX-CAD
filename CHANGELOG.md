@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **`idf-import` says what it does not use of a library:** extra outlines of a component and components listed twice are counted.
+
 - **A check that could not be made is not told as clear:** when the parts cannot be checked for shared volume, the report and the previews of a mate and of a pattern of parts say so and why.
 
 - **Geometry that is read or written keeps its shape:** concave faces of OBJ and PLY files are cut inside their outline; `section-broken` refuses an open mesh instead of closing its outline with a line that is not there; a STEP plane that stands far from its face is refused; a left hand thread has the same volume as a right hand one; a line that is its own mirror image is not drawn a second time.
