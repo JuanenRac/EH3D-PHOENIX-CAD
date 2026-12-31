@@ -53,13 +53,17 @@ impl Window {
         let Some(name) = self.server_name_for(name) else {
             return Msg::CompareNoFile.tr(self.lang).to_string();
         };
-        let bytes = match store.load(&name) {
-            Ok(b) => b,
-            Err(e) => return e.text,
-        };
+        match store.load(&name) {
+            Ok(bytes) => self.compare_with_bytes_text(&bytes),
+            Err(e) => e.text,
+        }
+    }
+
+    /// The changes from the project of these bytes to the open one.
+    pub(super) fn compare_with_bytes_text(&self, bytes: &[u8]) -> String {
         let mut earlier = Window::new(self.lang, self.settings.clone(), self.ui.clone())
             .expect("the settings of an open window are valid");
-        if let Err(status) = earlier.read_project_bytes(&bytes, None) {
+        if let Err(status) = earlier.read_project_bytes(bytes, None) {
             return status.text(self.lang);
         }
         earlier

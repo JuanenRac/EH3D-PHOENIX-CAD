@@ -23,6 +23,8 @@ mod variants;
 mod versions;
 
 pub use follow::LinkRow;
+#[cfg(feature = "gui")]
+pub(crate) use link::{ask_in_background, ServerAsk, ServerTold};
 pub use variants::{StepChoice, VariantCheck, VariantFile, VariantRow, VariantStepRow};
 
 use crate::assembly::{Dim, Edge, Mate, MateKind, Report};

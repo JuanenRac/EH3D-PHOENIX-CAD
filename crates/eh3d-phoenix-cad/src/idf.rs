@@ -1023,10 +1023,7 @@ mod tests {
             ".HEADER\nLIBRARY_FILE 3.0 \"t\" 2000/01/01.00:00:00 1\n.END_HEADER\n{part}{part}"
         );
         let got = library(&text, 1000.0).unwrap();
-        assert_eq!(
-            (got.shapes.len(), got.loops_left, got.repeats),
-            (1, 2, 1)
-        );
+        assert_eq!((got.shapes.len(), got.loops_left, got.repeats), (1, 2, 1));
     }
 
     #[test]

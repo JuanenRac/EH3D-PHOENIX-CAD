@@ -71,6 +71,7 @@ mod modelview;
 #[cfg(test)]
 mod paneltests;
 mod ribbon;
+mod serverwait;
 mod signing;
 mod texts;
 mod themefile;
@@ -218,6 +219,8 @@ struct App {
     panels: PanelState,
     /// The panel of the settings of the server, made the first time the server panel opens.
     link: Option<crate::linkpane::LinkPane>,
+    /// The call to the server that is waited for.
+    server_wait: Option<serverwait::ServerWait>,
     /// What the frame has to do with the panels, asked by the commands of the menus.
     pending_dock: Vec<DockAction>,
     /// The panels that are to be the tab on show of their group.
@@ -384,6 +387,7 @@ impl App {
             ignore_drag: false,
             report_open: false,
             link: None,
+            server_wait: None,
             pending_dock: Vec::new(),
             pending_active: Vec::new(),
             recent_added: Vec::new(),
@@ -2222,12 +2226,26 @@ impl App {
                             if ui.button(Msg::CompareFileDo.tr(lang)).clicked() {
                                 compare_file = true;
                             }
-                            if ui.button(Msg::CompareServerDo.tr(lang)).clicked() {
+                            if ui
+                                .add_enabled(
+                                    self.server_wait.is_none(),
+                                    egui::Button::new(Msg::CompareServerDo.tr(lang)),
+                                )
+                                .clicked()
+                            {
                                 compare_server = true;
                             }
                         });
                     }
                     Panel::Server => {
+                        // one call at a time: nothing is ordered while one is waited for
+                        if self.server_wait.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(Msg::ServerWaiting.tr(lang));
+                            });
+                            ui.disable();
+                        }
                         ui.horizontal(|ui| {
                             ui.label(Msg::FieldServerName.tr(lang));
                             ui.add(
@@ -2427,7 +2445,9 @@ impl App {
                 self.panels.server_name.clone(),
                 self.panels.server_comment.clone(),
             );
-            self.win.server_save_now(&name, &comment);
+            if let Some(ask) = self.win.server_save_ask(&name, &comment) {
+                self.server_start(ask, ctx);
+            }
         }
         if server_open {
             let name = self.panels.server_name.clone();
@@ -2439,16 +2459,25 @@ impl App {
         }
         if compare_server {
             let name = self.panels.server_name.clone();
-            self.panels.compare_text = self.win.compare_with_server_now(&name);
+            match self.win.server_name_for(&name) {
+                Some(name) => self.server_start(crate::window::ServerAsk::Compare { name }, ctx),
+                None => {
+                    self.panels.compare_text = Msg::CompareNoFile.tr(self.win.lang).to_string();
+                }
+            }
         }
         if server_list {
             let query = self.panels.server_query.clone();
-            self.panels.server_list = self.win.server_list_now(&query);
+            let query = query.trim().to_string();
+            self.server_start(crate::window::ServerAsk::List { query }, ctx);
         }
         if server_check || server_report {
             let kind = if server_check { "check" } else { "report" };
             let name = self.panels.server_name.clone();
-            self.panels.server_list = self.win.server_station_now(kind, &name);
+            match self.win.server_station_ask(kind, &name) {
+                Ok(ask) => self.server_start(ask, ctx),
+                Err(text) => self.panels.server_list = text,
+            }
         }
         if title_apply {
             let fields = self.panels.title_fields.clone();
@@ -3441,6 +3470,7 @@ impl App {
     /// What is done at the start of every frame: a file dropped on the window is opened, the keys
     /// of the model or of the sketch are read.
     fn begin_frame(&mut self, ctx: &egui::Context) {
+        self.server_poll(ctx);
         self.drew_view3d = false;
         self.drew_sketch = false;
         // the limits of the attachments follow the settings; a file dropped on their panel is

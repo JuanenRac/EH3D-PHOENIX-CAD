@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The window goes on drawing while the server answers:** saving, opening, listing, comparing and the checks of the station are made on a thread of their own, with a waiting sign; a project that arrives after the work changed is not opened over it.
+
 - **On Windows the program starts in the language of the person:** with no locale variables set, the language of the menus of Windows, or else the region, is asked for.
 
 - **An SVG path of very many commands is read in proportion to its length,** not to its square.
