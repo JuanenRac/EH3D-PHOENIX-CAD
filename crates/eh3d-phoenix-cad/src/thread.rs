@@ -350,4 +350,18 @@ mod tests {
         let hole = rod_mesh.volume_nm3() / 1.0e18 * (4.0 / 6.0);
         assert!(v < 12.0 * 12.0 * 4.0 && v > 12.0 * 12.0 * 4.0 - 2.0 * hole);
     }
+
+    #[test]
+    fn the_two_hands_of_a_thread_hold_the_same_volume() {
+        let hand = |left| {
+            let spec = Spec {
+                length_mm: 5.0,
+                left,
+                ..spec(32)
+            };
+            rod(&spec).unwrap().mesh.volume_nm3() / 1.0e18
+        };
+        let (right, left) = (hand(false), hand(true));
+        assert!((right - left).abs() < 1e-6, "{right} {left}");
+    }
 }

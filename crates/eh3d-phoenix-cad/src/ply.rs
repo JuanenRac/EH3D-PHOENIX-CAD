@@ -652,4 +652,16 @@ end_header
             }
         }
     }
+
+    #[test]
+    fn a_concave_face_of_a_ply_file_is_cut_inside_its_outline() {
+        let text = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n4 0 0\n4 4 0\n2 1 0\n4 0 1 2 3\n";
+        let (body, _) = read(text.as_bytes(), 100).unwrap();
+        assert_eq!(body.mesh.triangles.len(), 2);
+        for t in &body.mesh.triangles {
+            let [a, b, c] = body.mesh.corners(t);
+            let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(twice > 0.0, "a triangle is turned over: {t:?}");
+        }
+    }
 }

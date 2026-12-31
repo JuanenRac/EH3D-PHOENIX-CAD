@@ -1156,4 +1156,32 @@ mod tests {
         assert_eq!(report.shapes, 1);
         assert_eq!(report.skipped.get("hidden"), Some(&2));
     }
+
+    #[test]
+    fn the_height_of_the_page_scales_a_drawing_without_a_width() {
+        let text = dxf("<svg height='100mm' viewBox='0 0 100 100'><line x1='0' y1='0' x2='100' y2='0'/></svg>");
+        assert!(text.contains("11\n100.000000\n"), "{text}");
+        // a page wider than the view box keeps its proportions: the smaller scale is used
+        let text = dxf("<svg width='200mm' height='100mm' viewBox='0 0 100 100'><line x1='0' y1='0' x2='100' y2='0'/></svg>");
+        assert!(text.contains("11\n100.000000\n"), "{text}");
+    }
+
+    #[test]
+    fn a_canvas_inside_the_drawing_and_a_stretched_page_are_told() {
+        let (_, report) = to_dxf(
+            "<svg width='200mm' height='100mm' viewBox='0 0 100 100' preserveAspectRatio='none'><svg x='5'><line x1='0' y1='0' x2='1' y2='0'/></svg></svg>",
+            0.01,
+            100,
+        )
+        .unwrap();
+        assert_eq!(report.skipped.get("svg"), Some(&1));
+        assert_eq!(report.skipped.get("proportion"), Some(&1));
+    }
+
+    #[test]
+    fn a_circle_that_is_mirrored_stays_a_circle() {
+        let text = dxf("<svg><circle transform='scale(-1 1)' cx='5' cy='5' r='3'/></svg>");
+        assert_eq!(count(&text, "CIRCLE"), 1);
+        assert_eq!(count(&text, "LINE"), 0);
+    }
 }

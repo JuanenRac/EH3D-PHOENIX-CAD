@@ -1524,4 +1524,20 @@ mod tests {
             assert!(read.iter().all(|b| b.mesh == a));
         }
     }
+
+    #[test]
+    fn a_concave_face_of_an_obj_file_is_cut_inside_its_outline() {
+        let text = "v 0 0 0\nv 4 0 0\nv 4 4 0\nv 2 1 0\nf 1 2 3 4\n";
+        let bodies = read_obj(text).unwrap();
+        let mesh = &bodies[0].mesh;
+        assert_eq!(mesh.triangles.len(), 2);
+        let mut total = 0.0;
+        for t in &mesh.triangles {
+            let [a, b, c] = mesh.corners(t);
+            let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(twice > 0.0, "a triangle is turned over: {t:?}");
+            total += twice / 2.0;
+        }
+        assert!((total / 1.0e12 - 6.0).abs() < 1e-9, "{total}");
+    }
 }

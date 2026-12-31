@@ -1050,4 +1050,20 @@ mod tests {
         let other = render_titled(&s, &settings, true, &off, "x", Lang::En).unwrap();
         assert_ne!(other, by);
     }
+
+    #[test]
+    fn a_surface_with_a_face_missing_gives_no_invented_outline() {
+        let mut mesh = Mesh {
+            vertices: vec![
+                [0.0, 0.0, 0.0],
+                [10.0e6, 0.0, 0.0],
+                [0.0, 10.0e6, 0.0],
+                [0.0, 0.0, 10.0e6],
+            ],
+            triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+        };
+        assert_eq!(cut_mesh(&mesh, 2, 5.0e6).len(), 1);
+        mesh.triangles.pop();
+        assert!(cut_mesh(&mesh, 2, 5.0e6).is_empty());
+    }
 }

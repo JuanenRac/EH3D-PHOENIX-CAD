@@ -1624,4 +1624,18 @@ mod tests {
         assert!(run("tolerance-stack", &args(&[])).is_err());
         assert!(run("tolerance-stack", &args(&["abc"])).is_err());
     }
+
+    #[test]
+    fn a_broken_section_of_an_open_surface_is_refused() {
+        let dir = folder();
+        let file = dir.join("open.obj");
+        std::fs::write(&file, "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 1 4 3\n")
+            .unwrap();
+        let e = run(
+            "section-broken",
+            &args(&[&s(&file), "--axis", "z", "--planes", "2"]),
+        )
+        .unwrap_err();
+        assert!(e.contains("not closed"), "{e}");
+    }
 }
