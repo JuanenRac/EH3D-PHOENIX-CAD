@@ -928,4 +928,27 @@ mod tests {
         assert!(run("tap-drill", &args(&["6"])).is_err());
         assert!(run("flat-length", &args(&["50", "90"])).is_err());
     }
+
+    #[test]
+    fn a_split_writes_all_its_pieces_or_none_and_names_the_ones_of_an_earlier_run() {
+        let dir = folder();
+        let both = stl(
+            &dir,
+            "both.stl",
+            &[cube(), block([20.0, 0.0, 0.0], [25.0, 5.0, 5.0])],
+        );
+        let out = dir.join("part.stl");
+        fs::create_dir(dir.join("part-2.stl")).unwrap();
+        let words = args(&[&s(&both), &s(&out), "--overwrite"]);
+        assert!(run("mesh-split", &words).is_err());
+        assert!(!dir.join("part-1.stl").exists());
+        fs::remove_dir(dir.join("part-2.stl")).unwrap();
+        fs::write(dir.join("part-3.stl"), b"of an earlier run").unwrap();
+        let (text, ok) = run("mesh-split", &words).unwrap();
+        assert!(ok && text.contains("part-3.stl"), "{text}");
+        assert!(dir.join("part-2.stl").is_file());
+        assert!(!fs::read_dir(&*dir)
+            .unwrap()
+            .any(|e| e.unwrap().file_name().to_string_lossy().contains("partial")));
+    }
 }

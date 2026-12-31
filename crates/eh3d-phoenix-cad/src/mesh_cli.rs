@@ -1181,4 +1181,20 @@ mod tests {
         .is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn a_file_over_the_limit_is_refused_before_it_is_read() {
+        let dir = crate::testfolder::TestFolder::new("toolarge");
+        let file = dir.join("big.stl");
+        std::fs::write(&file, vec![b' '; 4096]).unwrap();
+        let config = dir.join("small.cfg");
+        std::fs::write(&config, "[mesh]\nread_max_kib = 1\nstep_max_kib = 1\n").unwrap();
+        let e = read_input(
+            &file,
+            Some(&config.display().to_string()),
+            crate::lang::Lang::En,
+        )
+        .unwrap_err();
+        assert!(e.contains("more than the 1024 allowed"), "{e}");
+    }
 }

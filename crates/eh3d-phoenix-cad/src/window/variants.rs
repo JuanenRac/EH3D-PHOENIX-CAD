@@ -1097,4 +1097,25 @@ mod tests {
         assert!(w.read_only);
         assert!(w.mech.variants.is_empty());
     }
+
+    #[test]
+    fn a_write_that_fails_leaves_none_of_the_files_of_the_export() {
+        let folder = Folder::new("together");
+        let (first, second) = (folder.0.join("a.stl"), folder.0.join("b.stl"));
+        std::fs::write(&first, b"old").unwrap();
+        let ready = vec![
+            ("one".to_owned(), first.clone(), b"new one".to_vec()),
+            ("two".to_owned(), second.clone(), b"new two".to_vec()),
+        ];
+        let failed = write_together(ready, |path, bytes| {
+            if path.ends_with("b.stl") {
+                return Err(CadError::Export("the disk is full".to_owned()));
+            }
+            std::fs::write(path, bytes).unwrap();
+            Ok(bytes.len())
+        });
+        assert_eq!(failed.unwrap_err().0, "two");
+        assert_eq!(std::fs::read(&first).unwrap(), b"old");
+        assert!(!second.exists());
+    }
 }

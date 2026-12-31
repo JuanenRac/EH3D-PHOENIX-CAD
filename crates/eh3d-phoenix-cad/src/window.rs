@@ -10867,4 +10867,28 @@ mass: "
         assert!(!v.dirty);
         assert_eq!(v.fields[0].text, "100.000 mm");
     }
+
+    #[test]
+    fn a_new_project_and_an_opened_one_start_without_the_readings_of_the_last() {
+        let dir = crate::testfolder::TestFolder::new("readings");
+        let file = dir.join("job.phoenixproj");
+        let mut w = example();
+        assert!(w.save_to(&file), "{:?}", w.status);
+        let measure = |w: &mut Window| {
+            w.set_measure_tool(MeasureTool::Distance);
+            let usb = drawn(w, ViewKind::Plan, [30.0, 0.0, 17.0]);
+            let vent = drawn(w, ViewKind::Plan, [52.0, 64.0, 17.0]);
+            w.measure_click(ViewKind::Plan, pane(), usb);
+            w.measure_click(ViewKind::Plan, pane(), vent);
+            w.measure_click(ViewKind::Plan, pane(), usb);
+            assert_eq!((w.measurements().len(), w.picked()), (1, 1));
+        };
+        measure(&mut w);
+        w.new_project();
+        assert!(w.measurements().is_empty() && w.picked() == 0);
+        let mut w = example();
+        measure(&mut w);
+        assert!(w.open(&file), "{:?}", w.status);
+        assert!(w.measurements().is_empty() && w.picked() == 0);
+    }
 }

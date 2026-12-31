@@ -869,4 +869,36 @@ pub(super) mod tests {
         }
         assert!(read_step_names("ISO-10303-21;\nDATA;\n#1=PRODUCT('a'", &limits()).is_err());
     }
+
+    #[test]
+    fn an_assembly_without_names_is_not_walked_for_ever() {
+        // thirty levels, each placed twice in the one above, and not one name: 2^30 paths
+        let mut levels = Vec::new();
+        let mut child = 1302;
+        for k in 0..30 {
+            let base = 5000 + 10 * k;
+            levels.push(format!("#{base}=PRODUCT('','','',());"));
+            levels.push(format!(
+                "#{}=PRODUCT_DEFINITION_FORMATION('','',#{base});",
+                base + 1
+            ));
+            levels.push(format!(
+                "#{}=PRODUCT_DEFINITION('design','',#{},$);",
+                base + 2,
+                base + 1
+            ));
+            for n in 3..5 {
+                levels.push(format!(
+                    "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{child},$);",
+                    base + n,
+                    base + 2
+                ));
+            }
+            child = base + 2;
+        }
+        let text = file(&[tetra(1000, "plate"), product(1300, "", "", 1100), levels]);
+        let names = read_step_names(&text, &limits()).unwrap();
+        assert!(names[0].occurrences.is_empty());
+        assert_eq!(names[0].label, "plate");
+    }
 }

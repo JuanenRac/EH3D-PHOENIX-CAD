@@ -111,4 +111,18 @@ mod tests {
         assert!(!seen.refuse(&file));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn a_file_that_is_there_and_cannot_be_read_is_not_taken_as_unchanged() {
+        let dir = crate::testfolder::TestFolder::new("unreadable");
+        let file = dir.join("job.phoenixproj");
+        std::fs::write(&file, b"one").unwrap();
+        let mut seen = Seen::default();
+        seen.remember(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert!(!seen.changed(&file));
+        // a folder of that name is there and cannot be read as a file
+        std::fs::create_dir(&file).unwrap();
+        assert!(seen.changed(&file));
+    }
 }

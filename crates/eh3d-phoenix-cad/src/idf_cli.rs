@@ -296,4 +296,23 @@ mod tests {
         .is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn an_import_with_a_folder_that_does_not_exist_writes_nothing() {
+        let dir = crate::testfolder::TestFolder::new("idfnofolder");
+        let at = |n: &str| dir.join(n).display().to_string();
+        fs::write(at("in.json"), BOARD).unwrap();
+        run("idf-export", &args(&[&at("in.json"), &at("b.emn")])).unwrap();
+        assert!(run(
+            "idf-import",
+            &args(&[
+                &at("b.emn"),
+                &at("out.json"),
+                "--project",
+                &at("missing/box.phoenixproj"),
+            ]),
+        )
+        .is_err());
+        assert!(!dir.join("out.json").exists());
+    }
 }
