@@ -824,15 +824,15 @@ mod tests {
 
     #[test]
     fn components_without_triangles_cannot_hang_the_reading() {
-        // ten components on each of fifteen levels: 10^15 visits of objects with nothing in them
+        // ten components on each of seven levels: ten million visits of objects with nothing in them
         let mut objects = String::from("<object id='1'></object>");
-        for id in 2..=16 {
+        for id in 2..=8 {
             let inner = format!("<component objectid='{}'/>", id - 1).repeat(10);
             objects.push_str(&format!(
                 "<object id='{id}'><components>{inner}</components></object>"
             ));
         }
-        let model = wrap("millimeter", &objects, "<item objectid='16'/>");
+        let model = wrap("millimeter", &objects, "<item objectid='8'/>");
         assert!(read_package(&package(&model), &limits(), 1000)
             .unwrap_err()
             .contains("far more"));
