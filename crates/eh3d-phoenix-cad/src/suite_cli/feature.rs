@@ -496,7 +496,7 @@ mod tests {
         let face = listed
             .lines()
             .nth(1)
-            .and_then(|l| l.rsplit(',').next())
+            .and_then(|l| l.rsplit(',').nth(1))
             .unwrap()
             .to_owned();
         assert!(
