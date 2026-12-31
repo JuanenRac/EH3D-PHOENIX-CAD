@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **An SVG path of very many commands is read in proportion to its length,** not to its square.
+
 - **The sheet can be exported from its panel again:** a file that is there is replaced when the export is ordered a second time.
 
 - **The centre lines of a DXF drawing have their line type:** long and short strokes, as the SVG and PDF drawings already had.
