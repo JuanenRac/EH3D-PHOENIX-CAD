@@ -290,30 +290,6 @@ fn password_repeated(command: &Command, values: &[String], again: &str) -> bool 
             .all(|(_, value)| value == again)
 }
 
-#[cfg(test)]
-mod password_tests {
-    use super::*;
-
-    #[test]
-    fn a_new_password_is_typed_twice_before_the_command_runs() {
-        for id in ["eh3d-encrypt", "eh3d-keygen"] {
-            let command = toolbox::command(id).unwrap();
-            assert!(command.args.iter().any(|a| a.kind == Kind::KeyPassword));
-            let mut values = toolbox::blank(command);
-            for (arg, value) in command.args.iter().zip(values.iter_mut()) {
-                if arg.kind == Kind::KeyPassword {
-                    *value = "correct horse staple".to_string();
-                }
-            }
-            assert!(!password_repeated(command, &values, "correct horse stable"));
-            assert!(!password_repeated(command, &values, ""));
-            assert!(password_repeated(command, &values, "correct horse staple"));
-        }
-        let decrypt = toolbox::command("eh3d-decrypt").unwrap();
-        assert!(password_repeated(decrypt, &toolbox::blank(decrypt), ""));
-    }
-}
-
 /// The settings file of the user, used when none was given with `--config`.
 fn user_settings() -> Option<PathBuf> {
     eh3d_dock::recent_store::user_dir(&|name| std::env::var(name).ok())
@@ -871,5 +847,29 @@ fn setting_field(ui: &mut egui::Ui, key: &Key, value: &mut String) -> bool {
         None => ui
             .add(egui::TextEdit::singleline(value).desired_width(180.0))
             .changed(),
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_password_is_typed_twice_before_the_command_runs() {
+        for id in ["eh3d-encrypt", "eh3d-keygen"] {
+            let command = toolbox::command(id).unwrap();
+            assert!(command.args.iter().any(|a| a.kind == Kind::KeyPassword));
+            let mut values = toolbox::blank(command);
+            for (arg, value) in command.args.iter().zip(values.iter_mut()) {
+                if arg.kind == Kind::KeyPassword {
+                    *value = "correct horse staple".to_string();
+                }
+            }
+            assert!(!password_repeated(command, &values, "correct horse stable"));
+            assert!(!password_repeated(command, &values, ""));
+            assert!(password_repeated(command, &values, "correct horse staple"));
+        }
+        let decrypt = toolbox::command("eh3d-decrypt").unwrap();
+        assert!(password_repeated(decrypt, &toolbox::blank(decrypt), ""));
     }
 }
