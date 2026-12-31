@@ -1099,9 +1099,13 @@ impl Drawing {
         put(0, "SECTION");
         put(2, "TABLES");
         let hidden = self.count(Layer::Hidden) > 0;
+        let centred = self.count(Layer::Axes) > 0;
         put(0, "TABLE");
         put(2, "LTYPE");
-        put(70, if hidden { "2" } else { "1" });
+        put(
+            70,
+            &(1 + usize::from(hidden) + usize::from(centred)).to_string(),
+        );
         put(0, "LTYPE");
         put(2, "CONTINUOUS");
         put(70, "0");
@@ -1118,6 +1122,19 @@ impl Drawing {
             put(73, "2");
             put(40, "4.5");
             put(49, "3.0");
+            put(49, "-1.5");
+        }
+        if centred {
+            put(0, "LTYPE");
+            put(2, "CENTER");
+            put(70, "0");
+            put(3, "Centre line");
+            put(72, "65");
+            put(73, "4");
+            put(40, "12.5");
+            put(49, "8.0");
+            put(49, "-1.5");
+            put(49, "1.5");
             put(49, "-1.5");
         }
         put(0, "ENDTAB");
@@ -1153,10 +1170,10 @@ impl Drawing {
             put(62, &layer.dxf_colour().to_string());
             put(
                 6,
-                if layer == Layer::Hidden {
-                    "DASHED"
-                } else {
-                    "CONTINUOUS"
+                match layer {
+                    Layer::Hidden => "DASHED",
+                    Layer::Axes if centred => "CENTER",
+                    _ => "CONTINUOUS",
                 },
             );
         }
@@ -2140,18 +2157,31 @@ mod tests {
     }
 
     #[test]
+    fn the_centre_lines_have_a_line_type_of_long_and_short_strokes_in_the_dxf() {
+        let d = Drawing::of(&model(), View::Top, &settings()).unwrap();
+        let dxf = d.to_dxf();
+        assert!(dxf.contains("0\nLTYPE\n2\nCENTER\n70\n0\n3\nCentre line\n72\n65\n73\n4\n"));
+        assert!(dxf.contains("2\nEJES\n70\n0\n62\n"));
+        let at = dxf.find("2\nEJES\n70\n0\n62\n").unwrap();
+        assert!(dxf[at..].lines().nth(7) == Some("CENTER"), "{dxf}");
+    }
+
+    #[test]
     fn the_hidden_lines_have_their_layer_and_a_dashed_line_type_in_the_files() {
         let e = model();
         let d = Drawing::of(&e, View::Front, &settings()).unwrap();
         let dxf = d.to_dxf();
         // a second line type and a layer that uses it, counted in their tables
-        assert!(dxf.contains("2\nLTYPE\n70\n2\n"));
+        let centred = usize::from(d.count(Layer::Axes) > 0);
+        assert!(dxf.contains(&format!("2\nLTYPE\n70\n{}\n", 2 + centred)));
         assert!(dxf.contains("0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n4.5\n49\n3.0\n49\n-1.5\n"));
         assert!(dxf.contains("2\nOCULTAS\n70\n0\n62\n6\n6\nDASHED\n"));
         assert_eq!(dxf.matches("0\nLINE\n8\nOCULTAS\n").count(), 4);
         // without them the file is what it was: one line type and no such layer
-        let plain = Drawing::of(&e, View::Front, &bare()).unwrap().to_dxf();
-        assert!(plain.contains("2\nLTYPE\n70\n1\n"));
+        let other = Drawing::of(&e, View::Front, &bare()).unwrap();
+        let types = 1 + usize::from(other.count(Layer::Axes) > 0);
+        let plain = other.to_dxf();
+        assert!(plain.contains(&format!("2\nLTYPE\n70\n{types}\n")));
         assert!(!plain.contains("OCULTAS") && !plain.contains("DASHED"));
         // the SVG file has a group of the layer with a dash that the centre lines do not have
         let svg = d.to_svg(&settings());

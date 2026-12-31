@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The centre lines of a DXF drawing have their line type:** long and short strokes, as the SVG and PDF drawings already had.
+
 - **A misspelled setting is no longer ignored in silence:** a key that is one or two letters away from a setting of its section is named at start with the setting meant.
 
 - **The OpenSCAD export says what it leaves out:** when the model has turned or swept bodies, which the script does not draw, the window and the command say how many.
