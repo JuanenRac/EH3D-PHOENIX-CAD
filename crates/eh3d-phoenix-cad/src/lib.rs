@@ -148,6 +148,8 @@ pub mod interchange;
 pub mod iso286;
 pub mod kernel_cli;
 pub mod lang;
+#[cfg(test)]
+mod later_tests;
 #[cfg(feature = "gui")]
 pub mod linkpane;
 pub mod mass;

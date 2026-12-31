@@ -71,6 +71,8 @@ mod names;
 mod place;
 mod spline;
 mod style;
+#[cfg(test)]
+mod unread_tests;
 
 pub use names::{FaceColour, StepNames};
 pub use place::Affine;
