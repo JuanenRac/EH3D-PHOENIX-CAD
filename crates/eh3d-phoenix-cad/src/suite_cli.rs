@@ -209,7 +209,7 @@ fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answ
         .filter(|p| eh3dfile::is_eh3d(p));
     // `eh3d-save A B` writes its second file; the others write the only one they are given
     let file = if command == "eh3d-save" {
-        files.last()
+        files.next_back()
     } else {
         files.next()
     }
