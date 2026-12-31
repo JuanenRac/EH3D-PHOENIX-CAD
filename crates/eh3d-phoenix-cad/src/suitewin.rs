@@ -486,6 +486,21 @@ pub fn write_texts(
     ))
 }
 
+/// [`write_texts`] for a form that was filled from `read_from`: nothing is written when the window
+/// holds another file by now.
+pub fn write_texts_of(
+    win: &mut Window,
+    read_from: Option<&Path>,
+    lang_of_texts: Lang,
+    title: &str,
+    description: &str,
+) -> Result<String, String> {
+    if current_file(win).as_deref() != read_from {
+        return Err(Msg::SuiteTextsOtherFile.tr(win.lang).to_owned());
+    }
+    write_texts(win, lang_of_texts, title, description)
+}
+
 /// The state of a branch in words: current, or out of date with the branches that changed, and
 /// then what is known about its signature and whether it is sealed or encrypted. The words are
 /// those every program of the suite uses, but for the verdict on a signature that was checked.

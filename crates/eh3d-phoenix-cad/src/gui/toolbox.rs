@@ -189,7 +189,7 @@ const SAVED: Words = [
 ];
 
 /// The commands that write the suite file: they ask first.
-const WRITES_SUITE: [&str; 7] = [
+const WRITES_SUITE: [&str; 11] = [
     "eh3d-save",
     "eh3d-new",
     "eh3d-board",
@@ -197,6 +197,10 @@ const WRITES_SUITE: [&str; 7] = [
     "eh3d-publish",
     "eh3d-import",
     "eh3d-meta",
+    "eh3d-feature",
+    "eh3d-encrypt",
+    "eh3d-decrypt",
+    "eh3d-sign",
 ];
 /// The commands that change the project: not while it is open read-only.
 const WRITES_PROJECT: [&str; 11] = [

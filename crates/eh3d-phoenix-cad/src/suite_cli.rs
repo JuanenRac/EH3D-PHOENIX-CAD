@@ -203,11 +203,17 @@ pub fn open_encrypted(
 }
 
 fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answer {
-    let file = args
+    let mut files = args
         .iter()
         .map(Path::new)
-        .find(|p| eh3dfile::is_eh3d(p))
-        .filter(|_| command != "eh3d-sign");
+        .filter(|p| eh3dfile::is_eh3d(p));
+    // `eh3d-save A B` writes its second file; the others write the only one they are given
+    let file = if command == "eh3d-save" {
+        files.last()
+    } else {
+        files.next()
+    }
+    .filter(|_| command != "eh3d-sign");
     let signed = file.map(signing::standing).unwrap_or_default();
     let (mut out, ok) = match command {
         "eh3d-sign" => sign(args, password)?,

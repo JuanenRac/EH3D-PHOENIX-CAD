@@ -3272,6 +3272,15 @@ impl SketchEditor {
             .constraints
             .retain(|id| self.sketch.constraint(*id).is_some());
         self.status = Status::Done(message, vec![name]);
+        // the sketch that comes back may hold values from before a variable changed
+        let restored = self.sketch.clone();
+        if let Err(e) = self
+            .sketch
+            .resolve_dimensions(&self.variables, &self.library)
+        {
+            self.sketch = restored;
+            self.status = Status::Error(e);
+        }
         self.evaluate(false);
     }
 
