@@ -44,7 +44,28 @@ pub fn save_atomic(path: &Path, data: &[u8], backups: u32) -> Result<(), CadErro
         let _ = fs::remove_file(&tmp);
         return Err(io("cannot write the temporary file", &e));
     }
-    if backups > 0 && path.exists() {
+    // a file that only its owner can read stays that way
+    #[cfg(unix)]
+    if let Ok(meta) = fs::metadata(path) {
+        let _ = fs::set_permissions(&tmp, meta.permissions());
+    }
+    // the old content is set aside first and the numbered copies only move once the new file is in place, so a save that fails loses no copy
+    let held = with_suffix(path, ".bak.new");
+    let keep = backups > 0 && path.exists();
+    if keep {
+        if let Err(e) = fs::copy(path, &held) {
+            let _ = fs::remove_file(&held);
+            let _ = fs::remove_file(&tmp);
+            return Err(io("cannot keep the copies", &e));
+        }
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&held);
+        let _ = fs::remove_file(&tmp);
+        return Err(io("cannot put the file in place", &e));
+    }
+    if keep {
+        // the file is saved by now: a copy that cannot be moved stays where it is and the save still counts
         let rotate = || -> std::io::Result<()> {
             for n in (1..backups).rev() {
                 let from = backup_path(path, n);
@@ -52,17 +73,11 @@ pub fn save_atomic(path: &Path, data: &[u8], backups: u32) -> Result<(), CadErro
                     fs::rename(&from, backup_path(path, n + 1))?;
                 }
             }
-            fs::copy(path, backup_path(path, 1)).map(|_| ())
+            fs::rename(&held, backup_path(path, 1))
         };
-        if let Err(e) = rotate() {
-            let _ = fs::remove_file(&tmp);
-            return Err(io("cannot keep the copies", &e));
-        }
+        let _ = rotate();
     }
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        io("cannot put the file in place", &e)
-    })
+    Ok(())
 }
 
 /// Reads a whole file, refusing it before reading when it is larger than `max_bytes`.
@@ -148,6 +163,48 @@ mod tests {
         let err = save_atomic(&missing, b"lost", 1).unwrap_err();
         assert_eq!(err.code(), "PHOENIX-CAD-012");
         assert_eq!(fs::read(&path).unwrap(), b"safe");
+    }
+
+    #[test]
+    fn a_save_that_cannot_happen_leaves_every_older_copy_where_it_was() {
+        let dir = Scratch::new("copies");
+        let path = dir.file("model.cfg");
+        // the target is a folder: it can be neither copied nor replaced
+        fs::create_dir_all(&path).unwrap();
+        fs::write(backup_path(&path, 1), b"older").unwrap();
+        fs::write(backup_path(&path, 2), b"oldest").unwrap();
+        for _ in 0..3 {
+            assert!(save_atomic(&path, b"new", 3).is_err());
+        }
+        assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), b"older");
+        assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), b"oldest");
+        assert!(!backup_path(&path, 3).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_by_another_program_keeps_its_copies_through_failed_saves() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Scratch::new("held");
+        let path = dir.file("model.cfg");
+        for text in ["one", "two", "three"] {
+            save_atomic(&path, text.as_bytes(), 3).unwrap();
+        }
+        // shared for reading only, so the new file cannot take its place
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&path)
+            .unwrap();
+        for _ in 0..3 {
+            assert!(save_atomic(&path, b"four", 3).is_err());
+        }
+        drop(held);
+        assert_eq!(fs::read(&path).unwrap(), b"three");
+        assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), b"two");
+        assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), b"one");
+        assert!(!backup_path(&path, 3).exists());
+        assert!(!with_suffix(&path, ".bak.new").exists());
     }
 
     #[test]
