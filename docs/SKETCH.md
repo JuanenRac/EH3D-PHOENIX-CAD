@@ -222,6 +222,16 @@ The volume is the area of the profile (the polygon of the corners with the circu
 
 The STEP and STL files and the OpenSCAD script hold the extrusions and pockets (`docs/EXPORT.md`). The model for fabrication **refuses** a box that has them (`PHOENIX-CAD-022`) unless the setting `printer.sketch_outlines` is 1 (0 by default): then it takes their outlines as drawn, with no compensation of the printer. The 3D view and the plan draw each outline where it starts and where it ends, joined by a line at each corner (an extrusion in the colour of the posts, a pocket in the one of the holes).
 
+### Draft angle
+
+The sides of an extrusion or a pocket can lean: the **draft angle** of the step, from 0 (straight, the default) to 60 degrees, narrows the shape on the way up from the face or down into it. At a distance `depth` the sides of the outline have moved `depth * tan(angle)` into the material, with mitred corners; the holes of an extrusion and the islands of a pocket grow by as much. In the window it is the field *Draft angle (degrees)* of the step, and from the command line `eh3d-feature ... --taper DEGREES`.
+
+* Arcs and circles of a drafted shape are the straight lines that stand for them (`profile_chord`), so the mesh, the STEP file and the script hold flat sides there.
+* The volume is the one of that solid, worked out from the areas at its two ends and halfway.
+* A sketch on the end of a drafted shape has to lie on the narrower end.
+* A pocket through the face has none, a pocket as deep as the face is refused with one, and an angle that would make a side of an outline vanish, or two outlines cross or touch, is refused (`PHOENIX-CAD-036` or `-037`).
+* A recipe with a draft angle is written as version 9 of the mechanical domain (`taper=` and the angle in nano-degrees at the end of the step).
+
 ### Sketches on the end of another shape
 
 The **end** of an extrusion (its top) and the **floor** of a pocket with a floor are planes where another sketch can be drawn. Its plane is the face of the box with an offset equal to the level of that end (positive outwards: the height of an extrusion; negative: the depth of a pocket), and its coordinates are those of the face, from the origin of its own plane. The end is named `feature:<id>:cap` after the id of its step, so the name does not change when other steps are added, removed or reordered; a pocket through the face and an end that is level with the face of the box have no such name.
@@ -235,13 +245,14 @@ From the command line, `eh3d-feature` does the same on a project of the suite:
 
 ```
 eh3d-feature box.eh3d --sketch-file holes.phoenixsketch --extrude 3 --only e5
+eh3d-feature box.eh3d --sketch holes --extrude 5 --taper 3
 eh3d-feature box.eh3d --pocket through --sketch holes
 eh3d-feature box.eh3d --sketch-file boss.phoenixsketch --on feature:<id>:cap --extrude 2
 eh3d-feature box.eh3d --list
 eh3d-feature box.eh3d --remove 2
 ```
 
-`--sketch-file` puts a sketch in the project (a name it already has is refused), and `--sketch` can be left out when the project has one sketch or one is being put in. The new step goes at the tip of the history. `--list` prints `step,kind,sketch,millimetres,only,state,name,face` (the last one is the name of the end, when it has one), `--on` moves the plane of the sketch of `--sketch-file` to the named end, and `--remove` takes the number of its first column. The box is built before the file is written: a step that would be refused, or a removal that would make a built step fail, leaves the file as it was.
+`--sketch-file` puts a sketch in the project (a name it already has is refused), and `--sketch` can be left out when the project has one sketch or one is being put in. The new step goes at the tip of the history. `--list` prints `step,kind,sketch,millimetres,only,state,name,face,draft` (`face` is the name of the end, when it has one, and `draft` the draft angle in degrees), `--on` moves the plane of the sketch of `--sketch-file` to the named end, and `--remove` takes the number of its first column. The box is built before the file is written: a step that would be refused, or a removal that would make a built step fail, leaves the file as it was.
 
 ## Turning a sketch about an axis
 
@@ -288,7 +299,7 @@ The output is `kind,subject,other,value,code` (and a line `freedom,,,N,` when th
 
 ## What is not here yet
 
-A tangent constraint between two curves of which neither is a circle or an arc, the length of a span as a dimension, tapered or symmetric extrusions, sketches on the side walls of an extrusion or a pocket, on a plane with an offset where no end is, or an offset that follows the height below it, pockets that cross the edge of a face or stop at a post or a hole, and a pocket checked against the holes and posts it meets. The sketch has only been tried on sketches made by its own tests, with values worked out by hand. The drawing code of the window of the sketch has never been opened on a screen: its look, its layout and its behaviour with the mouse are checked by no test.
+A tangent constraint between two curves of which neither is a circle or an arc, the length of a span as a dimension, symmetric extrusions, a draft angle that widens a shape or keeps the true arcs of its sides, sketches on the side walls of an extrusion or a pocket, on a plane with an offset where no end is, or an offset that follows the height below it, pockets that cross the edge of a face or stop at a post or a hole, and a pocket checked against the holes and posts it meets. The sketch has only been tried on sketches made by its own tests, with values worked out by hand. The drawing code of the window of the sketch has never been opened on a screen: its look, its layout and its behaviour with the mouse are checked by no test.
 
 ## Reference dimensions
 

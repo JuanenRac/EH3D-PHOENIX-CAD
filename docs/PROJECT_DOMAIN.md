@@ -82,7 +82,7 @@ A variable holds a length, a plain number or an angle, always as a whole number 
 | `remove-post <id>` | |
 | `set-lid none` | takes the fixing away |
 | `set-lid` | `<fixing> <screw> <hole diameter> <shape> <clearance> <nolip or lip:<thickness>:<depth>>` with the fixing `posts`, `corners:<inset>` or `auto:<inset>` |
-| `extrude <id>` (version 2) | `<sketch> <height>`: the outline of the sketch raised outwards from its face; `only=e1,e9` may follow (version 8) to take only the outlines those elements are part of |
+| `extrude <id>` (version 2) | `<sketch> <height>`: the outline of the sketch raised outwards from its face; `only=e1,e9` may follow (version 8) to take only the outlines those elements are part of; `taper=N` may follow (version 9), the draft angle in nano-degrees, above zero |
 | `pocket <id>` (version 2) | `<sketch> <depth or through>`: the outline of the sketch cut into its face to the depth (a whole number of nanometres) or through the whole thickness; `only=...` may follow as for `extrude` |
 | `remove-feature <id>` (version 2) | takes away the extrusion or the pocket of that id |
 | `add-pattern <id>` (version 3) | `hole <name> <face> <u> <v> <diameter> <shape> <layout>` or `post <name> <board hole id or -> <x> <y> <outer diameter> <height> <insert or self-tapping> <bore diameter> <bore depth> <none or foot:<diameter>:<height>> <layout>`: the hole or the post (the seed, which is also the first position) repeated along a line or round a centre |

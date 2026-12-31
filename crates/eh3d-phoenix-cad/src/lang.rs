@@ -185,6 +185,7 @@ messages! {
     GroupFeatures => ["Extrusions and pockets", "Extrusiones y vaciados", "Extrusionen und Taschen", "Extrusions et poches", "Estrusioni e tasche", "押し出しとポケット", "拉伸与切除", "Extrusões e cavidades"],
     AddExtrude => ["Add extrusion", "Añadir extrusión", "Extrusion hinzufügen", "Ajouter une extrusion", "Aggiungi estrusione", "押し出しを追加", "添加拉伸", "Adicionar extrusão"],
     FieldOutlines => ["Outlines", "Contornos", "Konturen", "Contours", "Contorni", "輪郭", "轮廓", "Contornos"],
+    FieldTaper => ["Draft angle (degrees)", "Ángulo de salida (grados)", "Formschräge (Grad)", "Angle de dépouille (degrés)", "Angolo di sformo (gradi)", "傾斜角 (度)", "斜度角 (度)", "Ângulo de saída (graus)"],
     AllOutlines => ["all", "todos", "alle", "tous", "tutti", "すべて", "全部", "todos"],
     AddPocket => ["Add pocket", "Añadir vaciado", "Tasche hinzufügen", "Ajouter une poche", "Aggiungi tasca", "ポケットを追加", "添加切除", "Adicionar cavidade"],
     NameExtrude => ["Extrusion {0}", "Extrusión {0}", "Extrusion {0}", "Extrusion {0}", "Estrusione {0}", "押し出し {0}", "拉伸 {0}", "Extrusão {0}"],

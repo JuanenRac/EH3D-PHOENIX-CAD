@@ -6,6 +6,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Extrusions and pockets with a draft angle:** the sides of a shape lean inwards from 0 to 60 degrees on the way up from a face or down into it, in the field «Draft angle (degrees)» of the step in the window (in the eight languages) and in `eh3d-feature --taper DEGREES`, whose `--list` has a last column `draft`. Another sketch can be drawn on the narrower end. The volume, the mesh, the STEP file, the OpenSCAD script, the views and the model for fabrication (when `printer.sketch_outlines` is 1) hold the leaning sides; arcs and circles of a drafted shape are written as flat sides. A pocket through the face has no draft angle, and an angle that would make a side of an outline vanish is refused. A recipe with a draft angle is version 9 of the mechanical domain, which older versions open read-only. Tried only by the tests; no CAD program has opened such a file.
+
 - **The radius of the tool compensated in the drawing of a sketch:** in the window (panel «Sketch as a drawing», in the eight languages) and in `sketch-export` with `--tool-diameter LENGTH --tool-side inside|outside`, the DXF or SVG file holds the path of the centre of a round tool, with exact circles and arcs where the path has them. It is off unless both the diameter and the side are given. Every corner the tool leaves rounded, every narrow place it does not fit and every outline that gets no path is warned with its position; a tool that fits nowhere writes nothing. The new setting `drawing.tool_tolerance` (0.02 mm) is how far the result may be from the outline without a warning. The offset is the one of `eh3d-geometry` (EH3D-CORE-LIBS 0.2.5), now a sibling repository the program is built against.
 
 ### Fixed

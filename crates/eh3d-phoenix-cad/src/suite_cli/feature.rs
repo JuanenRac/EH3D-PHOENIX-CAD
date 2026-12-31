@@ -25,7 +25,7 @@ use crate::names::Element;
 use crate::scad::mm_text;
 use crate::sketch::{file as sketch_file, ElementId, SketchPlane};
 use crate::tools_cli::Args;
-use crate::units::parse_length;
+use crate::units::{format_angle, parse_angle, parse_length, Angle};
 use crate::Length;
 
 /// What the step to add does with the outlines of its sketch.
@@ -110,28 +110,36 @@ fn still_builds(
 /// The extrusions and pockets as comma separated values; the words do not change with the
 /// language.
 fn list(mech: &Mechanical, states: &[StepState], box_: &Enclosure) -> String {
-    let mut out = String::from("step,kind,sketch,millimetres,only,state,name,face\n");
+    let mut out = String::from("step,kind,sketch,millimetres,only,state,name,face,draft\n");
     for (index, step) in mech.steps.iter().enumerate() {
-        let (id, kind, sketch, value, only) = match &step.op {
+        let (id, kind, sketch, value, only, taper) = match &step.op {
             Operation::Extrude {
                 id,
                 sketch,
                 height,
                 outlines,
-                ..
-            } => (id, "extrude", sketch, mm_text(height.get()), outlines),
+                taper,
+            } => (
+                id,
+                "extrude",
+                sketch,
+                mm_text(height.get()),
+                outlines,
+                taper,
+            ),
             Operation::Pocket {
                 id,
                 sketch,
                 depth,
                 outlines,
-                ..
+                taper,
             } => (
                 id,
                 "pocket",
                 sketch,
                 depth.map_or_else(|| "through".to_owned(), |d| mm_text(d.get())),
                 outlines,
+                taper,
             ),
             _ => continue,
         };
@@ -147,11 +155,12 @@ fn list(mech: &Mechanical, states: &[StepState], box_: &Enclosure) -> String {
             .cap_plane(id)
             .map_or_else(|_| String::new(), |_| Element::FeatureCap(*id).name());
         out.push_str(&format!(
-            "{},{kind},{},{value},{},{state},{},{face}\n",
+            "{},{kind},{},{value},{},{state},{},{face},{}\n",
             index + 1,
             csv(sketch),
             csv(&only.join(" ")),
-            csv(&step.name)
+            csv(&step.name),
+            format_angle(*taper)
         ));
     }
     out
@@ -166,6 +175,7 @@ pub(super) fn feature(args: &[String]) -> Answer {
             "--extrude",
             "--pocket",
             "--only",
+            "--taper",
             "--name",
             "--remove",
             "--on",
@@ -180,8 +190,12 @@ pub(super) fn feature(args: &[String]) -> Answer {
     if remove.is_some() && (wanted.is_some() || imported.is_some()) {
         return Err("--remove is not combined with another change".to_owned());
     }
-    if wanted.is_none() && (a.value("--only").is_some() || a.value("--name").is_some()) {
-        return Err("--only and --name go with --extrude or --pocket".to_owned());
+    if wanted.is_none()
+        && (a.value("--only").is_some()
+            || a.value("--name").is_some()
+            || a.value("--taper").is_some())
+    {
+        return Err("--only, --taper and --name go with --extrude or --pocket".to_owned());
     }
     let on = a.value("--on");
     if on.is_some() && imported.is_none() {
@@ -246,6 +260,10 @@ pub(super) fn feature(args: &[String]) -> Answer {
             .map(outlines)
             .transpose()?
             .unwrap_or_default();
+        let taper = a
+            .value("--taper")
+            .map_or(Ok(Angle::ZERO), parse_angle)
+            .map_err(say(a.lang))?;
         let id = fresh_id(&mech, &s, &a)?;
         let (op, message) = match wanted {
             Wanted::Extrude(height) => (
@@ -254,6 +272,7 @@ pub(super) fn feature(args: &[String]) -> Answer {
                     sketch,
                     height,
                     outlines: only,
+                    taper,
                 },
                 Msg::NameExtrude,
             ),
@@ -263,6 +282,7 @@ pub(super) fn feature(args: &[String]) -> Answer {
                     sketch,
                     depth,
                     outlines: only,
+                    taper,
                 },
                 Msg::NamePocket,
             ),
@@ -476,7 +496,7 @@ mod tests {
         let face = listed
             .lines()
             .nth(1)
-            .and_then(|l| l.rsplit(',').next())
+            .and_then(|l| l.rsplit(',').nth(1))
             .unwrap()
             .to_owned();
         assert!(
