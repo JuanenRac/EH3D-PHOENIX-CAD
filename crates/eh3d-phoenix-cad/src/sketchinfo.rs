@@ -185,6 +185,13 @@ pub fn text_in(info: &Info, lang: Lang) -> String {
         ],
     );
     out.push('\n');
+    if info.ellipses + info.splines > 0 {
+        out.push_str(&fill(
+            Msg::SketchInfoCurves.tr(lang),
+            &[&info.ellipses.to_string(), &info.splines.to_string()],
+        ));
+        out.push('\n');
+    }
     out.push_str(&fill(
         Msg::SketchInfoConstraints.tr(lang),
         &[

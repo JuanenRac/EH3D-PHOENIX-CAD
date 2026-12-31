@@ -1165,6 +1165,11 @@ impl Sketch {
         }
         let mut image: BTreeMap<ElementId, ElementId> = BTreeMap::new();
         let mut moved: Vec<(ElementId, ElementId)> = Vec::new();
+        // where the points of the items are: an image that falls on one of them is that point
+        let places: Vec<(ElementId, (Length, Length))> = needed
+            .iter()
+            .filter_map(|id| self.point(*id).ok().map(|place| (*id, place)))
+            .collect();
         for id in needed {
             let here = self.point(id)?;
             let (x, y) = reflect(at(self, id)?);
@@ -1174,6 +1179,8 @@ impl Sketch {
             );
             if there == here {
                 image.insert(id, id);
+            } else if let Some((other, _)) = places.iter().find(|(_, place)| *place == there) {
+                image.insert(id, *other);
             } else {
                 let new = self.add_point(there.0, there.1)?;
                 image.insert(id, new);
@@ -1186,7 +1193,10 @@ impl Sketch {
                 continue;
             };
             let new = match entry.element {
-                Element::Point { .. } => (image[id] != *id).then_some(image[id]),
+                Element::Point { .. } => {
+                    let there = image[id];
+                    (!places.iter().any(|(point, _)| *point == there)).then_some(there)
+                }
                 Element::Line { a, b } => {
                     let (ia, ib) = (image[&a], image[&b]);
                     if (ia, ib) == (a, b) || (ia, ib) == (b, a) {
@@ -1207,7 +1217,12 @@ impl Sketch {
                     }
                 }
                 Element::Arc { center, start, end } => {
-                    Some(self.add_arc(image[&center], image[&end], image[&start])?)
+                    let (ic, from, to) = (image[&center], image[&end], image[&start]);
+                    if (ic, from, to) == (center, start, end) {
+                        None
+                    } else {
+                        Some(self.add_arc(ic, from, to)?)
+                    }
                 }
                 Element::Ellipse {
                     center,
@@ -1227,7 +1242,9 @@ impl Sketch {
                 }
                 Element::Spline { controls } => {
                     let moved = controls.map(|c| image[&c]);
-                    if moved == controls {
+                    let mut reversed = controls;
+                    reversed.reverse();
+                    if moved == controls || moved == reversed {
                         None
                     } else {
                         Some(self.add_spline(moved)?)

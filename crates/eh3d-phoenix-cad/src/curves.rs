@@ -186,16 +186,16 @@ pub fn polyline_dxf(points: &[Pt], closed: bool) -> String {
     let mut out = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
     );
-    let _ = write!(
-        out,
-        "0\nLWPOLYLINE\n8\n0\n90\n{}\n70\n{}\n",
-        points.len(),
-        u8::from(closed)
-    );
+    let _ = write!(out, "0\nPOLYLINE\n8\n0\n66\n1\n70\n{}\n", u8::from(closed));
     for p in points {
-        let _ = write!(out, "10\n{}\n20\n{}\n", number(p.0), number(p.1));
+        let _ = write!(
+            out,
+            "0\nVERTEX\n8\n0\n10\n{}\n20\n{}\n",
+            number(p.0),
+            number(p.1)
+        );
     }
-    out.push_str("0\nENDSEC\n0\nEOF\n");
+    out.push_str("0\nSEQEND\n8\n0\n0\nENDSEC\n0\nEOF\n");
     out
 }
 

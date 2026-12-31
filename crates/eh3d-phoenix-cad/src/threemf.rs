@@ -326,6 +326,16 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                 match name.as_str() {
                     "model" => {
                         saw_model = true;
+                        // what the model says it cannot be read without
+                        let required = attr(&attributes, "requiredextensions").unwrap_or("");
+                        for prefix in required.split_whitespace() {
+                            let uri = attr(&attributes, prefix).unwrap_or("");
+                            if !uri.contains("/material/") && !uri.contains("/production/") {
+                                return Err(format!(
+                                    "the model requires an extension that is not read: {prefix} {uri}"
+                                ));
+                            }
+                        }
                         let unit = attr(&attributes, "unit").unwrap_or("millimeter");
                         model.scale = unit_nanometres(unit)
                             .ok_or_else(|| format!("the unit {unit} is not known"))?;

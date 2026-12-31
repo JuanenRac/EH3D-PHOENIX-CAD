@@ -386,11 +386,11 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         (only.is_empty() || only.iter().any(|l| l == name)) && !hide.iter().any(|l| l == name)
     });
     let mut out = String::new();
+    for i in &eval.issues {
+        out.push_str(&issue_text(i, a.lang));
+        out.push('\n');
+    }
     if !eval.is_clean() && !a.has("--force") {
-        for i in &eval.issues {
-            out.push_str(&issue_text(i, a.lang));
-            out.push('\n');
-        }
         out.push_str(&fill(
             Msg::PlProblems.tr(a.lang),
             &[&eval.issues.len().to_string()],

@@ -237,9 +237,11 @@ pub fn layout(
 /// a question mark.
 pub fn dxf_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // `%%` and the backslash start orders for other programs
+    let percent = text.contains("%%");
     for ch in text.chars() {
         let code = u32::from(ch);
-        if (0x20..0x7f).contains(&code) {
+        if (0x20..0x7f).contains(&code) && ch != '\\' && !(percent && ch == '%') {
             out.push(ch);
         } else if code <= 0xffff && !ch.is_control() {
             out.push_str(&format!("\\U+{code:04X}"));

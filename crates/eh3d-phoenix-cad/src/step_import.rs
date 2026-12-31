@@ -1100,7 +1100,7 @@ fn add_face(
         Some(n) => {
             let n = if sense { n } else { [-n[0], -n[1], -n[2]] };
             // the plane and the corners must agree on the direction of the face
-            if n[0] * unit[0] + n[1] * unit[1] + n[2] * unit[2] == 0.0 {
+            if (n[0] * unit[0] + n[1] * unit[1] + n[2] * unit[2]).abs() < 0.99 {
                 return Err(format!(
                     "#{id}: the plane of the face is not the plane of its corners"
                 ));
