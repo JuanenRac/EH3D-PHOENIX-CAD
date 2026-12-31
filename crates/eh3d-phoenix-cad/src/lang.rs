@@ -83,8 +83,8 @@ impl Lang {
         Lang::ALL.into_iter().find(|l| l.code() == two)
     }
 
-    /// The language of the person from the variables of the system; English when it is none of
-    /// the eight.
+    /// The language of the person from the variables of the system, or what Windows says when
+    /// they are not set; English when it is none of the eight.
     pub fn from_env() -> Lang {
         for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
             if let Ok(v) = std::env::var(var) {
@@ -93,8 +93,54 @@ impl Lang {
                 }
             }
         }
-        Lang::En
+        of_windows().unwrap_or(Lang::En)
     }
+}
+
+/// Where Windows keeps the language of the person: the languages of its menus first, then the
+/// formats of the region.
+#[cfg(windows)]
+const WINDOWS_LANGUAGE: [(&str, &str); 2] = [
+    (r"HKCU\Control Panel\Desktop", "PreferredUILanguages"),
+    (r"HKCU\Control Panel\International", "LocaleName"),
+];
+
+/// Windows sets none of the variables: it is asked with its own `reg.exe`, with no window.
+#[cfg(windows)]
+fn of_windows() -> Option<Lang> {
+    use std::os::windows::process::CommandExt;
+    /// `CREATE_NO_WINDOW`.
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let root = std::env::var_os("SystemRoot")?;
+    let reg = std::path::Path::new(&root).join("System32").join("reg.exe");
+    WINDOWS_LANGUAGE.iter().find_map(|(key, name)| {
+        let answer = std::process::Command::new(&reg)
+            .args(["query", key, "/v", name])
+            .creation_flags(NO_WINDOW)
+            .output()
+            .ok()?;
+        from_registry(&String::from_utf8_lossy(&answer.stdout), name)
+    })
+}
+
+/// Only Windows needs to be asked.
+#[cfg(not(windows))]
+fn of_windows() -> Option<Lang> {
+    None
+}
+
+/// The language in the answer of `reg query` for a value: `name  REG_SZ  es-ES`, or several codes
+/// apart by `\0`, of which the first is the preferred one.
+#[cfg(any(windows, test))]
+fn from_registry(answer: &str, name: &str) -> Option<Lang> {
+    answer.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        if words.next()? != name {
+            return None;
+        }
+        let _kind = words.next()?;
+        Lang::from_code(words.next()?)
+    })
 }
 
 /// Puts the values in the places `{0}`, `{1}`... of a text.
@@ -1301,6 +1347,17 @@ impl Msg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_that_windows_says_is_read_from_its_answer() {
+        let one = "\r\nHKEY_CURRENT_USER\\Control Panel\\International\r\n    LocaleName    REG_SZ    pt-PT\r\n\r\n";
+        assert_eq!(from_registry(one, "LocaleName"), Some(Lang::Pt));
+        let many = "    PreferredUILanguages    REG_MULTI_SZ    de-DE\\0en-US\r\n";
+        assert_eq!(from_registry(many, "PreferredUILanguages"), Some(Lang::De));
+        assert_eq!(from_registry(many, "LocaleName"), None);
+        assert_eq!(from_registry("    LocaleName    REG_SZ    nl-NL", "LocaleName"), None);
+        assert_eq!(from_registry("", "LocaleName"), None);
+    }
 
     #[test]
     fn every_sentence_has_a_text_in_each_of_the_eight_languages() {

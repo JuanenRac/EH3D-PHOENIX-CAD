@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **On Windows the program starts in the language of the person:** with no locale variables set, the language of the menus of Windows, or else the region, is asked for.
+
 - **An SVG path of very many commands is read in proportion to its length,** not to its square.
 
 - **The sheet can be exported from its panel again:** a file that is there is replaced when the export is ordered a second time.
