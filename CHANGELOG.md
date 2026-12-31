@@ -4,6 +4,11 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- **The saved token belongs to one server (changes behaviour):** the token of `[server]` kept in the keychain of the system is kept under the address of the server, so a settings file with another `server_address` does not get it. **A token kept by an earlier version is not used:** write `server_token` in the settings file once more. A token saved with no server address, or with one that names no server, is removed when a server is typed in the panel of the server.
+- **Shared server client:** one try has one time limit and an answer cut short is an error.
+
 ### Added
 
 - **Extrusions and pockets with a draft angle:** the sides of a shape lean inwards from 0 to 60 degrees on the way up from a face or down into it, in the field «Draft angle (degrees)» of the step in the window (in the eight languages) and in `eh3d-feature --taper DEGREES`, whose `--list` has a last column `draft`. Another sketch can be drawn on the narrower end. The volume, the mesh, the STEP file, the OpenSCAD script, the views and the model for fabrication (when `printer.sketch_outlines` is 1) hold the leaning sides; arcs and circles of a drafted shape are written as flat sides. A pocket through the face has no draft angle, and an angle that would make a side of an outline vanish is refused. A recipe with a draft angle is version 9 of the mechanical domain, which older versions open read-only. Tried only by the tests; no CAD program has opened such a file.
