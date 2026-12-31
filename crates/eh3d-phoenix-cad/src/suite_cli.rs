@@ -203,10 +203,7 @@ pub fn open_encrypted(
 }
 
 fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answer {
-    let mut files = args
-        .iter()
-        .map(Path::new)
-        .filter(|p| eh3dfile::is_eh3d(p));
+    let mut files = args.iter().map(Path::new).filter(|p| eh3dfile::is_eh3d(p));
     // `eh3d-save A B` writes its second file; the others write the only one they are given
     let file = if command == "eh3d-save" {
         files.next_back()
