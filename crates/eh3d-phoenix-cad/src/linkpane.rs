@@ -22,22 +22,25 @@ use eh3d_view::server_panel::{Action, ServerPanel};
 use crate::lang::Lang;
 use crate::server::APP;
 
-/// The token of a login, kept in memory only.
+/// The token of a login and the server that gave it, kept in memory only.
 #[derive(Clone, Default)]
-struct LoginStore(Arc<Mutex<Option<sc::Secret>>>);
+struct LoginStore(Arc<Mutex<Option<(String, sc::Secret)>>>);
 
 impl sc::TokenStore for LoginStore {
-    fn load(&self) -> Option<sc::Secret> {
-        self.0.lock().ok().and_then(|g| g.clone())
+    fn load(&self, server: &str) -> Option<sc::Secret> {
+        let kept = self.0.lock().ok()?;
+        kept.as_ref()
+            .filter(|(of, _)| of == server)
+            .map(|(_, token)| token.clone())
     }
 
-    fn save(&self, token: &sc::Secret) -> Result<(), String> {
+    fn save(&self, server: &str, token: &sc::Secret) -> Result<(), String> {
         let mut g = self.0.lock().map_err(|_| "the login store is broken")?;
-        *g = Some(token.clone());
+        *g = Some((server.to_string(), token.clone()));
         Ok(())
     }
 
-    fn clear(&self) {
+    fn clear(&self, _server: &str) {
         if let Ok(mut g) = self.0.lock() {
             *g = None;
         }
@@ -76,7 +79,7 @@ impl LinkPane {
             Some(applied) => {
                 // a login belongs to the server that gave it: another address starts with none
                 if applied.server_address != link.server_address {
-                    sc::TokenStore::clear(&self.store);
+                    sc::TokenStore::clear(&self.store, &link.server_address);
                 }
                 *link = applied;
                 self.conn =
@@ -111,11 +114,13 @@ mod tests {
             ..sc::Settings::default()
         };
         let mut pane = LinkPane::new(&link);
-        sc::TokenStore::save(&pane.store, &sc::Secret::new("of the first server")).unwrap();
+        let first = sc::server_origin(&link.server_address).unwrap();
+        sc::TokenStore::save(&pane.store, &first, &sc::Secret::new("of the first server")).unwrap();
         assert!(pane.handle(Action::Apply, &mut link));
-        assert!(sc::TokenStore::load(&pane.store).is_some());
+        assert!(sc::TokenStore::load(&pane.store, &first).is_some());
+        assert!(sc::TokenStore::load(&pane.store, "http://127.0.0.1:2").is_none());
         pane.panel.form.address = "127.0.0.1:2".to_owned();
         assert!(pane.handle(Action::Apply, &mut link));
-        assert!(sc::TokenStore::load(&pane.store).is_none());
+        assert!(sc::TokenStore::load(&pane.store, &first).is_none());
     }
 }

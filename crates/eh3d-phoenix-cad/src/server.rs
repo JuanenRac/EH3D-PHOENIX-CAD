@@ -93,6 +93,7 @@ pub fn text_for_file(link: &sc::Settings, text: &str, vault: Option<&dyn sc::Vau
     match sc::store_token(
         vault,
         APP,
+        &link.server_address,
         link.server_token.expose(),
         link.server_token_keychain,
     ) {
@@ -765,6 +766,28 @@ server_tls_pinning = off
     }
 
     #[test]
+    fn the_token_kept_for_one_server_is_not_given_to_another() {
+        use crate::config::Settings;
+        let dir = std::env::temp_dir().join(format!("phoenix-cad-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.cfg");
+        let first = "[server]\nserver_address = 10.20.30.40:18200\nserver_token = tok-first\n";
+        std::fs::write(&file, first).unwrap();
+        let vault = sc::MemoryVault::default();
+        let mut s = Settings::with_user_config(first).unwrap();
+        resolve_token(&mut s.server, &file, Some(&vault));
+        let second = "[server]\nserver_address = 10.20.30.41:18200\n";
+        let mut other = Settings::with_user_config(second).unwrap();
+        resolve_token(&mut other.server, &file, Some(&vault));
+        assert!(other.server.server_token.is_empty());
+        let back = "[server]\nserver_address = 10.20.30.40:18200\n";
+        let mut again = Settings::with_user_config(back).unwrap();
+        resolve_token(&mut again.server, &file, Some(&vault));
+        assert_eq!(again.server.server_token.expose(), "tok-first");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_token_moves_from_the_settings_file_to_the_keychain_by_the_one_switch_of_the_client() {
         use crate::config::Settings;
         let dir = std::env::temp_dir().join(format!("phoenix-cad-keychain-{}", std::process::id()));
@@ -784,7 +807,7 @@ server_tls_pinning = off
         resolve_token(&mut again.server, &file, Some(&vault));
         assert_eq!(again.server.server_token.expose(), "tok-in-file");
         // the editor of the settings keeps a new token in the keychain, not in the text it writes
-        let typed = "[server]\nserver_token = tok-new\n";
+        let typed = "[server]\nserver_address = 10.20.30.40:18200\nserver_token = tok-new\n";
         let new = Settings::with_user_config(typed).unwrap();
         let out = text_for_file(&new.server, typed, Some(&vault));
         assert!(!out.contains("tok-new"), "{out}");
