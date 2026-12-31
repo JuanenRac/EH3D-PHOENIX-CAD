@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A save on the server says what it saved:** `project.json` is made before anything is written, and when only its write fails the message says that the project itself was saved.
+
 - **A half section that fails leaves the sheet as it was,** two stacks of tolerances cannot share an identity, and `drawing-export --view` refuses a name that two views have.
 
 - **`idf-import` says what it does not use of a library:** extra outlines of a component and components listed twice are counted.

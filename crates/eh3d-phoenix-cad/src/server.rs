@@ -506,13 +506,18 @@ impl Store {
             return Err(self.own(Msg::ServerBadName, &[name]));
         }
         let text = self.project_text(name, bytes)?;
-        let written = self.write_in_project(name, PROJECT_FILE, text, comment)?;
-        // the project as the station of the server reads it, next to the file of the program
+        // the project as the station of the server reads it is made before anything is written
         let doc = Document::from_bytes(bytes, self.max_bytes)
             .map_err(|e| self.own(Msg::ServerBadFile, &[name, &e.to_string()]))?;
         let contract = servercad::project_json_with(&doc, name, &self.contract)
             .map_err(|e| self.own(Msg::ServerBadFile, &[name, &e.to_string()]))?;
-        self.write_in_project(name, CONTRACT_FILE, &contract, comment)?;
+        let written = self.write_in_project(name, PROJECT_FILE, text, comment)?;
+        // the two files are two writes: when the second one fails, what was saved is said
+        self.write_in_project(name, CONTRACT_FILE, &contract, comment)
+            .map_err(|e| ServerError {
+                text: fill(Msg::ServerHalfSaved.tr(self.lang), &[name, &e.text]),
+                needs_login: e.needs_login,
+            })?;
         Ok(written)
     }
 
@@ -675,6 +680,34 @@ mod tests {
     fn store_over(mem: &MemoryStore, lang: Lang) -> Store {
         let client = sc::Client::new(link_to("memory:1"), Box::new(mem.clone()));
         Store::over(client, lang, 1 << 20)
+    }
+
+    /// A store that takes everything but the project of the station.
+    struct NoContract(MemoryStore);
+
+    impl sc::Transport for NoContract {
+        fn send(&self, request: &sc::Request) -> Result<Reply, sc::TransportError> {
+            self.send_full(request).map(sc::FullReply::into_reply)
+        }
+
+        fn send_full(&self, request: &sc::Request) -> Result<sc::FullReply, sc::TransportError> {
+            let writes = request.method != "GET";
+            if writes && request.path.contains(CONTRACT_FILE) {
+                return Err(sc::TransportError::Timeout);
+            }
+            self.0.send_full(request)
+        }
+    }
+
+    #[test]
+    fn a_save_that_stops_half_way_says_what_was_saved() {
+        let mem = MemoryStore::new(TOKEN);
+        let client = sc::Client::new(link_to("memory:1"), Box::new(NoContract(mem.clone())));
+        let mut store = Store::over(client, Lang::En, 1 << 20);
+        let e = store.save("half", &project_bytes(1), "first").unwrap_err();
+        assert!(e.text.contains("the project was saved"), "{}", e.text);
+        assert_eq!(mem.versions("half", PROJECT_FILE), 1);
+        assert_eq!(mem.versions("half", CONTRACT_FILE), 0);
     }
 
     #[test]
