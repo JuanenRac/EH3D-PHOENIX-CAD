@@ -5257,10 +5257,19 @@ impl Window {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 // a file that lacks steps the model refused is never announced as a plain success
+                let undrawn = match format {
+                    Format::Script => self.built.enclosure.bodies_not_in_script(),
+                    _ => (0, 0),
+                };
                 self.status = if self.info.failed > 0 {
                     Status::Problem(
                         Msg::ExportIncomplete,
                         vec![name, self.info.failed.to_string()],
+                    )
+                } else if undrawn != (0, 0) {
+                    Status::Problem(
+                        Msg::ExportScriptOmits,
+                        vec![name, undrawn.0.to_string(), undrawn.1.to_string()],
                     )
                 } else {
                     Status::Done(Msg::Exported, vec![name, bytes.to_string()])

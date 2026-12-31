@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The OpenSCAD export says what it leaves out:** when the model has turned or swept bodies, which the script does not draw, the window and the command say how many.
+
 - **A save on the server says what it saved:** `project.json` is made before anything is written, and when only its write fails the message says that the project itself was saved.
 
 - **A half section that fails leaves the sheet as it was,** two stacks of tolerances cannot share an identity, and `drawing-export --view` refuses a name that two views have.

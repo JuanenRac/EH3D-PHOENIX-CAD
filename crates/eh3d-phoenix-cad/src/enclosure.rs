@@ -815,6 +815,12 @@ impl Enclosure {
         &self.swept
     }
 
+    /// How many turned and how many swept bodies the OpenSCAD script leaves out: it draws
+    /// neither of the two.
+    pub fn bodies_not_in_script(&self) -> (usize, usize) {
+        (self.turned.len(), self.swept.len())
+    }
+
     /// The parts placed in the model by id (ordered by id). They are separate bodies: they are not
     /// part of the volume of the box.
     pub fn parts(&self) -> &BTreeMap<Id, PartInstance> {
@@ -3184,6 +3190,14 @@ mod feature_tests {
         let f = printer.for_fabrication(&e).unwrap();
         assert_eq!(f.mates(), e.mates());
         assert_eq!(f.placed_parts(), e.placed_parts());
+    }
+
+    #[test]
+    fn the_bodies_the_script_leaves_out_are_counted() {
+        let mut e = with_plate();
+        assert_eq!(e.bodies_not_in_script(), (0, 0));
+        e.apply(turned_op(7, "ring", "plate")).unwrap();
+        assert_eq!(e.bodies_not_in_script(), (1, 0));
     }
 
     fn turned_op(n: u64, name: &str, sketch: &str) -> Operation {
