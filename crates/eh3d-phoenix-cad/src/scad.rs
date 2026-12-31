@@ -91,7 +91,7 @@ fn edge_cutters_text(group: &str, t: Treatment, edges: &[Edge]) -> String {
         return out;
     }
     for edge in edges {
-        let _ = writeln!(out, "  // {group} edge, {}", note(&edge.label));
+        let _ = writeln!(out, "  // {group} edge, {}", note(edge.label));
         let _ = writeln!(
             out,
             "  {} translate([0, 0, -1]) linear_extrude(height = {}) {};",

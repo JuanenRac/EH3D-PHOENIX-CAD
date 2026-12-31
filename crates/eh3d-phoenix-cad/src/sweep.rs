@@ -317,6 +317,9 @@ fn leg_of(piece: &Piece) -> Leg {
 /// The most points along a path that are compared with each other to find it running into itself.
 const CROSSING_SAMPLES: f64 = 2000.0;
 
+/// A sample of a path: the piece, the distance along the path, the point and the direction there.
+type Sample = (usize, f64, (f64, f64), (f64, f64));
+
 /// Whether two parts of the path that are not next to each other come closer than the profile
 /// reaches towards one another, after the path has gone away and come back (the distance along it
 /// is more than twice the straight one). Such a solid would pass through itself.
@@ -327,8 +330,7 @@ fn runs_into_itself(path: &Path, reach_left: f64, reach_right: f64) -> bool {
         return false;
     }
     let spacing = (width / 4.0).max(total / CROSSING_SAMPLES);
-    // the piece, the distance along the path, the point and the direction there
-    let mut samples: Vec<(usize, f64, (f64, f64), (f64, f64))> = Vec::new();
+    let mut samples: Vec<Sample> = Vec::new();
     let mut before = 0.0;
     for (i, piece) in path.pieces.iter().enumerate() {
         let len = leg_of(piece).len;
