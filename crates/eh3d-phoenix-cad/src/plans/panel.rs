@@ -17,12 +17,13 @@ use eh3d_container::IdGenerator;
 use super::drag::{pick_balloon, pick_note, snap, BalloonPart};
 use super::measure::{view_axes, Issue, Model};
 use super::model::{
-    next_label, revision_label, BreakCut, CutStep, Dim, DimKind, Note, NoteAnchor, Plan, Ref,
-    SectionCut, SheetSymbol, Side, Source, StackLink, StackRec, View, ViewKind,
+    next_label, revision_label, Balloon, BreakCut, CutStep, Dim, DimKind, Note, NoteAnchor, Plan,
+    Ref, SectionCut, SheetSymbol, Side, Source, StackLink, StackRec, View, ViewKind,
 };
 use super::out;
 use super::scene::{evaluate, Evaluation};
 use super::settings::SheetSettings;
+use super::tol::Tol;
 use crate::config::Settings;
 use crate::eh3dfile;
 use crate::enclosure::Id;
@@ -364,6 +365,15 @@ pub enum FormAction {
     Break,
     /// Make the chosen view whole again.
     Unbreak,
+    /// Fill a field of the title block (the text is `field=value`; no value takes it away).
+    Field,
+    /// Say what a part is made of and called (the text is `part: material; description`).
+    Part,
+    /// Put a balloon for a part (the text is its name) on the chosen view.
+    Balloon,
+    /// Give a dimension its tolerance (the text is `dimension: tolerance`, see
+    /// [`PlanState::set_tolerance_text`]).
+    Tolerance,
 }
 
 /// The texts and choices of the form of the panel, with no window in it: the window shows these
@@ -545,9 +555,62 @@ impl PlanForm {
                 st.remove_break(view, lang)?;
                 done(Msg::PlViewOne.tr(lang).to_string())
             }
+            FormAction::Field => {
+                st.set_field_text(&self.text, lang)?;
+                self.text.clear();
+                done(Msg::PlSetField.tr(lang).to_string())
+            }
+            FormAction::Part => {
+                st.set_part_text(&self.text, lang)?;
+                self.text.clear();
+                done(Msg::PlSetPart.tr(lang).to_string())
+            }
+            FormAction::Balloon => {
+                st.add_balloon_for(&self.text, view, lang)?;
+                self.text.clear();
+                done(Msg::PlAddBalloon.tr(lang).to_string())
+            }
+            FormAction::Tolerance => {
+                st.set_tolerance_text(&self.text, lang)?;
+                self.text.clear();
+                done(Msg::PlSetTol.tr(lang).to_string())
+            }
         };
         Ok(out)
     }
+}
+
+/// The tolerance a person typed (see [`PlanState::set_tolerance_text`]).
+fn typed_tolerance(text: &str) -> Result<Option<Tol>, CadError> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let size = |word: &str| -> Result<i64, CadError> {
+        word.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && v.abs() < 1.0e6)
+            .map(|v| (v * 1.0e6).round() as i64)
+            .ok_or_else(|| CadError::Plan("a deviation is a number of millimetres".to_string()))
+    };
+    let number = |word: &str| word.parse::<f64>().is_ok();
+    Ok(match words.as_slice() {
+        [] => None,
+        [one] if number(one) => {
+            let both = size(one)?.abs();
+            Some(Tol::Dev {
+                upper_nm: both,
+                lower_nm: -both,
+            })
+        }
+        [class] => Some(Tol::Class((*class).to_string())),
+        [upper, lower] => Some(Tol::Dev {
+            upper_nm: size(upper)?,
+            lower_nm: size(lower)?,
+        }),
+        _ => {
+            return Err(CadError::Plan(
+                "a tolerance is a class, one deviation or two".to_string(),
+            ))
+        }
+    })
 }
 
 /// The text of a note that gives the result of a chain of tolerances: the links are typed as for
@@ -1405,6 +1468,100 @@ impl PlanState {
         self.dirty = true;
         self.evaluate(lang)?;
         Ok(n)
+    }
+
+    /// Fills a field of the title block from `field=value`; with no value the field is taken
+    /// away.
+    pub fn set_field_text(&mut self, text: &str, lang: Lang) -> Result<(), CadError> {
+        let (key, value) = text
+            .split_once('=')
+            .ok_or_else(|| CadError::Plan("a field is written name=value".to_string()))?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        plan.set_field(key.trim(), value.trim(), &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// The node of the history of a name.
+    fn part_named(&self, name: &str) -> Result<Id, CadError> {
+        self.dag
+            .as_ref()
+            .and_then(|d| d.id_of(name.trim()))
+            .ok_or_else(|| CadError::UnknownName(name.trim().to_string()))
+    }
+
+    /// Says what a part is made of and what it is called, from `part: material; description`;
+    /// an empty one leaves that to the defaults.
+    pub fn set_part_text(&mut self, text: &str, lang: Lang) -> Result<(), CadError> {
+        let (name, rest) = text.split_once(':').ok_or_else(|| {
+            CadError::Plan("a part is written name: material; description".to_string())
+        })?;
+        let (material, description) = rest.split_once(';').unwrap_or((rest, ""));
+        let node = self.part_named(name)?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        plan.set_part(node, material.trim(), description.trim(), &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// Puts a balloon for the part of a name beside the chosen view, its leader on the middle of
+    /// the picture; it is moved afterwards with the pointer.
+    pub fn add_balloon_for(&mut self, name: &str, view: Id, lang: Lang) -> Result<Id, CadError> {
+        let part = self.part_named(name)?;
+        let (origin, size) = self
+            .eval
+            .as_ref()
+            .and_then(|e| e.views.iter().find(|r| r.id == view))
+            .map(|r| (r.origin, r.size))
+            .ok_or_else(|| CadError::Plan("the view has no picture".to_string()))?;
+        let id = self.new_id()?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        let mut number = plan.balloons.len() + 1;
+        while plan.balloons.iter().any(|b| b.name == format!("b{number}")) {
+            number += 1;
+        }
+        plan.add_balloon(
+            Balloon {
+                id,
+                name: format!("b{number}"),
+                part,
+                at: (origin.0 + size.0 + 8_000, origin.1 + size.1 + 8_000),
+                to: (origin.0 + size.0 / 2, origin.1 + size.1 / 2),
+                extra: Vec::new(),
+            },
+            &self.sheet,
+        )?;
+        self.dirty = true;
+        self.evaluate(lang)?;
+        Ok(id)
+    }
+
+    /// Gives a dimension its tolerance from `dimension: tolerance`: a class of ISO 286 (`H7`,
+    /// `H7/g6`), one deviation in millimetres for both sides (`0.1`), the upper and the lower one
+    /// (`+0.1 -0.05`), or nothing to take the tolerance away.
+    pub fn set_tolerance_text(&mut self, text: &str, lang: Lang) -> Result<(), CadError> {
+        let (name, typed) = text.split_once(':').ok_or_else(|| {
+            CadError::Plan("a tolerance is written dimension: tolerance".to_string())
+        })?;
+        let tol = typed_tolerance(typed)?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        let id = plan
+            .dims
+            .iter()
+            .find(|d| d.name == name.trim())
+            .map(|d| d.id)
+            .ok_or_else(|| CadError::UnknownName(name.trim().to_string()))?;
+        plan.set_dim_tol(id, tol, &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)
     }
 
     /// Shows or hides a layer.

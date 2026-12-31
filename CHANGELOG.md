@@ -11,6 +11,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **The panel of the drawing sheet fills what had no button:** the fields of the title block, the material and name of a part, balloons and the tolerance of a dimension.
+
 - **The model for fabrication can be exported:** in the export window with a tick box, and with `--fabrication` in `export` (STL, OBJ, 3MF, GLB and STEP), the holes are written with the compensation of `[printer] hole_compensation`. It is not the default, and another format refuses the option.
 
 - **The panel of the drawing sheet can take back:** what was added to a sheet can be removed one by one and the last changes undone; a view that a section, a detail or a note points at is not removed.

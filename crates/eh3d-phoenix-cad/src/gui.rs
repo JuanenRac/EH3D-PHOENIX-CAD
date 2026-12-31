@@ -3820,6 +3820,20 @@ impl App {
                             if ui.button(Msg::PlAddChain.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Chain);
                             }
+                            for (label, what, how) in [
+                                (Msg::PlSetField, FormAction::Field, "title=Bracket"),
+                                (
+                                    Msg::PlSetPart,
+                                    FormAction::Part,
+                                    "part: material; description",
+                                ),
+                                (Msg::PlAddBalloon, FormAction::Balloon, "part"),
+                                (Msg::PlSetTol, FormAction::Tolerance, "d1: +0.1 -0.05"),
+                            ] {
+                                if ui.button(label.tr(lang)).on_hover_text(how).clicked() {
+                                    form_action = Some(what);
+                                }
+                            }
                             if ui
                                 .button(Msg::PlAddStack.tr(lang))
                                 .on_hover_text("NAME: +d1; -d2; min=0.1; max=0.5")
