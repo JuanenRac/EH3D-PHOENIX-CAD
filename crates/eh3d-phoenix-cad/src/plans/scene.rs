@@ -321,13 +321,23 @@ fn build_view(
     let dag = model
         .dag
         .ok_or_else(|| bad("the project has no history of features".to_string()))?;
+    let askew = |id: Id| {
+        dag.skew(id)
+            .map(|_| "is a solid of triangles, which the sheet cannot draw")
+    };
     let solid = match &v.source {
-        Source::Tip => dag
-            .result()
-            .ok_or_else(|| bad("the history has no result".to_string()))?,
-        Source::Node(id) => dag
-            .solid(*id)
-            .ok_or_else(|| bad(format!("the node {id} has no solid in the last rebuild")))?,
+        Source::Tip => dag.result().ok_or_else(|| {
+            bad(match dag.result_id().and_then(askew) {
+                Some(why) => format!("the result of the history {why}"),
+                None => "the history has no result".to_string(),
+            })
+        })?,
+        Source::Node(id) => dag.solid(*id).ok_or_else(|| {
+            bad(match askew(*id) {
+                Some(why) => format!("the node {id} {why}"),
+                None => format!("the node {id} has no solid in the last rebuild"),
+            })
+        })?,
         Source::Sketch(_) => return Err(bad("not a sketch".to_string())),
     };
     if solid.is_empty() {

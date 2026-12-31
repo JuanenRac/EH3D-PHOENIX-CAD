@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- A history whose result is a solid of triangles (turned by an angle or threaded) is no longer reported as having no result when it is measured or put on a drawing sheet
+
 - A part used many times through copies and unions is counted by visiting each feature once, so a bill that doubled a part over and over no longer stops the whole drawing sheet
 
 - **The window goes on drawing while the server answers:** saving, opening, listing, comparing and the checks of the station are made on a thread of their own, with a waiting sign; a project that arrives after the work changed is not opened over it.
