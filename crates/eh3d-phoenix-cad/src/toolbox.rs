@@ -2137,6 +2137,7 @@ pub const COMMANDS: &[Command] = &[
             arg("--pocket", FEATPOCKET, Kind::Text),
             arg("--sketch", FEATSKETCH, Kind::Text),
             arg("--only", FEATONLY, Kind::Text),
+            arg("--taper", DRAFTANGLEW, Kind::Quantity("deg")),
             arg("--name", FEATNAME, Kind::Text),
             arg("--remove", FEATREMOVE, Kind::Text)
         ]

@@ -13,6 +13,7 @@ use eh3d_container::ObjectId;
 use crate::config::Settings;
 use crate::enclosure::{Enclosure, EnclosureParams, Face, Id, Operation};
 use crate::sketch::{Sketch, SketchPlane};
+use crate::units::Angle;
 use crate::{CadError, Length};
 
 const MM3: i128 = 1_000_000_000_000_000_000;
@@ -58,6 +59,7 @@ fn extrude(n: u64, sketch: &str, height: i64) -> Operation {
         sketch: sketch.into(),
         height: mm(height),
         outlines: Vec::new(),
+        taper: crate::units::Angle::ZERO,
     }
 }
 
@@ -67,6 +69,7 @@ fn pocket(n: u64, sketch: &str, depth: Option<i64>) -> Operation {
         sketch: sketch.into(),
         depth: depth.map(mm),
         outlines: Vec::new(),
+        taper: crate::units::Angle::ZERO,
     }
 }
 
@@ -199,4 +202,77 @@ fn the_model_for_fabrication_takes_the_outlines_only_when_the_settings_say_so() 
     printer.sketch_outlines = true;
     let made = printer.for_fabrication(&e).unwrap();
     assert_eq!(made.features(), e.features());
+}
+
+/// A square of 20 mm on the lid, from (10, 10) to (30, 30), and two smaller ones 5 mm off it.
+fn square() -> Enclosure {
+    let mut e = Enclosure::new(params()).unwrap();
+    e.set_sketches(
+        vec![
+            rect("plate", 0, (10, 10), (30, 30)),
+            rect("middle", 5, (16, 16), (24, 24)),
+            rect("wide", 5, (12, 12), (20, 20)),
+        ],
+        None,
+    );
+    e
+}
+
+fn drafted(mut op: Operation, degrees: i64) -> Operation {
+    if let Operation::Extrude { taper, .. } | Operation::Pocket { taper, .. } = &mut op {
+        *taper = Angle::from_deg(degrees).unwrap();
+    }
+    op
+}
+
+fn near_thirds(value: i128, thirds: i128) {
+    assert!((value - thirds * MM3 / 3).abs() < MM3 / 1000, "{value}");
+}
+
+#[test]
+fn a_draft_angle_makes_a_frustum_that_holds_shapes_on_its_narrower_end() {
+    let mut e = square();
+    let undo = e.apply(drafted(extrude(1, "plate", 5), 45)).unwrap();
+    // 20 x 20 below and 10 x 10 above, 5 high: 5 / 3 * (400 + 100 + 200) mm3
+    near_thirds(e.features_volume_nm3().0, 3_500);
+    refused(&mut e, extrude(2, "wide", 2));
+    e.apply(extrude(2, "middle", 2)).unwrap();
+    let mesh = Settings::defaults().mesh;
+    let bodies = crate::solid::bodies(&e, &mesh).unwrap();
+    bodies[0].mesh.check_closed().unwrap();
+    crate::step::export_step(&e).unwrap();
+    let text = crate::scad::to_scad(&e);
+    assert_eq!(text.matches("polyhedron").count(), 1, "{text}");
+    let mut printer = Settings::defaults().printer;
+    printer.sketch_outlines = true;
+    assert_eq!(
+        printer.for_fabrication(&e).unwrap().features(),
+        e.features()
+    );
+    // taking it away gives back the step that made it
+    e.apply(Operation::RemoveFeature { id: id(2) }).unwrap();
+    let remade = e.apply(Operation::RemoveFeature { id: id(1) }).unwrap();
+    assert_eq!(remade, drafted(extrude(1, "plate", 5), 45));
+    assert_eq!(undo, Operation::RemoveFeature { id: id(1) });
+}
+
+#[test]
+fn a_drafted_pocket_narrows_to_its_floor_and_what_cannot_be_is_refused() {
+    let mut e = square();
+    e.apply(drafted(pocket(1, "plate", Some(2)), 45)).unwrap();
+    // 20 x 20 at the mouth and 16 x 16 on the floor, 2 deep: 2 / 3 * (400 + 256 + 320) mm3
+    near_thirds(e.features_volume_nm3().1, 1_952);
+    let mesh = Settings::defaults().mesh;
+    let bodies = crate::solid::bodies(&e, &mesh).unwrap();
+    bodies[0].mesh.check_closed().unwrap();
+    crate::step::export_step(&e).unwrap();
+    assert!(crate::scad::to_scad(&e).contains("polyhedron"));
+    // no floor, an angle beyond the range and a side that vanishes
+    let mut f = square();
+    refused(&mut f, drafted(pocket(2, "plate", None), 5));
+    refused(&mut f, drafted(pocket(2, "plate", Some(3)), 5));
+    refused(&mut f, drafted(extrude(2, "plate", 5), 70));
+    refused(&mut f, drafted(extrude(2, "plate", 5), -5));
+    let err = f.apply(drafted(extrude(2, "plate", 15), 45)).unwrap_err();
+    assert_eq!(err.code(), "PHOENIX-CAD-036", "{err}");
 }

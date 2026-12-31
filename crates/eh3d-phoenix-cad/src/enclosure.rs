@@ -36,8 +36,11 @@ use crate::profile::{Profile, ProfileLimits, Region};
 use crate::sketch::{ElementId, Sketch, SketchPlane};
 use crate::swept::{SweptBody, SweptSpec};
 use crate::turned::{Turned, TurnedSpec};
-use crate::units::isqrt_u128;
+use crate::units::{isqrt_u128, Angle};
 use crate::{CadError, Length};
+
+/// The largest draft angle of an extrusion or a pocket, in nano-degrees.
+pub const MAX_TAPER_NDEG: i64 = 60_000_000_000;
 
 /// The identity of a hole: the object identity (UUID v7) that the whole suite uses.
 pub type Id = ObjectId;
@@ -544,6 +547,9 @@ pub enum Operation {
         /// The outlines that are raised, each named by one of its lines, arcs or circles; every
         /// outline of the sketch when none is named.
         outlines: Vec<ElementId>,
+        /// The draft angle: how much the sides lean inwards on the way up, from zero (straight)
+        /// to [`MAX_TAPER_NDEG`].
+        taper: Angle,
     },
     /// Cuts the outline of a sketch into the face of its plane, inwards, down to `depth` or, when
     /// there is none, through the whole thickness of the face.
@@ -556,6 +562,9 @@ pub enum Operation {
         depth: Option<Length>,
         /// The outlines that are cut, as for an extrusion.
         outlines: Vec<ElementId>,
+        /// The draft angle: how much the sides lean inwards on the way down, as for an
+        /// extrusion. A pocket through the face has none.
+        taper: Angle,
     },
     /// Removes an extrusion or a pocket.
     RemoveFeature {
@@ -683,9 +692,18 @@ pub struct Feature {
     /// For one that stands on an extrusion, the level that extrusion starts at, which a pocket
     /// does not reach.
     pub host_base: Option<Length>,
+    /// The draft angle of its sides; zero for straight ones.
+    pub taper: Angle,
+    /// The outlines at its end when it has a draft angle.
+    pub end: Option<Profile>,
 }
 
 impl Feature {
+    /// The outlines at its end: those of the start when the sides are straight.
+    pub fn end_profile(&self) -> &Profile {
+        self.end.as_ref().unwrap_or(&self.profile)
+    }
+
     /// The height or depth, which for a pocket through is the thickness of the face.
     pub fn depth_in(&self, params: &EnclosureParams) -> Length {
         self.depth
@@ -719,7 +737,7 @@ impl Feature {
             u0.get().saturating_sub(self.u0.get()),
             v0.get().saturating_sub(self.v0.get()),
         );
-        self.profile
+        self.end_profile()
             .regions
             .iter()
             .position(|mine| mine.holds(region, shift, gap))
@@ -727,7 +745,13 @@ impl Feature {
 
     /// The volume of material it adds or takes away, in cubic nanometres, rounded.
     pub fn volume_nm3(&self, params: &EnclosureParams) -> i128 {
-        self.profile.volume_nm3(self.depth_in(params).get())
+        let depth = self.depth_in(params).get();
+        let Some(end) = &self.end else {
+            return self.profile.volume_nm3(depth);
+        };
+        // the area changes as the square of the way up, so Simpson's rule is exact
+        let area = |share| self.profile.flat_area_nm2(end, share);
+        ((area(0.0) + 4.0 * area(0.5) + area(1.0)) * depth as f64 / 6.0).round() as i128
     }
 }
 
@@ -1145,6 +1169,7 @@ impl Enclosure {
         sketch: &str,
         depth: Option<Length>,
         outlines: &[ElementId],
+        taper: Angle,
     ) -> Result<Feature, CadError> {
         let found = self
             .sketches
@@ -1182,7 +1207,21 @@ impl Enclosure {
                 return Err(feature_error("the height or depth is not positive"));
             }
         }
+        let end = if taper == Angle::ZERO {
+            None
+        } else {
+            if !(0..=MAX_TAPER_NDEG).contains(&taper.get()) {
+                return Err(feature_error("the draft angle is not from 0 to 60 degrees"));
+            }
+            let Some(depth) = depth else {
+                return Err(feature_error("a pocket through has no draft angle"));
+            };
+            let by = (depth.get() as f64 * taper.sin() as f64 / taper.cos() as f64).round();
+            Some(profile.narrowed(by as i64, &limits)?)
+        };
         let feature = Feature {
+            taper,
+            end,
             kind,
             sketch: sketch.to_string(),
             face: plane.face,
@@ -1281,6 +1320,12 @@ impl Enclosure {
             return Self::check_standing(params, feature);
         }
         if let (FeatureKind::Pocket, Some(d)) = (feature.kind, feature.depth) {
+            if feature.end.is_some() && d >= thickness_of(params, feature.face) {
+                return Err(feature_error(format!(
+                    "the pocket of the sketch {} has a draft angle and needs a floor",
+                    feature.sketch
+                )));
+            }
             if d > thickness_of(params, feature.face) {
                 return Err(feature_error(format!(
                     "the pocket of the sketch {} is deeper than the material of the face {}",
@@ -1781,12 +1826,18 @@ impl Enclosure {
                 sketch,
                 height,
                 outlines,
+                taper,
             } => {
                 if self.features.contains_key(&id) {
                     return Err(CadError::HoleId(id));
                 }
-                let feature =
-                    self.make_feature(FeatureKind::Extrude, &sketch, Some(height), &outlines)?;
+                let feature = self.make_feature(
+                    FeatureKind::Extrude,
+                    &sketch,
+                    Some(height),
+                    &outlines,
+                    taper,
+                )?;
                 self.features.insert(id, feature);
                 Ok(Operation::RemoveFeature { id })
             }
@@ -1795,11 +1846,13 @@ impl Enclosure {
                 sketch,
                 depth,
                 outlines,
+                taper,
             } => {
                 if self.features.contains_key(&id) {
                     return Err(CadError::HoleId(id));
                 }
-                let feature = self.make_feature(FeatureKind::Pocket, &sketch, depth, &outlines)?;
+                let feature =
+                    self.make_feature(FeatureKind::Pocket, &sketch, depth, &outlines, taper)?;
                 self.features.insert(id, feature);
                 Ok(Operation::RemoveFeature { id })
             }
@@ -1963,12 +2016,14 @@ impl Enclosure {
                         sketch: feature.sketch,
                         height: feature.depth.unwrap_or(Length::ZERO),
                         outlines: feature.outlines,
+                        taper: feature.taper,
                     },
                     FeatureKind::Pocket => Operation::Pocket {
                         id,
                         sketch: feature.sketch,
                         depth: feature.depth,
                         outlines: feature.outlines,
+                        taper: feature.taper,
                     },
                 })
             }
@@ -2621,6 +2676,7 @@ mod feature_tests {
             sketch: "plate".into(),
             height: mm(height),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         }
     }
 
@@ -2658,6 +2714,7 @@ mod feature_tests {
             sketch: "plate".into(),
             depth: Some(mm(2)),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         })
         .unwrap();
         // 971.7256661176918 mm2 * 2 mm
@@ -2673,6 +2730,7 @@ mod feature_tests {
                 sketch: "plate".into(),
                 depth: None,
                 outlines: Vec::new(),
+                taper: crate::units::Angle::ZERO,
             })
             .unwrap();
         // the lid is 3 mm thick: 971.7256661176918 * 3 = 2915.1769983530755 mm3
@@ -2697,6 +2755,7 @@ mod feature_tests {
             sketch: "plate".into(),
             depth: Some(mm(4)),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         };
         assert_eq!(code(e.apply(deep)), "PHOENIX-CAD-037");
         // no height
@@ -2707,6 +2766,7 @@ mod feature_tests {
             sketch: "nothing".into(),
             height: mm(5),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         };
         assert_eq!(code(e.apply(missing)), "PHOENIX-CAD-037");
         assert_eq!(e, before);
@@ -2722,6 +2782,7 @@ mod feature_tests {
             sketch: "plate".into(),
             depth: None,
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         };
         assert_eq!(code(near.apply(pocket(1))), "PHOENIX-CAD-037");
         assert!(near.apply(extrude(2, 5)).is_ok());
@@ -2776,6 +2837,7 @@ mod feature_tests {
             sketch: "plate".into(),
             depth: Some(mm(3)),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         })
         .unwrap();
         // a thinner lid than the pocket is deep

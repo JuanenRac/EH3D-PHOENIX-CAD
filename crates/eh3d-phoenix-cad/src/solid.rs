@@ -168,6 +168,10 @@ struct Shaped<'a> {
     label: &'a str,
     outline: &'a [(f64, f64)],
     holes: &'a [Vec<(f64, f64)>],
+    /// The outline and the holes at the other end, corner for corner: the same ones unless the
+    /// shape has a draft angle.
+    end: &'a [(f64, f64)],
+    end_holes: &'a [Vec<(f64, f64)>],
     /// The depth of that surface under the face of the box, negative above it.
     start: f64,
     /// The height of an extrusion or the depth of a pocket.
@@ -389,13 +393,13 @@ impl Solid<'_> {
         let (face, label, start) = (s.face, s.label, s.start);
         let end = start - s.depth;
         let base = self.ring3(face, start, s.outline);
-        let top = self.ring3(face, end, s.outline);
+        let top = self.ring3(face, end, s.end);
         host.push(Loop::new(base.clone(), Role::Cut, label));
         self.b.strip(&base, &top, true)?;
         let mut cap = vec![Loop::new(top, Role::Boundary, label)];
-        for hole in s.holes {
+        for (hole, at_end) in s.holes.iter().zip(s.end_holes) {
             let hb = self.ring3(face, start, hole);
-            let ht = self.ring3(face, end, hole);
+            let ht = self.ring3(face, end, at_end);
             host.push(Loop::new(hb.clone(), Role::Island, label));
             self.b.strip(&hb, &ht, false)?;
             cap.push(Loop::new(ht, Role::Cut, label));
@@ -419,7 +423,7 @@ impl Solid<'_> {
         let through = start == 0.0 && s.depth >= thickness;
         let bottom_plane = if through { thickness } else { start + s.depth };
         let mouth = self.ring3(face, start, s.outline);
-        let floor = self.ring3(face, bottom_plane, s.outline);
+        let floor = self.ring3(face, bottom_plane, s.end);
         host.push(Loop::new(mouth.clone(), Role::Cut, label));
         self.b.strip(&mouth, &floor, false)?;
         let mut flat = vec![Loop::new(floor.clone(), Role::Boundary, label)];
@@ -427,9 +431,9 @@ impl Solid<'_> {
             self.cavity[fi].push(Loop::new(floor, Role::Cut, label));
             flat.clear();
         }
-        for island in s.holes {
+        for (island, at_floor) in s.holes.iter().zip(s.end_holes) {
             let top = self.ring3(face, start, island);
-            let low = self.ring3(face, bottom_plane, island);
+            let low = self.ring3(face, bottom_plane, at_floor);
             host.push(Loop::new(top.clone(), Role::Island, label));
             self.b.strip(&top, &low, true)?;
             if through {
@@ -477,11 +481,17 @@ impl Solid<'_> {
         let start = -nm(f.level.get());
         let outline = shift(region.outer.polygon());
         let holes: Vec<Vec<(f64, f64)>> = region.holes.iter().map(|h| shift(h.polygon())).collect();
+        let last = f.end_profile().regions.get(at).unwrap_or(region);
+        let end = shift(last.outer.polygon());
+        let end_holes: Vec<Vec<(f64, f64)>> =
+            last.holes.iter().map(|h| shift(h.polygon())).collect();
         let shape = Shaped {
             face: f.face,
             label: &label,
             outline: &outline,
             holes: &holes,
+            end: &end,
+            end_holes: &end_holes,
             start,
             depth,
         };
@@ -503,6 +513,8 @@ impl Solid<'_> {
                 label: &label,
                 outline: &rect,
                 holes: &[],
+                end: &rect,
+                end_holes: &[],
                 start: 0.0,
                 depth: height,
             };
@@ -1388,6 +1400,7 @@ mod tests {
             sketch: "plate".into(),
             height: mm(5),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         })
         .unwrap();
         let err = bodies(&e, &settings()).unwrap_err();
@@ -1524,6 +1537,7 @@ mod tests {
             sketch: "plate".into(),
             height: mm(5),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         });
         let body = &bodies(&e, &settings()).unwrap()[0];
         body.mesh.check_closed().unwrap();
@@ -1543,6 +1557,7 @@ mod tests {
             sketch: "plate".into(),
             depth: Some(mm(1)),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         });
         let body = &bodies(&shallow, &settings()).unwrap()[0];
         body.mesh.check_closed().unwrap();
@@ -1553,6 +1568,7 @@ mod tests {
             sketch: "plate".into(),
             depth: None,
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         });
         let body = &bodies(&through, &settings()).unwrap()[0];
         body.mesh.check_closed().unwrap();

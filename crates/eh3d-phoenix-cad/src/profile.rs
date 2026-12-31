@@ -911,6 +911,63 @@ impl Profile {
         Ok(Profile { regions })
     }
 
+    /// The profile with the material of every region narrowed by `by` nanometres: each straight
+    /// side of the outer outlines moves inwards and each side of the holes moves into the
+    /// material, with mitred corners, so the end of a shape with a draft angle keeps the corners
+    /// of its start one for one. Arcs and circles are the straight lines that stand for them. A
+    /// narrowing that makes a side vanish or turn round, or outlines cross or touch, is refused.
+    pub fn narrowed(&self, by: i64, limits: &ProfileLimits) -> Result<Profile, CadError> {
+        let mut out = self.clone();
+        for region in &mut out.regions {
+            region.outer = offset_outline(&region.outer, by)?;
+            for hole in &mut region.holes {
+                *hole = offset_outline(hole, by)?;
+            }
+        }
+        let all = out.outlines();
+        for (i, a) in all.iter().enumerate() {
+            check_simple(&a.polygon, "the end of a draft")?;
+            if (area2(&a.polygon).unsigned_abs() as f64) / 2.0 < limits.min_area_nm2 as f64 {
+                return Err(bad(
+                    "the draft angle leaves an outline with too little area",
+                ));
+            }
+            if all[i + 1..]
+                .iter()
+                .any(|b| outlines_touch(a, b, limits.join_nm))
+            {
+                return Err(bad("the draft angle makes two outlines cross or touch"));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The area of the material inside the straight lines that stand for the outlines, halfway
+    /// between this profile and `other` when `share` is 0.5 (0 is this one and 1 is `other`,
+    /// which has the same corners one for one), in square nanometres.
+    pub(crate) fn flat_area_nm2(&self, other: &Profile, share: f64) -> f64 {
+        let mut total: f64 = 0.0;
+        for (a, b) in self.outlines().into_iter().zip(other.outlines()) {
+            let points: Vec<(f64, f64)> = a
+                .polygon
+                .iter()
+                .zip(&b.polygon)
+                .map(|(p, q)| {
+                    (
+                        p.0 as f64 + share * (q.0 - p.0) as f64,
+                        p.1 as f64 + share * (q.1 - p.1) as f64,
+                    )
+                })
+                .collect();
+            // outer outlines run counter-clockwise and holes clockwise: the signs add up
+            for (i, p) in points.iter().enumerate() {
+                let q = points[(i + 1) % points.len()];
+                total += (p.0 * q.1 - q.0 * p.1) / 2.0;
+            }
+        }
+        total
+    }
+
     /// The area of the material in square nanometres: each outer outline minus its holes.
     pub fn area_nm2(&self) -> f64 {
         let mut total: f64 = 0.0;
@@ -953,6 +1010,53 @@ impl Profile {
         let v: f64 = self.area_nm2() * (height_nm as f64);
         v.round() as i128
     }
+}
+
+/// The outline with every straight side of its polygon moved `by` nanometres to its left (into
+/// the material, as outlines are turned) and the sides joined with mitred corners.
+fn offset_outline(outline: &Outline, by: i64) -> Result<Outline, CadError> {
+    let points = &outline.polygon;
+    let n = points.len();
+    let gone = || bad("the draft angle makes a side of an outline vanish");
+    // the unit direction of each side
+    let mut sides: Vec<(f64, f64)> = Vec::with_capacity(n);
+    for (i, p) in points.iter().enumerate() {
+        let q = points[(i + 1) % n];
+        let (dx, dy) = ((q.0 - p.0) as f64, (q.1 - p.1) as f64);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length <= 0.0 {
+            return Err(gone());
+        }
+        sides.push((dx / length, dy / length));
+    }
+    let d = by as f64;
+    let mut moved: Vec<Pt> = Vec::with_capacity(n);
+    for (i, p) in points.iter().enumerate() {
+        let (a, b) = (sides[(i + n - 1) % n], sides[i]);
+        let bend = 1.0 + a.0 * b.0 + a.1 * b.1;
+        if bend < 1e-6 {
+            return Err(gone());
+        }
+        let x = p.0 as f64 - d * (a.1 + b.1) / bend;
+        let y = p.1 as f64 + d * (a.0 + b.0) / bend;
+        moved.push((x.round() as i64, y.round() as i64));
+    }
+    for (i, side) in sides.iter().enumerate() {
+        let (p, q) = (moved[i], moved[(i + 1) % n]);
+        if (q.0 - p.0) as f64 * side.0 + (q.1 - p.1) as f64 * side.1 <= 0.0 {
+            return Err(gone());
+        }
+    }
+    Ok(Outline {
+        pieces: (0..n)
+            .map(|i| Piece::Line {
+                from: moved[i],
+                to: moved[(i + 1) % n],
+            })
+            .collect(),
+        circle: None,
+        polygon: moved,
+    })
 }
 
 fn lowest_left(poly: &[Pt]) -> Pt {

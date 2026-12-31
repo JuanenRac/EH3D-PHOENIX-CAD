@@ -788,26 +788,80 @@ impl Stand {
     }
 }
 
+/// The outline of a shape and the one of its other end: the same unless it has a draft angle.
+struct Sides {
+    near: Opening,
+    far: Opening,
+}
+
+/// The straight lines that stand for an outline, counter-clockwise seen from outside its face,
+/// in twice the nanometres. A drafted shape is written with these (its arcs and circles become
+/// flat sides), and `reverse` keeps the corners of its two ends one for one.
+fn straight_opening(outline: &Outline, u0: i64, v0: i64, reverse: bool) -> Opening {
+    let mut corners: Vec<(P2, Option<Arc>)> = outline
+        .polygon()
+        .iter()
+        .map(|p| {
+            let u = 2 * (i128::from(u0) + i128::from(p.0));
+            let v = 2 * (i128::from(v0) + i128::from(p.1));
+            ((u, v), None)
+        })
+        .collect();
+    if reverse {
+        corners.reverse();
+    }
+    Opening::Path(corners)
+}
+
+/// Whether the corners of an outline run clockwise.
+fn runs_clockwise(outline: &Outline) -> bool {
+    let polygon = outline.polygon();
+    let twice_area: i128 = (0..polygon.len())
+        .map(|i| {
+            let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+            i128::from(a.0) * i128::from(b.1) - i128::from(b.0) * i128::from(a.1)
+        })
+        .sum();
+    twice_area < 0
+}
+
+fn sides_of(near: &Outline, far: Option<&Outline>, u0: i64, v0: i64) -> Sides {
+    match far {
+        None => Sides {
+            near: outline_opening(near, u0, v0),
+            far: outline_opening(near, u0, v0),
+        },
+        Some(far) => {
+            let reverse = runs_clockwise(near);
+            Sides {
+                near: straight_opening(near, u0, v0, reverse),
+                far: straight_opening(far, u0, v0, reverse),
+            }
+        }
+    }
+}
+
 /// Material raised from a surface: the walls, the cap and, inside each hole of the outline, the
 /// walls of the hole and the piece of the surface at its bottom. Returns the bound it opens in the
 /// surface it starts from.
 fn raised(
     b: &mut Builder,
     frame: &FaceFrame,
-    outer: &Opening,
-    holes: &[Opening],
+    outer: &Sides,
+    holes: &[Sides],
     height: i128,
     stand: Stand,
     faces: &mut Vec<usize>,
 ) -> Vec<(usize, bool)> {
     let start = stand.start;
-    let base = ring(b, frame, outer, start);
-    let top = ring(b, frame, outer, start - height);
-    faces.extend(walls(b, frame, outer, &base, &top));
+    let base = ring(b, frame, &outer.near, start);
+    let top = ring(b, frame, &outer.far, start - height);
+    faces.extend(walls(b, frame, &outer.near, &base, &top));
     let mut cap = vec![top.along()];
     for hole in holes {
-        let low = ring(b, frame, hole, start);
-        let high = ring(b, frame, hole, start - height);
+        let low = ring(b, frame, &hole.near, start);
+        let high = ring(b, frame, &hole.far, start - height);
+        let hole = &hole.near;
         faces.extend(walls(b, frame, hole, &high, &low));
         cap.push(high.against());
         faces.push(flat_at(b, frame, start, &[low.along()]));
@@ -822,20 +876,21 @@ fn raised(
 fn blind_pocket(
     b: &mut Builder,
     frame: &FaceFrame,
-    outer: &Opening,
-    islands: &[Opening],
+    outer: &Sides,
+    islands: &[Sides],
     depth: i128,
     stand: Stand,
     faces: &mut Vec<usize>,
 ) -> Vec<(usize, bool)> {
     let start = stand.start;
-    let mouth = ring(b, frame, outer, start);
-    let floor = ring(b, frame, outer, start + depth);
-    faces.extend(walls(b, frame, outer, &mouth, &floor));
+    let mouth = ring(b, frame, &outer.near, start);
+    let floor = ring(b, frame, &outer.far, start + depth);
+    faces.extend(walls(b, frame, &outer.near, &mouth, &floor));
     let mut flat = vec![floor.along()];
     for island in islands {
-        let top = ring(b, frame, island, start);
-        let low = ring(b, frame, island, start + depth);
+        let top = ring(b, frame, &island.near, start);
+        let low = ring(b, frame, &island.far, start + depth);
+        let island = &island.near;
         faces.extend(walls(b, frame, island, &low, &top));
         flat.push(low.against());
         faces.push(flat_at(b, frame, start, &[top.along()]));
@@ -873,11 +928,13 @@ fn standing_region(
         }
     }
     let (u0, v0) = (feature.u0.get(), feature.v0.get());
-    let outer = outline_opening(&region.outer, u0, v0);
-    let holes: Vec<Opening> = region
+    let last = feature.end.as_ref().and_then(|end| end.regions.get(at));
+    let outer = sides_of(&region.outer, last.map(|r| &r.outer), u0, v0);
+    let holes: Vec<Sides> = region
         .holes
         .iter()
-        .map(|h| outline_opening(h, u0, v0))
+        .enumerate()
+        .map(|(i, h)| sides_of(h, last.and_then(|r| r.holes.get(i)), u0, v0))
         .collect();
     let depth = feature
         .depth
@@ -1386,7 +1443,10 @@ fn box_solids(enclosure: &Enclosure) -> (Builder, Vec<usize>) {
         let frame = FaceFrame::of(set.face, outer_max);
         let height = 2 * i128::from(set.height.get());
         for r in set.rects() {
-            let fin = Opening::rectangle((r.u0, r.v0), (r.u1, r.v1));
+            let fin = Sides {
+                near: Opening::rectangle((r.u0, r.v0), (r.u1, r.v1)),
+                far: Opening::rectangle((r.u0, r.v0), (r.u1, r.v1)),
+            };
             let bound = raised(
                 &mut b,
                 &frame,
@@ -2731,12 +2791,14 @@ mod tests {
                 sketch: name,
                 height: mm(depth.unwrap()),
                 outlines: Vec::new(),
+                taper: crate::units::Angle::ZERO,
             },
             FeatureKind::Pocket => Operation::Pocket {
                 id,
                 sketch: name,
                 depth: depth.map(mm),
                 outlines: Vec::new(),
+                taper: crate::units::Angle::ZERO,
             },
         })
         .unwrap();
@@ -2757,6 +2819,7 @@ mod tests {
             sketch: "two".to_string(),
             height: mm(2),
             outlines,
+            taper: crate::units::Angle::ZERO,
         };
         // a point draws no outline, and the refused step leaves the box as it was
         assert!(e.apply(step(vec![crate::sketch::ElementId(1)])).is_err());

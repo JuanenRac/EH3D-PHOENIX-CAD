@@ -290,31 +290,50 @@ fn push_feature(out: &mut Vec<Segment>, enclosure: &Enclosure, feature: &Feature
     };
     let (u0, v0) = (mm(feature.u0.get()), mm(feature.v0.get()));
     let on = |p: (i64, i64)| -> (f64, f64) { (u0 + mm(p.0), v0 + mm(p.1)) };
-    for outline in feature.profile.outlines() {
+    let ends = feature.end_profile().outlines();
+    for (outline, end) in feature.profile.outlines().into_iter().zip(ends) {
         let poly = outline.polygon();
+        let last = end.polygon();
         let n = poly.len();
         for i in 0..n {
             let (a, b) = (on(poly[i]), on(poly[(i + 1) % n]));
+            let (c, d) = (on(last[i]), on(last[(i + 1) % n]));
             out.push(Segment {
                 a: at(a.0, a.1, from),
                 b: at(b.0, b.1, from),
                 kind,
             });
             out.push(Segment {
-                a: at(a.0, a.1, w),
-                b: at(b.0, b.1, w),
+                a: at(c.0, c.1, w),
+                b: at(d.0, d.1, w),
                 kind,
             });
         }
-        let corners: Vec<(i64, i64)> = match outline.circle_of() {
-            Some(((cx, cy), r)) => vec![(cx + r, cy), (cx, cy + r), (cx - r, cy), (cx, cy - r)],
-            None => outline.pieces().iter().map(|piece| piece.start()).collect(),
+        // each upright line joins a corner of the start with the same corner of the end
+        let corners: Vec<((i64, i64), (i64, i64))> = match outline.circle_of() {
+            Some(((cx, cy), r)) if feature.end.is_none() => {
+                [(cx + r, cy), (cx, cy + r), (cx - r, cy), (cx, cy - r)]
+                    .map(|p| (p, p))
+                    .to_vec()
+            }
+            Some(_) => [0, n / 4, n / 2, 3 * n / 4]
+                .map(|i| (poly[i], last[i]))
+                .to_vec(),
+            None => outline
+                .pieces()
+                .iter()
+                .map(|piece| {
+                    let start = piece.start();
+                    let found = poly.iter().position(|v| *v == start);
+                    (start, found.map_or(start, |i| last[i]))
+                })
+                .collect(),
         };
-        for p in corners {
-            let a = on(p);
+        for (p, q) in corners {
+            let (a, b) = (on(p), on(q));
             out.push(Segment {
                 a: at(a.0, a.1, from),
-                b: at(a.0, a.1, w),
+                b: at(b.0, b.1, w),
                 kind,
             });
         }
@@ -640,6 +659,7 @@ mod tests {
             sketch: "plate".into(),
             height: mmlen(10),
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         })
         .unwrap();
         let lines = scene_of(&e, None, Highlight::Nothing, 16);
@@ -668,6 +688,7 @@ mod tests {
             sketch: "plate".into(),
             depth: None,
             outlines: Vec::new(),
+            taper: crate::units::Angle::ZERO,
         })
         .unwrap();
         let lines = scene_of(&p, None, Highlight::Nothing, 16);

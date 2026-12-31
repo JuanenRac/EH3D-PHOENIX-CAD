@@ -63,7 +63,7 @@ use crate::store;
 use crate::swept::SweptSpec;
 use crate::turned::TurnedSpec;
 use crate::uiconfig::UiSettings;
-use crate::units::{format_angle, format_length, parse_angle, parse_length, Count, Unit};
+use crate::units::{format_angle, format_length, parse_angle, parse_length, Angle, Count, Unit};
 use crate::vars::{Param, VarKind, VarValue, Variables};
 use crate::{CadError, Length};
 use eh3d_project::suiteview;
@@ -249,6 +249,8 @@ pub enum Key {
     PocketDepth,
     /// The outlines of a sketch that an extrusion or a pocket takes.
     Outlines,
+    /// The draft angle of an extrusion or a pocket, in degrees.
+    Taper,
     /// How a pattern is laid out: along a line or round a centre.
     PatternLayout,
     /// How many positions a pattern has.
@@ -1306,12 +1308,14 @@ impl Window {
                     sketch,
                     height,
                     outlines,
+                    taper,
                     ..
                 }),
             ) => vec![
                 self.sketch_field(sketch, writable),
                 self.length_field(Key::Height, Msg::FieldHeight, *height, writable),
                 self.outlines_field(outlines, writable),
+                Self::taper_field(*taper, writable),
             ],
             (
                 Selection::Feature(_),
@@ -1319,6 +1323,7 @@ impl Window {
                     sketch,
                     depth,
                     outlines,
+                    taper,
                     ..
                 }),
             ) => vec![
@@ -1337,6 +1342,7 @@ impl Window {
                     },
                 },
                 self.outlines_field(outlines, writable),
+                Self::taper_field(*taper, writable),
             ],
             (Selection::Pattern(_), Some(Operation::AddPattern { pattern, .. })) => {
                 self.pattern_fields(pattern, writable)
@@ -3019,6 +3025,7 @@ impl Window {
                 sketch,
                 height,
                 outlines,
+                taper,
             } => Ok(Operation::Extrude {
                 id: *id,
                 sketch: self.edited_sketch(sketch, key, text)?,
@@ -3028,12 +3035,18 @@ impl Window {
                     *height
                 },
                 outlines: self.edited_outlines(outlines, key, text)?,
+                taper: if key == Key::Taper {
+                    parse_angle(text)?
+                } else {
+                    *taper
+                },
             }),
             Operation::Pocket {
                 id,
                 sketch,
                 depth,
                 outlines,
+                taper,
             } => Ok(Operation::Pocket {
                 id: *id,
                 sketch: self.edited_sketch(sketch, key, text)?,
@@ -3043,8 +3056,25 @@ impl Window {
                     *depth
                 },
                 outlines: self.edited_outlines(outlines, key, text)?,
+                taper: if key == Key::Taper {
+                    parse_angle(text)?
+                } else {
+                    *taper
+                },
             }),
             _ => Err(refusal()),
+        }
+    }
+
+    /// The draft angle of an extrusion or a pocket, in degrees.
+    fn taper_field(taper: Angle, writable: bool) -> Field {
+        Field {
+            key: Key::Taper,
+            label: Msg::FieldTaper,
+            text: format_angle(taper),
+            note: String::new(),
+            input: Input::Text,
+            editable: writable,
         }
     }
 
@@ -3216,7 +3246,7 @@ impl Window {
                 check_sketch_name(name)?;
                 Ok(name.to_string())
             }
-            Key::Height | Key::PocketDepth | Key::Outlines => Ok(sketch.to_string()),
+            Key::Height | Key::PocketDepth | Key::Outlines | Key::Taper => Ok(sketch.to_string()),
             _ => Err(refusal()),
         }
     }
@@ -3867,6 +3897,7 @@ impl Window {
                             sketch,
                             height: d.extrude_height,
                             outlines: Vec::new(),
+                            taper: crate::units::Angle::ZERO,
                         },
                         fill(Msg::NameExtrude.tr(self.lang), &[&n]),
                     ))
@@ -3878,6 +3909,7 @@ impl Window {
                             sketch,
                             depth,
                             outlines: Vec::new(),
+                            taper: crate::units::Angle::ZERO,
                         },
                         fill(Msg::NamePocket.tr(self.lang), &[&n]),
                     ))
@@ -6588,7 +6620,7 @@ mod tests {
         assert_eq!(features.items.len(), 1);
         assert_eq!(features.items[0].label, "Extrusion 1");
         let keys: Vec<Key> = w.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, [Key::Sketch, Key::Height, Key::Outlines]);
+        assert_eq!(keys, [Key::Sketch, Key::Height, Key::Outlines, Key::Taper]);
         // the box and 5 mm of the plate: 52 960 + 5 * (1000 - 9 pi) mm3
         assert!(close(w.info.material_nm3, material(5.0 * area_mm2())));
         set(&mut w, Key::Height, "10 mm");

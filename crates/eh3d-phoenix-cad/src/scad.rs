@@ -16,6 +16,7 @@ use crate::datum::Datum;
 use crate::enclosure::{Enclosure, Face, Feature, FeatureKind, Hole, HoleStyle, Treatment};
 use crate::fins::FinSet;
 use crate::mount::{Lid, Lip, Post};
+use crate::profile::{Outline, Profile, Pt};
 
 /// A length in nanometres as millimetres, with no trailing zeros: `1500000` is `1.5`.
 pub fn mm_text(nm: i64) -> String {
@@ -605,6 +606,12 @@ fn feature_text(enclosure: &Enclosure, feature: &Feature) -> String {
     let (u0, v0) = (feature.u0.get(), feature.v0.get());
     let mut out = String::new();
     let _ = writeln!(out, "  // {word} of the sketch {}", feature.sketch);
+    if let Some(end) = &feature.end {
+        let _ = writeln!(out, "  multmatrix([{}, {}, {}]) {{", row(0), row(1), row(2));
+        out.push_str(&drafted_text(feature, end, level, depth));
+        out.push_str("  }\n");
+        return out;
+    }
     for region in &feature.profile.regions {
         let mut points = Vec::new();
         let mut paths = Vec::new();
@@ -631,6 +638,85 @@ fn feature_text(enclosure: &Enclosure, feature: &Feature) -> String {
             points.join(", "),
             paths.join(", ")
         );
+    }
+    out
+}
+
+/// An extrusion or a pocket with a draft angle, in the frame of its face: for each region a solid
+/// with leaning sides less the solids of its holes. `linear_extrude` cannot lean a side by a
+/// distance, so each is a `polyhedron`, carried a little past both ends like the straight ones.
+fn drafted_text(feature: &Feature, end: &Profile, level: i64, depth: i64) -> String {
+    // the two heights, lower first, each with its share of the way from the start to the end
+    let past = FUSE_NM as f64 / depth as f64;
+    let (low, high) = match feature.kind {
+        FeatureKind::Extrude => ((level - FUSE_NM, -past), (level + depth, 1.0)),
+        FeatureKind::Pocket => ((level - depth, 1.0), (level + FUSE_NM, -past)),
+    };
+    // the tool of a hole goes past the solid it is taken from, at both ends
+    let wider = |at: (i64, f64), other: (i64, f64), by: i64| {
+        let per_nm = (at.1 - other.1) / (at.0 - other.0) as f64;
+        (at.0 + by, at.1 + per_nm * by as f64)
+    };
+    let (under, over) = (wider(low, high, -FUSE_NM), wider(high, low, FUSE_NM));
+    let (u0, v0) = (feature.u0.get(), feature.v0.get());
+    let solid = |a: &Outline, b: &Outline, low: (i64, f64), high: (i64, f64)| -> String {
+        let mut corners: Vec<(Pt, Pt)> = a
+            .polygon()
+            .iter()
+            .copied()
+            .zip(b.polygon().iter().copied())
+            .collect();
+        // a hole runs clockwise: turned so that every solid faces outwards
+        let twice_area: i128 = (0..corners.len())
+            .map(|i| {
+                let (p, q) = (corners[i].0, corners[(i + 1) % corners.len()].0);
+                i128::from(p.0) * i128::from(q.1) - i128::from(q.0) * i128::from(p.1)
+            })
+            .sum();
+        if twice_area < 0 {
+            corners.reverse();
+        }
+        let n = corners.len();
+        let mut points = Vec::with_capacity(2 * n);
+        for (z, share) in [low, high] {
+            for (p, q) in &corners {
+                let x = p.0 + (share * (q.0 - p.0) as f64).round() as i64;
+                let y = p.1 + (share * (q.1 - p.1) as f64).round() as i64;
+                points.push(format!(
+                    "[{}, {}, {}]",
+                    mm_text(u0 + x),
+                    mm_text(v0 + y),
+                    mm_text(z)
+                ));
+            }
+        }
+        let list = |ids: Vec<usize>| {
+            let words: Vec<String> = ids.iter().map(ToString::to_string).collect();
+            format!("[{}]", words.join(", "))
+        };
+        let mut faces = vec![list((0..n).collect()), list((n..2 * n).rev().collect())];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            faces.push(list(vec![i, n + i, n + j, j]));
+        }
+        format!(
+            "polyhedron(points = [{}], faces = [{}]);",
+            points.join(", "),
+            faces.join(", ")
+        )
+    };
+    let mut out = String::new();
+    for (region, last) in feature.profile.regions.iter().zip(&end.regions) {
+        let _ = writeln!(out, "    difference() {{");
+        let _ = writeln!(
+            out,
+            "      {}",
+            solid(&region.outer, &last.outer, low, high)
+        );
+        for (hole, at_end) in region.holes.iter().zip(&last.holes) {
+            let _ = writeln!(out, "      {}", solid(hole, at_end, under, over));
+        }
+        let _ = writeln!(out, "    }}");
     }
     out
 }

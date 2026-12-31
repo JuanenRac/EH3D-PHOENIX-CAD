@@ -73,7 +73,10 @@ use crate::{CadError, Length};
 pub const MECHANICAL_DOMAIN: &str = "mechanical";
 
 /// The newest version of the text of the domain that this program writes and reads.
-pub const DOMAIN_VERSION: u32 = 8;
+pub const DOMAIN_VERSION: u32 = 9;
+
+/// The version of a recipe that has an extrusion or a pocket with a draft angle.
+pub const TAPER_VERSION: u32 = 9;
 
 /// The version of a recipe that has a variable that holds a number or an angle: the older versions
 /// know variables that hold lengths only.
@@ -484,24 +487,28 @@ fn operation_words(op: &Operation, limits: &MechanicalLimits) -> Result<Vec<Stri
             sketch,
             height,
             outlines,
+            taper,
         } => {
             words.push("extrude".to_string());
             words.push(id.to_string());
             words.push(sketch.clone());
             words.push(height.get().to_string());
             words.extend(outlines_word(outlines));
+            words.extend(taper_word(*taper));
         }
         Operation::Pocket {
             id,
             sketch,
             depth,
             outlines,
+            taper,
         } => {
             words.push("pocket".to_string());
             words.push(id.to_string());
             words.push(sketch.clone());
             words.push(depth.map_or("through".to_string(), |d| d.get().to_string()));
             words.extend(outlines_word(outlines));
+            words.extend(taper_word(*taper));
         }
         Operation::RemoveFeature { id } => {
             words.push("remove-feature".to_string());
@@ -700,6 +707,11 @@ fn step_version(op: &Operation) -> u32 {
         | Operation::RemovePattern { .. }
         | Operation::AddFins { .. }
         | Operation::RemoveFins { .. } => 3,
+        Operation::Extrude { taper, .. } | Operation::Pocket { taper, .. }
+            if *taper != Angle::ZERO =>
+        {
+            TAPER_VERSION
+        }
         Operation::Extrude { outlines, .. } | Operation::Pocket { outlines, .. }
             if !outlines.is_empty() =>
         {
@@ -714,6 +726,33 @@ fn step_version(op: &Operation) -> u32 {
 fn outlines_word(outlines: &[ElementId]) -> Option<String> {
     let names: Vec<String> = outlines.iter().map(ElementId::to_string).collect();
     (!names.is_empty()).then(|| format!("only={}", names.join(",")))
+}
+
+/// The word `taper=N` (nano-degrees) of a draft angle; none for straight sides.
+fn taper_word(taper: Angle) -> Option<String> {
+    (taper != Angle::ZERO).then(|| format!("taper={}", taper.get()))
+}
+
+/// The last words of an extrusion or a pocket: `only=...` and `taper=...`, each optional and in
+/// that order.
+fn feature_tail(words: &[&str]) -> Result<(Vec<ElementId>, Angle), CadError> {
+    let (words, taper) = match words.split_last() {
+        Some((last, rest)) if last.starts_with("taper=") => {
+            let wrong = || bad("the draft angle of a step is not taper=N, above zero");
+            let text = &last["taper=".len()..];
+            let ndeg = text
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n > 0 && n.to_string() == text)
+                .ok_or_else(wrong)?;
+            (rest, Angle::new(ndeg).map_err(|_| wrong())?)
+        }
+        _ => (words, Angle::ZERO),
+    };
+    if words.len() > 1 {
+        return Err(bad("a step of a sketch has words that are not known"));
+    }
+    Ok((outlines_of(words)?, taper))
 }
 
 /// The outlines of that word: element names in rising order, each once.
@@ -826,22 +865,30 @@ fn operation_of(words: &[&str], limits: &MechanicalLimits) -> Result<Operation, 
         }),
         ["set-lid", "none"] => Ok(Operation::SetLid(None)),
         ["set-lid", rest @ ..] => Ok(Operation::SetLid(Some(lid_of(rest, limits)?))),
-        ["extrude", id, sketch, height, only @ ..] if only.len() <= 1 => Ok(Operation::Extrude {
-            id: id_of(id)?,
-            sketch: sketch_word(sketch)?,
-            height: length_of(height, "height of an extrusion")?,
-            outlines: outlines_of(only)?,
-        }),
-        ["pocket", id, sketch, depth, only @ ..] if only.len() <= 1 => Ok(Operation::Pocket {
-            id: id_of(id)?,
-            sketch: sketch_word(sketch)?,
-            depth: if *depth == "through" {
-                None
-            } else {
-                Some(length_of(depth, "depth of a pocket")?)
-            },
-            outlines: outlines_of(only)?,
-        }),
+        ["extrude", id, sketch, height, tail @ ..] if tail.len() <= 2 => {
+            let (outlines, taper) = feature_tail(tail)?;
+            Ok(Operation::Extrude {
+                id: id_of(id)?,
+                sketch: sketch_word(sketch)?,
+                height: length_of(height, "height of an extrusion")?,
+                outlines,
+                taper,
+            })
+        }
+        ["pocket", id, sketch, depth, tail @ ..] if tail.len() <= 2 => {
+            let (outlines, taper) = feature_tail(tail)?;
+            Ok(Operation::Pocket {
+                id: id_of(id)?,
+                sketch: sketch_word(sketch)?,
+                depth: if *depth == "through" {
+                    None
+                } else {
+                    Some(length_of(depth, "depth of a pocket")?)
+                },
+                outlines,
+                taper,
+            })
+        }
         ["remove-feature", id] => Ok(Operation::RemoveFeature { id: id_of(id)? }),
         ["add-pattern", id, "hole", rest @ ..] if rest.len() == 7 => Ok(Operation::AddPattern {
             id: id_of(id)?,
@@ -2456,7 +2503,7 @@ hole 018bcfe5-6800-7004-8000-000000000004 H4 55000000 35000000 3200000\n";
     #[test]
     fn a_domain_of_a_newer_version_is_neither_read_nor_overwritten() {
         let s = settings();
-        let future = b"mechanical 9\nwhatever \xff comes next\n".to_vec();
+        let future = b"mechanical 99\nwhatever \xff comes next\n".to_vec();
         let mut d = Document::new();
         d.set(MECHANICAL_DOMAIN, true, future.clone()).unwrap();
         d.set("notes", false, b"x".to_vec()).unwrap();
@@ -2633,6 +2680,7 @@ mod feature_tests {
                 sketch: "plate".into(),
                 height: mm(10),
                 outlines: Vec::new(),
+                taper: crate::units::Angle::ZERO,
             },
         ));
         m.steps.push(step(
@@ -2642,6 +2690,7 @@ mod feature_tests {
                 sketch: "plate".into(),
                 depth: None,
                 outlines: Vec::new(),
+                taper: crate::units::Angle::ZERO,
             },
         ));
         m.steps.push(step(
@@ -2651,6 +2700,7 @@ mod feature_tests {
                 sketch: "plate".into(),
                 depth: Some(mm(1)),
                 outlines: Vec::new(),
+                taper: crate::units::Angle::ZERO,
             },
         ));
         m.steps
@@ -2681,6 +2731,27 @@ mod feature_tests {
         ] {
             assert!(outlines_of(&[wrong]).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_step_with_a_draft_angle_is_written_as_version_nine_and_read_back() {
+        let s = Settings::defaults();
+        let mut m = with_features();
+        let Operation::Extrude { taper, .. } = &mut m.steps[0].op else {
+            panic!("the first step is an extrusion");
+        };
+        *taper = crate::units::Angle::from_deg(5).unwrap();
+        assert_eq!(m.version(), TAPER_VERSION);
+        let bytes = m.to_bytes(&s.mechanical).unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains(" plate 10000000 taper=5000000000"), "{text}");
+        let read = Mechanical::from_bytes(&bytes, &s.expr, &s.mechanical).unwrap();
+        assert_eq!(read.steps[0].op, m.steps[0].op);
+        for wrong in ["taper=0", "taper=-1", "taper=05", "taper="] {
+            assert!(feature_tail(&[wrong]).is_err(), "{wrong}");
+        }
+        let (only, taper) = feature_tail(&["only=e5", "taper=1"]).unwrap();
+        assert_eq!((only.len(), taper.get()), (1, 1));
     }
 
     #[test]
@@ -2759,7 +2830,7 @@ mod feature_tests {
     fn a_future_version_is_neither_read_nor_overwritten() {
         let s = Settings::defaults();
         let mut d = Document::new();
-        let future = b"mechanical 9\nwhatever\n".to_vec();
+        let future = b"mechanical 99\nwhatever\n".to_vec();
         d.set(MECHANICAL_DOMAIN, true, future.clone()).unwrap();
         assert_eq!(d.mechanical_version().unwrap(), Some(9));
         assert!(d.mechanical(&s.expr, &s.mechanical).is_err());
@@ -3289,7 +3360,7 @@ mod feature_tests {
         let e = parse(&plain.replacen("mechanical 1", "mechanical 4", 1)).unwrap_err();
         assert!(e.to_string().contains("has no step that needs it"), "{e}");
         // a domain of version 9 is a newer one
-        let e = parse(&plain.replacen("mechanical 1", "mechanical 9", 1)).unwrap_err();
+        let e = parse(&plain.replacen("mechanical 1", "mechanical 99", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
     }
 
@@ -3530,7 +3601,7 @@ mod feature_tests {
                 .contains("version 5 is in a domain of version 4"),
             "{e}"
         );
-        let e = parse(&good.replacen("mechanical 5", "mechanical 9", 1)).unwrap_err();
+        let e = parse(&good.replacen("mechanical 5", "mechanical 99", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
         let parts = String::from_utf8(with_parts().to_bytes(&s.mechanical).unwrap()).unwrap();
         let e = parse(&parts.replacen("mechanical 4", "mechanical 5", 1)).unwrap_err();
@@ -3728,7 +3799,7 @@ mod feature_tests {
         let mates = String::from_utf8(with_mates().to_bytes(&s.mechanical).unwrap()).unwrap();
         let e = parse(&mates.replacen("mechanical 5", "mechanical 6", 1)).unwrap_err();
         assert!(e.to_string().contains("has no step that needs it"), "{e}");
-        let e = parse(&good.replacen("mechanical 6", "mechanical 9", 1)).unwrap_err();
+        let e = parse(&good.replacen("mechanical 6", "mechanical 99", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
     }
 
@@ -4141,14 +4212,14 @@ mod scalar_tests {
         let e = parse(&text).unwrap_err();
         assert!(e.to_string().contains("no variable that needs it"), "{e}");
         // a domain of version 9 is a newer one, whatever it holds
-        let e = parse(&good.replacen("mechanical 7", "mechanical 9", 1)).unwrap_err();
+        let e = parse(&good.replacen("mechanical 7", "mechanical 99", 1)).unwrap_err();
         assert!(e.to_string().contains("newer version"), "{e}");
     }
 
     #[test]
     fn a_project_of_version_seven_is_kept_as_it_is_by_a_program_that_reads_up_to_version_six() {
         // the program of the older version meets the domain as one of a newer version: it does not
-        // read it and does not write over it; here the same rule is run with the version 9 of a
+        // read it and does not write over it; here the same rule is run with the version 99 of a
         // later program standing for the one that is newer than this one
         let s = Settings::defaults();
         let mut d = Document::new();
@@ -4157,11 +4228,11 @@ mod scalar_tests {
         assert!(d.get(MECHANICAL_DOMAIN).unwrap().critical);
         assert_eq!(d.mechanical_version().unwrap(), Some(7));
         let mut later = bytes.clone();
-        later[11] = b'9';
-        assert!(later.starts_with(b"mechanical 9\n"));
+        later.splice(11..12, *b"99");
+        assert!(later.starts_with(b"mechanical 99\n"));
         let mut other = Document::new();
         other.set(MECHANICAL_DOMAIN, true, later.clone()).unwrap();
-        assert_eq!(other.mechanical_version().unwrap(), Some(9));
+        assert_eq!(other.mechanical_version().unwrap(), Some(99));
         let e = other.mechanical(&s.expr, &s.mechanical).unwrap_err();
         assert_eq!(e.code(), "PHOENIX-CAD-018");
         assert!(e.to_string().contains("newer version"), "{e}");
