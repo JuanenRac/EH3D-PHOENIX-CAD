@@ -754,10 +754,13 @@ mod tests {
             false,
         )]);
         let mut limits = crate::interchange::ReadLimits::shipped();
-        // off by default: the part stays where it is and nothing is said
+        // off by default: the part stays where it is, and the reading says that it was not placed
         let read =
             crate::interchange::read_file_checked("a.step", text.as_bytes(), &limits).unwrap();
-        assert!(read.warnings.is_empty());
+        assert_eq!(
+            read.warnings,
+            vec![crate::stlread::ReadWarning::AssemblyNotPlaced(1, 0)]
+        );
         limits.step.place = true;
         let read =
             crate::interchange::read_file_checked("a.step", text.as_bytes(), &limits).unwrap();

@@ -44,7 +44,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
   eh3d-phoenix-cad section PROJECT.phoenixproj --axis x|y|z --at LENGTH [--format dxf|svg] [--out FILE] [--overwrite] [--lang CODE] [--config FILE]   cuts the solids of a project (the box, the parts and the turned and swept bodies) with the plane across an axis at a position (a length: 15, 15 mm, 0.5 in) and prints the outlines and the area of the material; with --out the section is written as a DXF or SVG drawing (the format is --format or the extension of the file; never over a file that exists unless --overwrite is given)
   eh3d-phoenix-cad library FILE.phoenixlib [--config FILE]                        reads a library of parts, checks it and lists its parts
   eh3d-phoenix-cad mesh-info FILE.stl|.obj|.3mf|.step|.stp|.ply|.off|.dxf|.glb [--density KG_M3 | --material NAME] [--config FILE]   reads a file of triangles (the ones this program writes or another program's stored 3MF) or a STEP file of solids made of flat faces (the limits are mesh.step_max_kib, mesh.step_max_entities and mesh.step_max_faces; a whole ball or torus whose face turns its normal inward (the material would have no end), a sphere that is not a cap, a zone between two circles about its axis or the whole of it, a surface of revolution or of extrusion of a curve that is not a B-spline or a circle, or a curved edge that is not an arc of a circle, is refused with the entity and its name) and prints, for each solid in it, its vertices, triangles, whether its surface is closed, its volume, its surface and its size, and, for a prism along an axis, its height and outlines; with a density (or a material of the settings) also its mass, centre of mass and tensor of inertia; it exits with 0 when every solid is closed and with 1 when one is not
-  eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|glb|dxf|svg|pdf|step|script|report|bill|order [--view top|front|side|sheet] [--out FILE] [--overwrite] [--force] [--ascii|--binary] [--title-field KEY=TEXT]... [--cut-line AXIS=POSITION[:LETTERS]] [--lang CODE] [--config FILE]   (nothing is written while a step of the project cannot be applied, unless --force is given) writes the model to a file: the solid as triangles (stl), as a Wavefront file (obj), as a 3MF package (3mf) or as a glTF scene with a node and a colour for each solid (glb), the plan, front or side, or all three on one sheet, as a drawing (dxf, svg), all three on one sheet as a PDF file of one page (pdf, which is always the sheet), the STEP file, the OpenSCAD-style script, the fit report, the bill of materials or the order sheet (an HTML page with the bars to buy, the holes to drill and the parts with their cost, in the language of --lang)
+  eh3d-phoenix-cad export PROJECT.phoenixproj --format stl|obj|3mf|glb|dxf|svg|pdf|step|script|report|bill|order [--view top|front|side|sheet] [--out FILE] [--overwrite] [--force] [--fabrication] [--ascii|--binary] [--title-field KEY=TEXT]... [--cut-line AXIS=POSITION[:LETTERS]] [--lang CODE] [--config FILE]   (nothing is written while a step of the project cannot be applied, unless --force is given) writes the model to a file: the solid as triangles (stl), as a Wavefront file (obj), as a 3MF package (3mf) or as a glTF scene with a node and a colour for each solid (glb), the plan, front or side, or all three on one sheet, as a drawing (dxf, svg), all three on one sheet as a PDF file of one page (pdf, which is always the sheet), the STEP file, the OpenSCAD-style script, the fit report, the bill of materials or the order sheet (an HTML page with the bars to buy, the holes to drill and the parts with their cost, in the language of --lang)
   eh3d-phoenix-cad faces PROJECT.phoenixproj --from FACE[:inner|:outer] --to FACE[:inner|:outer] [--lang CODE] [--config FILE]   measures between two faces of the box (front, back, left, right, top or bottom, the outer face of the wall unless :inner is given): the distance in millimetres between parallel faces (a wall, the inner height, the outer width) and the angle, 0 for parallel faces and 90 for faces that meet; the same face on the same side is refused
   eh3d-phoenix-cad sketch-edit SKETCH.phoenixsketch --op chamfer|trim|extend|linear|circular|offset|reference|driving|ellipse|spline|tangent [--out FILE] [--overwrite] [--config FILE] ...   edits a sketch file the way the buttons of the sketch window do (elements are named as in the file, like e5; lengths are in mm or with a unit): chamfer --lines e5,e6 --distance 3; trim --line e5 --cutter e6 [--drop e1]; extend --line e5 --to e6; linear --items e1,e2 --step DX,DY --count N; circular --items e1 --center e3 --count N [--step DEGREES]; offset --items e5,e6,e7,e8 --distance D (negative goes inwards); ellipse --points \"CX,CY;AX,AY\" --distance B (centre, end of the first semi-axis, second semi-axis); spline --points \"X,Y;X,Y;X,Y;X,Y\" (four or more control points); tangent --items e3 --points \"FX,FY;SX,SY\" (a line from the first place that touches a circle, arc, ellipse or span of a spline on the side of the second) or --items e3,e7 --points \"SX,SY;SX,SY\" (a line that touches two circles or arcs on the sides given); reference --constraint c3 makes a dimension a reference (it reads the drawing and holds nothing, with the value of now and no formula) and driving --constraint c3 makes it hold the drawing again; the edited sketch is written to --out, or over the file itself with --overwrite, and a refused edit writes nothing
   eh3d-phoenix-cad server-status [--metrics] [--lang CODE] [--config FILE]        asks the EH3D server named in the [server] section of the settings (server_address, server_token, server_machine, server_timeout_s, server_retries, server_mdns, server_max_answer_mib, server_token_fixed, server_error_body_bytes) how it is: its name, version and state; --metrics adds what the link has done (requests, tries, retries, answers, losses and the latency of the answers, never a token or an address); with no address nothing is sent anywhere
@@ -134,7 +134,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
 --config FILE reads a settings file over the defaults: it only needs the keys it changes (see the output of config).
 check exits with 0 when every step was applied and the board fits, and with 1 when a step was refused or the board does not fit.
 interference exits with 0 when every step was applied and no two parts share volume, and with 1 when one does.
-export never writes over a file that exists unless --overwrite is given; --title-field (organisation, title, number, revision or author, as often as needed) turns the title block of a drawing on with those texts and --cut-line (x=40 mm, z=1.5 in:B) draws the cutting line of a plane in a dxf or svg view, over the settings title_block and drawing.cut_line; --out defaults to the name of the project with the extension of the format, in the current folder; --view is for dxf and svg (the plan, top, is the default); --ascii or --binary overrides the setting mesh.stl_binary for stl. It exits with 0 when the file was written and with 1 when it was not (the code of the reason is printed).";
+export never writes over a file that exists unless --overwrite is given; --title-field (organisation, title, number, revision or author, as often as needed) turns the title block of a drawing on with those texts and --cut-line (x=40 mm, z=1.5 in:B) draws the cutting line of a plane in a dxf or svg view, over the settings title_block and drawing.cut_line; --out defaults to the name of the project with the extension of the format, in the current folder; --view is for dxf and svg (the plan, top, is the default); --ascii or --binary overrides the setting mesh.stl_binary for stl; --fabrication (stl, obj, 3mf, glb and step only) writes the model for fabrication, with every hole widened by the printer profile of the settings. It exits with 0 when the file was written and with 1 when it was not (the code of the reason is printed).";
 
 /// The settings of the library and of the window, with the keys of a user file put over the defaults.
 fn load_settings(config: Option<&Path>) -> Result<(Settings, UiSettings), String> {
@@ -203,10 +203,7 @@ fn open_project(args: &[String], command: &str) -> Result<(Window, Lang), String
     let file = file.ok_or_else(|| format!("{command} needs a project file"))?;
     let (settings, ui) = load_settings(config.as_deref())?;
     let mut win = Window::new(lang, settings, ui).map_err(|e| error_text(&e, lang))?;
-    win.sketch_settings = load_solver_settings(config.as_deref())?;
-    if let Some(path) = &config {
-        win.use_history_config(path)?;
-    }
+    apply_config(&mut win, config.as_deref())?;
     if !win.open(&file) {
         return Err(format!("{}: {}", file.display(), win.status.text(lang)));
     }
@@ -214,6 +211,16 @@ fn open_project(args: &[String], command: &str) -> Result<(Window, Lang), String
         eprintln!("note: {}", win.status.text(lang));
     }
     Ok((win, lang))
+}
+
+/// The settings of the sketches and of the history of a settings file, for a window that reads a
+/// project: every command that opens one sees the same model.
+fn apply_config(win: &mut Window, config: Option<&Path>) -> Result<(), String> {
+    win.sketch_settings = load_solver_settings(config)?;
+    if let Some(path) = config {
+        win.use_history_config(path)?;
+    }
+    Ok(())
 }
 
 /// `check`: reads a project and says what the model makes of it. The answer is whether every step
@@ -277,8 +284,12 @@ fn take_lang(args: &[String]) -> Result<(Lang, Vec<String>), String> {
 fn open_for_report(file: &Path, config: Option<&Path>, lang: Lang) -> Result<Window, String> {
     let (settings, ui) = load_settings(config)?;
     let mut win = Window::new(lang, settings, ui).map_err(|e| error_text(&e, lang))?;
+    apply_config(&mut win, config)?;
     if !win.open(file) {
         return Err(format!("{}: {}", file.display(), win.status.text(lang)));
+    }
+    if win.status.is_problem() {
+        eprintln!("note: {}", win.status.text(lang));
     }
     Ok(win)
 }
@@ -286,12 +297,8 @@ fn open_for_report(file: &Path, config: Option<&Path>, lang: Lang) -> Result<Win
 /// `bill`: reads a project and prints the bill of materials of the parts placed in it.
 fn run_bill(args: &[String]) -> Result<bool, String> {
     let (file, config) = file_and_config(args, "project file")?;
-    let (settings, ui) = load_settings(config.as_deref())?;
     let lang = Lang::En;
-    let mut win = Window::new(lang, settings, ui).map_err(|e| error_text(&e, lang))?;
-    if !win.open(&file) {
-        return Err(format!("{}: {}", file.display(), win.status.text(lang)));
-    }
+    let win = open_for_report(&file, config.as_deref(), lang)?;
     let csv = win.bill_csv_text().map_err(|e| error_text(&e, lang))?;
     print!("{csv}");
     Ok(win.info.failed == 0)
@@ -1807,6 +1814,7 @@ fn run_export(args: &[String]) -> Result<bool, String> {
     let mut sheet = false;
     let mut overwrite = false;
     let mut force = false;
+    let mut fabrication = false;
     let mut binary: Option<bool> = None;
     let mut title_fields: Vec<(String, String)> = Vec::new();
     let mut cut_line: Option<String> = None;
@@ -1846,6 +1854,7 @@ fn run_export(args: &[String]) -> Result<bool, String> {
             "--out" => out = Some(PathBuf::from(iter.next().ok_or("--out needs a file")?)),
             "--overwrite" => overwrite = true,
             "--force" => force = true,
+            "--fabrication" => fabrication = true,
             "--ascii" => binary = Some(false),
             "--binary" => binary = Some(true),
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
@@ -1863,9 +1872,13 @@ fn run_export(args: &[String]) -> Result<bool, String> {
     if binary.is_some() && format != Format::Stl {
         return Err("--ascii and --binary are only for the format stl".to_owned());
     }
+    if fabrication && !format.takes_fabrication() {
+        return Err("--fabrication is only for the formats stl, obj, 3mf, glb and step".to_owned());
+    }
     let (settings, ui) = load_settings(config.as_deref())?;
     let mut win = Window::new(lang, settings, ui).map_err(|e| error_text(&e, lang))?;
-    win.sketch_settings = load_solver_settings(config.as_deref())?;
+    apply_config(&mut win, config.as_deref())?;
+    win.export_fabrication = fabrication;
     if let Some(b) = binary {
         win.settings.mesh.binary = b;
     }
@@ -1908,6 +1921,9 @@ fn run_export(args: &[String]) -> Result<bool, String> {
     }
     if win.export_to(format, &path, overwrite) {
         println!("{}", win.status.text(lang));
+        if fabrication {
+            println!("{}", Msg::ExportFabrication.tr(lang));
+        }
         Ok(true)
     } else {
         Err(win.status.text(lang))

@@ -81,7 +81,10 @@ fn what_is_not_read_beside_a_solid_is_said() {
     let said = warned(&text);
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(said[0].0, "ignored");
-    assert!(said[0].1.contains("SHELL_BASED_SURFACE_MODEL x2"), "{said:?}");
+    assert!(
+        said[0].1.contains("SHELL_BASED_SURFACE_MODEL x2"),
+        "{said:?}"
+    );
     assert!(said[0].1.contains("TESSELLATED_SOLID x1"), "{said:?}");
 }
 

@@ -39,6 +39,8 @@ pub enum Kind {
     Text,
     /// Several words, each an argument of its own.
     Several,
+    /// Several files, one to a line, each an argument of its own (a path may hold spaces).
+    Files,
     /// A quantity with a unit.
     Quantity(&'static str),
     /// A whole number between two limits.
@@ -2498,7 +2500,7 @@ pub const COMMANDS: &[Command] = &[
             "ファイルを一つにまとめる"
         ],
         [
-            need("", FILEIN, Kind::Several),
+            need("", FILEIN, Kind::Files),
             need("--out", OUTF, Kind::Out),
             arg("--ascii", ASCIIW, Kind::Flag(false)),
             OVERW
@@ -3371,6 +3373,13 @@ pub fn line(
             Kind::Several => out
                 .args
                 .extend(value.split_whitespace().map(str::to_string)),
+            Kind::Files => out.args.extend(
+                value
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string),
+            ),
             _ => {
                 if option {
                     out.args.push(a.flag.to_string());

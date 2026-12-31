@@ -19,7 +19,7 @@ use crate::enclosure::Face;
 use crate::export::Format;
 use crate::lang::{fill, Lang, Msg};
 use crate::panels::{default_drawing_name, Panel, PanelState, SketchFormat};
-use crate::plans::panel::{FormAction, PlanForm, PlanState, Tone as PlanTone};
+use crate::plans::panel::{FormAction, PlanForm, PlanState, SheetItem, Tone as PlanTone};
 use crate::plans::prim::{Anchor as PlanAnchor, Shape as PlanShape};
 use crate::scene::{Kind, Line2};
 use crate::shot::{ShotRequest, ShotTheme, StartView, PATIENCE_FRAMES};
@@ -980,6 +980,7 @@ impl App {
     /// starts as the settings say, and the name suggested follows the project.
     fn export_dialog(&mut self, format: Format) {
         self.win.export_format = format;
+        self.win.export_fabrication = false;
         self.dialog = Some(Dialog {
             suite: None,
             browser: Browser::new(self.folder(), &[format.extension()]),
@@ -2541,7 +2542,12 @@ impl App {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        match show_dialog(ctx, &mut dialog, self.win.lang) {
+        match show_dialog(
+            ctx,
+            &mut dialog,
+            &mut self.win.export_fabrication,
+            self.win.lang,
+        ) {
             None => self.dialog = Some(dialog),
             Some(Outcome::Cancel) => self.name_asked = None,
             Some(Outcome::Pick(path)) => {
@@ -2654,7 +2660,12 @@ fn style_of(line: &Line2, board: Color32) -> (Color32, f32) {
 
 /// Draws the window that opens a file (or asks for the name of the file to write) and says what
 /// the person chose.
-fn show_dialog(ctx: &egui::Context, d: &mut Dialog, lang: Lang) -> Option<Outcome> {
+fn show_dialog(
+    ctx: &egui::Context,
+    d: &mut Dialog,
+    fabrication: &mut bool,
+    lang: Lang,
+) -> Option<Outcome> {
     let mut outcome = None;
     let mut open = true;
     let title = match (d.sketch, d.save.is_some()) {
@@ -2750,6 +2761,9 @@ fn show_dialog(ctx: &egui::Context, d: &mut Dialog, lang: Lang) -> Option<Outcom
             ui.separator();
             if d.export.is_some() || d.suite == Some(SuiteAsk::SaveAs) {
                 ui.checkbox(&mut d.overwrite, Msg::ExportOverwrite.tr(lang));
+            }
+            if d.export.is_some_and(Format::takes_fabrication) {
+                ui.checkbox(fabrication, Msg::ExportFabrication.tr(lang));
             }
             ui.horizontal(|ui| {
                 if let Some(name) = d.save.as_mut() {
@@ -3588,7 +3602,7 @@ impl App {
         // the project that is open is read when it changes
         if self.plans_seen != self.win.path {
             self.plans_seen = self.win.path.clone();
-            self.plans = PlanState::with_defaults();
+            self.plans = self.win.plan_state();
             if let Some(path) = self.win.path.clone() {
                 if let Err(e) = self.plans.load(&path, lang) {
                     self.plans.note = Some(PlanState::error_line(&e, lang));
@@ -3597,6 +3611,9 @@ impl App {
         }
         let mut action: Option<&'static str> = None;
         let mut form_action: Option<FormAction> = None;
+        let mut removed: Option<SheetItem> = None;
+        let mut undo = false;
+        let items = self.plans.removable(lang);
         let choices = self.plans.view_choices();
         let kinds = self.plans_form.kinds(&self.plans);
         let mut toggles: Vec<(String, bool)> = Vec::new();
@@ -3625,6 +3642,12 @@ impl App {
                 if ui.button(Msg::PlExport.tr(lang)).clicked() {
                     action = Some("svg");
                 }
+                if ui
+                    .add_enabled(self.plans.can_undo(), egui::Button::new(Msg::Undo.tr(lang)))
+                    .clicked()
+                {
+                    undo = true;
+                }
             }
         });
         let lines = self.plans.lines(lang);
@@ -3643,6 +3666,18 @@ impl App {
             if has_sheet && !choices.is_empty() {
                 // one set of buttons, with no modes: the sheet is changed from here and by dragging
                 let form = &mut self.plans_form;
+                egui::CollapsingHeader::new(Msg::RemoveVariable.tr(lang))
+                    .id_salt("plans_remove")
+                    .show(ui, |ui| {
+                        for (item, name) in &items {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("x").clicked() {
+                                    removed = Some(*item);
+                                }
+                                ui.label(name.as_str());
+                            });
+                        }
+                    });
                 egui::CollapsingHeader::new(Msg::PlEditSheet.tr(lang))
                     .default_open(true)
                     .show(ui, |ui| {
@@ -3994,6 +4029,17 @@ impl App {
                 self.plans.note = Some(PlanState::error_line(&e, lang));
             }
         }
+        if let Some(item) = removed {
+            if let Err(e) = self.plans.remove(item, lang) {
+                self.plans.note = Some(PlanState::error_line(&e, lang));
+            }
+        }
+        if undo {
+            if let Err(e) = self.plans.undo(lang) {
+                self.plans.note = Some(PlanState::error_line(&e, lang));
+            }
+        }
+        let before = self.plans.plan.clone();
         for (name, lock) in toggles {
             let r = if lock {
                 self.plans.toggle_locked(&name, lang)
@@ -4024,6 +4070,10 @@ impl App {
         };
         if let Err(e) = result {
             self.plans.note = Some(PlanState::error_line(&e, lang));
+        }
+        // a save is where the history of the sheet starts again
+        if action != Some("save") {
+            self.plans.remember(before);
         }
     }
 
@@ -4626,6 +4676,7 @@ fn make_window(start: Start) -> Result<(Window, SketchEditor, StartView), String
     win.sketch_settings = start.solver;
     if let Some(path) = &start.config {
         win.use_history_config(path)?;
+        win.use_sheet_config(path)?;
     }
     if let Some(path) = start.project {
         // a file of the suite opens as it does from the menu, signatures told

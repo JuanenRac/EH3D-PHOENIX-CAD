@@ -40,6 +40,9 @@ pub enum ReadWarning {
     /// A STEP file was read with the parts of its assemblies moved to the places that their
     /// occurrences give them, which has only been checked against files written for the tests.
     UnverifiedPlacement,
+    /// A STEP file was read with the placements off although its assemblies place parts: the
+    /// places that were not used and the copies that are therefore missing.
+    AssemblyNotPlaced(usize, usize),
 }
 
 impl ReadWarning {
@@ -53,6 +56,7 @@ impl ReadWarning {
             ReadWarning::Ignored(_) => "ignored",
             ReadWarning::UnverifiedSweptSurface => "unverified_swept_surface",
             ReadWarning::UnverifiedPlacement => "unverified_placement",
+            ReadWarning::AssemblyNotPlaced(..) => "assembly_not_placed",
         }
     }
 }

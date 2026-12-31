@@ -209,9 +209,17 @@ impl<'a, 'm> Index<'a, 'm> {
             definitions: BTreeMap::new(),
             placed: BTreeMap::new(),
         };
+        // pairs of representations that a plain relationship ties together
+        let mut related: Vec<(usize, usize)> = Vec::new();
         for (id, e) in map {
             let name = e.name.as_str();
-            if name.ends_with("SHAPE_REPRESENTATION")
+            if name == "SHAPE_REPRESENTATION_RELATIONSHIP" {
+                if let (Some(first), Some(second)) =
+                    (reference(e.args.get(2)), reference(e.args.get(3)))
+                {
+                    related.push((first, second));
+                }
+            } else if name.ends_with("SHAPE_REPRESENTATION")
                 && name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
             {
                 if let Some(Arg::List(items)) = e.args.get(1) {
@@ -246,6 +254,17 @@ impl<'a, 'm> Index<'a, 'm> {
             ) {
                 if let Some(child) = reference(e.args.get(4)) {
                     index.placed.entry(child).or_default().push(*id);
+                }
+            }
+        }
+        // a representation that no product names takes the product of the one it is tied to
+        let named = index.shapes.clone();
+        for (first, second) in related {
+            for (from, to) in [(first, second), (second, first)] {
+                if let Some(shapes) = named.get(&from) {
+                    if !named.contains_key(&to) {
+                        index.shapes.entry(to).or_default().extend(shapes);
+                    }
                 }
             }
         }

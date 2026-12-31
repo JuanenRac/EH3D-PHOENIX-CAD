@@ -527,6 +527,16 @@ impl App {
                         Kind::Text | Kind::Several => {
                             ui.add(egui::TextEdit::singleline(value).desired_width(box_width));
                         }
+                        Kind::Files => {
+                            ui.add(
+                                egui::TextEdit::multiline(value)
+                                    .desired_rows(3)
+                                    .desired_width(box_width),
+                            );
+                            if ui.button(say(&BROWSE, lang)).clicked() {
+                                browse = Some(i);
+                            }
+                        }
                         Kind::Quantity(unit) => {
                             controls::unit_field(ui, value, unit, 0.5, 140.0);
                         }
@@ -623,7 +633,16 @@ impl App {
         }
         if let Some((i, path)) = picked {
             if let Some(value) = form.values.get_mut(i) {
-                *value = path.display().to_string();
+                let chosen = path.display().to_string();
+                if command.args.get(i).is_some_and(|a| a.kind == Kind::Files) {
+                    // a file that is picked is added to the list, on a line of its own
+                    if !value.is_empty() && !value.ends_with('\n') {
+                        value.push('\n');
+                    }
+                    value.push_str(&chosen);
+                } else {
+                    *value = chosen;
+                }
             }
             form.browse = None;
         }

@@ -65,6 +65,10 @@ pub fn warning_text(w: &ReadWarning, lang: crate::lang::Lang) -> String {
         ReadWarning::Ignored(what) => fill(Msg::ReadWarnIgnored.tr(lang), &[what]),
         ReadWarning::UnverifiedSweptSurface => Msg::ReadWarnUnverifiedSwept.tr(lang).to_owned(),
         ReadWarning::UnverifiedPlacement => Msg::ReadWarnUnverifiedPlacement.tr(lang).to_owned(),
+        ReadWarning::AssemblyNotPlaced(places, repetitions) => fill(
+            Msg::ReadWarnNotPlaced.tr(lang),
+            &[&places.to_string(), &repetitions.to_string()],
+        ),
     }
 }
 

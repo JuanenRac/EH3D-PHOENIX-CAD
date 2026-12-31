@@ -59,7 +59,9 @@ fn the_reports_and_the_export_refuse_a_history_setting_that_check_refuses() {
     for args in [
         vec!["bill", FRAME, "--config", &config],
         vec!["cutplan", FRAME, "--config", &config],
-        vec!["export", BOX, "--format", "stl", "--out", &out, "--config", &config],
+        vec![
+            "export", BOX, "--format", "stl", "--out", &out, "--config", &config,
+        ],
     ] {
         let (code, _, err) = run(&args);
         assert_ne!(code, 0, "{args:?}");
@@ -71,7 +73,9 @@ fn the_reports_and_the_export_refuse_a_history_setting_that_check_refuses() {
 fn the_model_for_fabrication_can_be_exported_and_is_not_the_default() {
     let dir = Scratch::new("fabrication");
     let (plain, wide) = (dir.file("plain.stl"), dir.file("wide.stl"));
-    let (code, _, err) = run(&["export", BOX, "--format", "stl", "--ascii", "--out", &plain]);
+    let (code, _, err) = run(&[
+        "export", BOX, "--format", "stl", "--ascii", "--out", &plain, "--lang", "en",
+    ]);
     assert_eq!(code, 0, "{err}");
     let (code, said, err) = run(&[
         "export",
@@ -82,6 +86,8 @@ fn the_model_for_fabrication_can_be_exported_and_is_not_the_default() {
         "--fabrication",
         "--out",
         &wide,
+        "--lang",
+        "en",
     ]);
     assert_eq!(code, 0, "{err}");
     assert!(said.contains("fabrication"), "{said}");

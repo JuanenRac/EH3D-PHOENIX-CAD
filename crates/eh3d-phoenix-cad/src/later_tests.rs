@@ -128,11 +128,7 @@ fn a_list_of_files_keeps_a_path_with_spaces_whole() {
     let line = crate::toolbox::line(command, &values, "en", None).unwrap();
     assert_eq!(
         &line.args[..3],
-        [
-            "mesh-merge",
-            "C:\\My parts\\a.stl",
-            "C:\\My parts\\b.stl"
-        ]
+        ["mesh-merge", "C:\\My parts\\a.stl", "C:\\My parts\\b.stl"]
     );
 }
 

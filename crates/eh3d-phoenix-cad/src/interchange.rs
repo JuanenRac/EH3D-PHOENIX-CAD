@@ -882,6 +882,15 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             if notes.placed {
                 warnings.push(crate::stlread::ReadWarning::UnverifiedPlacement);
             }
+            if notes.unplaced_places > 0 {
+                warnings.push(crate::stlread::ReadWarning::AssemblyNotPlaced(
+                    notes.unplaced_places,
+                    notes.unplaced_repetitions,
+                ));
+            }
+            if let Some(what) = notes.left_out() {
+                warnings.push(crate::stlread::ReadWarning::Ignored(what));
+            }
             bodies
         }
         "ply" => {
