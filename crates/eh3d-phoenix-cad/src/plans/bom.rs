@@ -66,13 +66,14 @@ pub fn part_nodes(
             .map(|n| n.id)
             .collect(),
     };
-    let mut stack: Vec<(Id, u64)> = roots.into_iter().rev().map(|r| (r, 1)).collect();
-    let mut out: Vec<(Id, u64)> = Vec::new();
-    let mut steps = 0usize;
-    while let Some((id, mult)) = stack.pop() {
-        steps += 1;
-        if steps > dag.len().saturating_mul(64).saturating_add(64) {
-            return Err(CadError::Plan("the walk of the bill does not end".into()));
+    // every node is visited once, however many times it is used: what it is made of with how
+    // many times, and whether it is a part of its own
+    let mut uses: BTreeMap<Id, Vec<(Id, u64)>> = BTreeMap::new();
+    let mut found: Vec<(Id, bool)> = Vec::new();
+    let mut stack: Vec<Id> = roots.iter().rev().copied().collect();
+    while let Some(id) = stack.pop() {
+        if uses.contains_key(&id) {
+            continue;
         }
         let Some(node) = dag.node(id) else { continue };
         let Kind::Feature {
@@ -84,28 +85,12 @@ pub fn part_nodes(
         else {
             continue;
         };
-        let add = |out: &mut Vec<(Id, u64)>| -> Result<(), CadError> {
-            match out.iter_mut().find(|(i, _)| *i == id) {
-                Some(l) => l.1 = l.1.saturating_add(mult),
-                None => {
-                    if out.len() >= max_parts {
-                        return Err(CadError::Plan(format!(
-                            "more than {max_parts} parts in the bill"
-                        )));
-                    }
-                    out.push((id, mult));
-                }
-            }
-            Ok(())
-        };
-        if *suppressed {
-            if let Some(first) = inputs.first() {
-                stack.push((*first, mult));
-            }
-            continue;
-        }
+        let mut made_of: Vec<(Id, u64)> = Vec::new();
+        let mut part = false;
+        let first = inputs.first().copied();
         match op {
-            Op::Box | Op::Thread | Op::Intersection => add(&mut out)?,
+            _ if *suppressed => made_of.extend(first.map(|i| (i, 1))),
+            Op::Box | Op::Thread | Op::Intersection => part = true,
             Op::Move
             | Op::Difference
             | Op::Rotate
@@ -113,11 +98,7 @@ pub fn part_nodes(
             | Op::ThreadHole
             | Op::Grow
             | Op::Shrink
-            | Op::Shell => {
-                if let Some(first) = inputs.first() {
-                    stack.push((*first, mult));
-                }
-            }
+            | Op::Shell => made_of.extend(first.map(|i| (i, 1))),
             Op::Array => {
                 let n = match dag.eval_param(id, "count", cfg)? {
                     Value::Number(r) if r.is_integer() && r.numer() >= 1 => {
@@ -125,21 +106,56 @@ pub fn part_nodes(
                     }
                     _ => 1,
                 };
-                if let Some(first) = inputs.first() {
-                    stack.push((*first, mult.saturating_mul(n)));
-                }
+                made_of.extend(first.map(|i| (i, n)));
             }
-            Op::Mirror => {
-                if let Some(first) = inputs.first() {
-                    stack.push((*first, mult.saturating_mul(2)));
-                }
-            }
-            Op::Union => {
-                for i in inputs.iter().rev() {
-                    stack.push((*i, mult));
+            Op::Mirror => made_of.extend(first.map(|i| (i, 2))),
+            Op::Union => made_of.extend(inputs.iter().map(|i| (*i, 1))),
+        }
+        stack.extend(made_of.iter().rev().map(|(i, _)| *i));
+        found.push((id, part));
+        uses.insert(id, made_of);
+    }
+    // the quantities go down from what uses to what is used, each node after all that use it
+    let mut waiting: BTreeMap<Id, usize> = BTreeMap::new();
+    for (child, _) in uses.values().flatten() {
+        *waiting.entry(*child).or_default() += 1;
+    }
+    let mut quantity: BTreeMap<Id, u64> = BTreeMap::new();
+    for root in &roots {
+        quantity.insert(*root, 1);
+    }
+    let mut ready: Vec<Id> = uses
+        .keys()
+        .filter(|id| !waiting.contains_key(id))
+        .copied()
+        .collect();
+    let mut done = 0usize;
+    while let Some(id) = ready.pop() {
+        done += 1;
+        let times = quantity.get(&id).copied().unwrap_or(0);
+        for (child, factor) in uses.get(&id).into_iter().flatten() {
+            let sum = quantity.entry(*child).or_default();
+            *sum = sum.saturating_add(times.saturating_mul(*factor));
+            if let Some(left) = waiting.get_mut(child) {
+                *left -= 1;
+                if *left == 0 && uses.contains_key(child) {
+                    ready.push(*child);
                 }
             }
         }
+    }
+    if done != uses.len() {
+        return Err(CadError::Plan("the walk of the bill does not end".into()));
+    }
+    let out: Vec<(Id, u64)> = found
+        .into_iter()
+        .filter(|(_, part)| *part)
+        .map(|(id, _)| (id, quantity.get(&id).copied().unwrap_or(0)))
+        .collect();
+    if out.len() > max_parts {
+        return Err(CadError::Plan(format!(
+            "more than {max_parts} parts in the bill"
+        )));
     }
     Ok(out)
 }

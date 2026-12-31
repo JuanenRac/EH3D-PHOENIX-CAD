@@ -929,6 +929,33 @@ fn parts_history() -> FeatureDag {
 }
 
 #[test]
+fn a_part_doubled_many_times_is_counted_without_walking_every_copy() {
+    let c = cfg();
+    let mut d = FeatureDag::new(HistorySettings::defaults());
+    let seed = [
+        ("x", "0 mm"),
+        ("y", "0 mm"),
+        ("z", "0 mm"),
+        ("sx", "10 mm"),
+        ("sy", "10 mm"),
+        ("sz", "10 mm"),
+    ];
+    d.add_feature(id(2), "seed", Op::Box, &[], &seed, &c)
+        .unwrap();
+    let mut last = id(2);
+    for k in 0..20 {
+        let (moved, both) = (id(100 + 2 * k), id(101 + 2 * k));
+        let by = [("dx", "0 mm"), ("dy", "0 mm"), ("dz", "0 mm")];
+        d.add_feature(moved, &format!("m{k}"), Op::Move, &[last], &by, &c)
+            .unwrap();
+        d.add_feature(both, &format!("u{k}"), Op::Union, &[last, moved], &[], &c)
+            .unwrap();
+        last = both;
+    }
+    assert_eq!(part_nodes(&d, &c, 100).unwrap(), vec![(id(2), 1 << 20)]);
+}
+
+#[test]
 fn bom_numbers() {
     let c = cfg();
     let s = sheet();
