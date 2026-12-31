@@ -544,4 +544,24 @@ mod tests {
         assert!(text.contains("  bar 1: 400 + 300 + 200 (offcut 81 mm)\n"));
         assert!(text.ends_with("2 bars in all\n"));
     }
+
+    fn walled(wall_mm: i64) -> Part {
+        let mut part = bar("tube", 1000);
+        if let Shape::Profile { wall, .. } = &mut part.shape {
+            *wall = mm(wall_mm);
+        }
+        part
+    }
+
+    #[test]
+    fn two_profiles_with_one_name_and_other_walls_are_cut_and_billed_apart() {
+        let placed = [cut(&walled(1), 300), cut(&walled(2), 300)];
+        let made = plan(placed.iter(), &settings()).unwrap();
+        assert_eq!(made.lines.len(), 2);
+        assert_ne!(made.lines[0].part, made.lines[1].part);
+        let densities = std::collections::BTreeMap::from([("aluminium".to_owned(), 2700u32)]);
+        let bill = crate::catalog::bill(placed.iter(), &densities).unwrap();
+        assert_eq!(bill.lines.len(), 2);
+        assert_ne!(bill.lines[0].part, bill.lines[1].part);
+    }
 }

@@ -955,4 +955,30 @@ mod tests {
             assert!((cap - section.area_mm2).abs() < 1e-3 * section.area_mm2.max(1.0));
         }
     }
+
+    #[test]
+    fn a_cut_through_tubes_one_inside_another_is_capped() {
+        let parts = [
+            (cuboid([0.0, 0.0, 0.0], [30.0, 30.0, 10.0]), false),
+            (cuboid([5.0, 5.0, 2.0], [20.0, 20.0, 6.0]), true),
+            (cuboid([10.0, 10.0, 3.0], [10.0, 10.0, 4.0]), false),
+            (cuboid([13.0, 13.0, 4.0], [4.0, 4.0, 2.0]), true),
+        ];
+        let mut solid = Mesh::default();
+        for (part, hollow) in parts {
+            let first = solid.vertices.len() as u32;
+            solid.vertices.extend(part.vertices.iter().copied());
+            solid.triangles.extend(part.triangles.iter().map(|t| {
+                let [a, b, c] = t.map(|i| i + first);
+                if hollow {
+                    [a, c, b]
+                } else {
+                    [a, b, c]
+                }
+            }));
+        }
+        let cut = clip_plane(&solid, Axis::Z, 5.0 * NM_PER_MM, true).unwrap();
+        assert!(cut.capped);
+        assert!((mm3(&cut.mesh) - 3484.0).abs() < 1e-6, "{}", mm3(&cut.mesh));
+    }
 }

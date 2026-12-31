@@ -530,4 +530,16 @@ mod tests {
             assert_eq!(found.is_empty(), height <= 13, "{height}");
         }
     }
+
+    #[test]
+    fn a_disabled_opening_is_not_added_a_second_time() {
+        let (settings, artifact, mut mech) = made();
+        apply_openings(&settings, &mut mech, &artifact, mm(0)).unwrap();
+        let last = mech.steps.len() - 1;
+        mech.steps[last].suppressed = true;
+        let steps = mech.steps.len();
+        apply_openings(&settings, &mut mech, &artifact, mm(0)).unwrap();
+        assert_eq!(mech.steps.len(), steps);
+        assert!(mech.steps[last].suppressed);
+    }
 }

@@ -313,3 +313,25 @@ fn a_union_keeps_apart_what_only_touches_along_an_edge() {
     assert!(u.closed);
     near(mm3(&u.mesh), 2000.0);
 }
+
+#[test]
+fn a_cut_right_through_leaves_no_skin_over_the_opening() {
+    let block = cuboid([0.0; 3], [10.0; 3]);
+    let core = cuboid([3.0, 3.0, 0.0], [7.0, 7.0, 10.0]);
+    let out = run(&block, &core, Op::Difference);
+    assert!(out.closed);
+    for t in &out.mesh.triangles {
+        let [a, b, c] = out.mesh.corners(t);
+        let n = out.mesh.normal(t);
+        let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if len == 0.0 || (n[2] / len).abs() < 0.5 {
+            continue;
+        }
+        let x = (a[0] + b[0] + c[0]) / 3.0 / MM;
+        let y = (a[1] + b[1] + c[1]) / 3.0 / MM;
+        assert!(
+            !(3.01..6.99).contains(&x) || !(3.01..6.99).contains(&y),
+            "a face at {x} {y} closes the opening"
+        );
+    }
+}

@@ -320,4 +320,19 @@ mod tests {
         assert_eq!(r[0].detail, "head 6 depth 1.5");
         assert_eq!(r[0].style, "counterbored");
     }
+
+    #[test]
+    fn the_holes_of_the_screws_of_the_lid_are_in_the_table() {
+        let mut e = model();
+        e.apply(Operation::SetLid(Some(crate::mount::Lid {
+            fixing: crate::mount::LidFixing::Corners { inset: mm(5) },
+            screw: "M3".into(),
+            hole_diameter: mm(3),
+            style: HoleStyle::Plain,
+            clearance: Length::new(200_000).unwrap(),
+            lip: None,
+        })))
+        .unwrap();
+        assert_eq!(rows(&e).len(), 4);
+    }
 }

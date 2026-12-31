@@ -1097,4 +1097,21 @@ mod tests {
         // half a square millimetre round a circle a third of a millimetre out from the boss
         assert!((added - 0.5 * 2.0 * std::f64::consts::PI * (4.0 + 1.0 / 3.0)).abs() < 0.3);
     }
+
+    #[test]
+    fn a_radius_over_the_thickness_is_refused_on_a_box_edge_and_on_a_rim() {
+        let plate = placed(cuboid([0.0; 3], [20.0 * NM, 20.0 * NM, 2.0 * NM]), 2);
+        let edge = round_edge_any(
+            &plate,
+            [20.0, 0.0, 2.0],
+            [20.0, 20.0, 2.0],
+            5.0,
+            64,
+            400_000,
+        );
+        assert!(edge.unwrap_err().contains("does not fit"));
+        let disc = cylinder(0.0, 0.0, 10.0, 96, 0.0, 1.0);
+        let rim = round_rim(&disc, [0.0, 0.0, 1.0], 2, 10.0, 2.0, 96, 800_000);
+        assert!(rim.unwrap_err().contains("does not fit"));
+    }
 }

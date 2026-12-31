@@ -1511,4 +1511,35 @@ mod tests {
         // the sketches really grew
         assert!(kept > 200 * 9, "{kept}");
     }
+
+    #[test]
+    fn an_inward_offset_that_eats_the_neck_of_a_shape_is_refused() {
+        let shape = [
+            (0, 0),
+            (10, 0),
+            (10, 8),
+            (20, 8),
+            (20, 0),
+            (30, 0),
+            (30, 20),
+            (20, 20),
+            (20, 12),
+            (10, 12),
+            (10, 20),
+            (0, 20),
+        ];
+        for distance in [-2, -3] {
+            let mut s = sketch();
+            let lines = outline(&mut s, &shape);
+            let before = s.clone();
+            assert!(
+                s.offset_outline(&lines, mm(distance)).is_err(),
+                "{distance}"
+            );
+            assert_eq!(s, before);
+        }
+        let mut s = sketch();
+        let lines = outline(&mut s, &shape);
+        assert!(s.offset_outline(&lines, mm(-1)).is_ok());
+    }
 }

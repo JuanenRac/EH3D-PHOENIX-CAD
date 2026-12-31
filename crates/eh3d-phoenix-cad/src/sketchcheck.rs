@@ -635,4 +635,30 @@ mod tests {
             assert_eq!(first, check(&s, &settings).unwrap());
         }
     }
+
+    #[test]
+    fn a_line_that_meets_a_spline_has_no_open_end_there() {
+        let mut s = Sketch::new("curve", SketchPlane::on_face(Face::Top)).unwrap();
+        let a = s.add_point(mm(0), mm(0)).unwrap();
+        let b = s.add_point(mm(12), mm(0)).unwrap();
+        s.add_line(a, b).unwrap();
+        let p0 = s.add_point(mm(12), mm(-6)).unwrap();
+        let p2 = s.add_point(mm(12), mm(6)).unwrap();
+        let p3 = s.add_point(mm(6), mm(12)).unwrap();
+        let spline = s.add_spline([p0, b, p2, p3]).unwrap();
+        let report = check(&s, &SketchSettings::defaults()).unwrap();
+        let open: Vec<_> = report
+            .findings
+            .iter()
+            .filter_map(|f| match f {
+                Finding::OpenEnd { point, element } => Some((*point, *element)),
+                _ => None,
+            })
+            .collect();
+        assert!(!open.iter().any(|(point, _)| *point == b), "{open:?}");
+        assert!(
+            open.iter().any(|(_, element)| *element == spline),
+            "{open:?}"
+        );
+    }
 }

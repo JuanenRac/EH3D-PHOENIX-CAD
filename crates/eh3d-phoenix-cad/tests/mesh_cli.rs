@@ -232,3 +232,63 @@ fn an_svg_drawing_is_read_into_a_sketch() {
     assert_eq!(code, 1);
     assert!(err.contains("not well formed"), "{err}");
 }
+
+#[test]
+fn the_drawing_of_a_section_keeps_each_solid_apart_and_is_not_written_empty() {
+    let dir = Scratch::new("slice-svg");
+    let faces = [
+        [0, 2, 1],
+        [1, 2, 3],
+        [4, 5, 6],
+        [5, 7, 6],
+        [0, 1, 4],
+        [1, 5, 4],
+        [2, 6, 3],
+        [3, 6, 7],
+        [0, 4, 2],
+        [2, 4, 6],
+        [1, 3, 5],
+        [3, 7, 5],
+    ];
+    let mut obj = String::new();
+    for (n, shift) in [0.0, 5.0].into_iter().enumerate() {
+        obj.push_str(&format!("o cube{n}\n"));
+        for i in 0..8 {
+            let at = |bit: usize| if i & bit == bit { 10.0 } else { 0.0 };
+            obj.push_str(&format!("v {} {} {}\n", at(1) + shift, at(2), at(4)));
+        }
+        for face in faces {
+            let [a, b, c] = face.map(|i| i + 1 + 8 * n);
+            obj.push_str(&format!("f {a} {b} {c}\n"));
+        }
+    }
+    let input = dir.file("two.obj");
+    fs::write(&input, obj).unwrap();
+    let svg = dir.file("two.svg");
+    let (code, _, err) = run(&[
+        "mesh-slice",
+        &input,
+        "--axis",
+        "z",
+        "--at",
+        "5",
+        "--svg",
+        &svg,
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let drawn = fs::read_to_string(&svg).unwrap();
+    assert_eq!(drawn.matches("<path").count(), 2, "{drawn}");
+    let none = dir.file("none.svg");
+    let (code, _, _) = run(&[
+        "mesh-slice",
+        &input,
+        "--axis",
+        "z",
+        "--at",
+        "99",
+        "--svg",
+        &none,
+    ]);
+    assert_ne!(code, 0);
+    assert!(!PathBuf::from(&none).exists());
+}

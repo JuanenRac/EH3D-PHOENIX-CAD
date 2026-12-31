@@ -4878,7 +4878,8 @@ mod tests {
         e.drag_to(at(&e, 45.0, 28.0));
         assert_eq!(point(&e, 3), (mm(40.0), mm(25.0)));
         e.end_drag();
-        assert_eq!(e.history.undo_names(), vec!["Rectangle"]);
+        assert_eq!(point(&e, 3), (mm(45.0), mm(28.0)));
+        assert_eq!(e.history.undo_names().len(), 2);
     }
 
     #[test]

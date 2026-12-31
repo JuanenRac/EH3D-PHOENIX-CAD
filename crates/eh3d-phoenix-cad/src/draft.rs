@@ -329,4 +329,18 @@ mod tests {
         let thin = cuboid([0.0, 0.0, 0.0], [1.0, 1.0, 20.0]);
         assert!(draft(&thin, 2, 0.0, 10.0).is_err());
     }
+
+    #[test]
+    fn a_draft_that_crosses_the_walls_of_a_thin_rib_is_refused() {
+        let mut solid = cuboid([0.0; 3], [100.0, 100.0, 10.0]);
+        let rib = cuboid([49.5, 25.0, 10.0], [50.5, 75.0, 60.0]);
+        let first = solid.vertices.len() as u32;
+        solid.vertices.extend(rib.vertices.iter().copied());
+        solid
+            .triangles
+            .extend(rib.triangles.iter().map(|t| t.map(|i| i + first)));
+        let refused = draft(&solid, 2, 10.0, 2.0).unwrap_err();
+        assert!(refused.contains("inside out"), "{refused}");
+        assert!(draft(&solid, 2, 10.0, 0.5).is_ok());
+    }
 }

@@ -1303,4 +1303,20 @@ total,3,5,14000.000,39.100,0.796,EUR\n"
             seen.push(t);
         }
     }
+
+    #[test]
+    fn parts_with_one_name_and_another_weight_are_not_one_line() {
+        let two = list(vec![
+            row("a", "cube", "steel", 8000, 8_000_000),
+            row("b", "cube", "steel", 8000, 16_000_000),
+        ]);
+        let bom = from_list(&two, &cost(0, 0)).unwrap();
+        assert_eq!(bom.lines.len(), 2);
+        let total: i128 = bom
+            .lines
+            .iter()
+            .map(|l| l.unit_mass_ug * i128::from(l.quantity))
+            .sum();
+        assert_eq!(total, 24_000_000);
+    }
 }

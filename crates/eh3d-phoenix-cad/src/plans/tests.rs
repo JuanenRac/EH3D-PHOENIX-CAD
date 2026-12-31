@@ -2949,3 +2949,44 @@ mod cc23;
 mod sheet_kept;
 mod w16_export;
 mod w16_sheet;
+
+#[test]
+fn a_japanese_title_has_its_font_in_the_pdf() {
+    let c = cfg();
+    let s = sheet();
+    let p = Plan::new(&s);
+    let m = Model {
+        dag: None,
+        sketches: &[],
+    };
+    let mut ev = evaluate(&p, &m, &c, &s, Lang::En).unwrap();
+    ev.scene.prims.push(super::prim::Prim::text(
+        "FRAME",
+        (50_000, 50_000),
+        5_000,
+        "\u{56f3}\u{9762}",
+        super::prim::Anchor::Start,
+    ));
+    let pdf = out::to_pdf(&ev.scene, "drawing");
+    assert!(String::from_utf8_lossy(&pdf).contains("FontFile"));
+}
+
+#[test]
+fn a_table_taller_than_the_sheet_is_reported() {
+    let c = cfg();
+    let mut s = sheet();
+    s.revisions.table = true;
+    s.revisions.row_um = 200_000;
+    let mut p = Plan::new(&s);
+    p.add_revision("", "first", "", &s).unwrap();
+    let m = Model {
+        dag: None,
+        sketches: &[],
+    };
+    let ev = evaluate(&p, &m, &c, &s, Lang::En).unwrap();
+    assert!(
+        ev.issues.iter().any(|i| i.subject.contains("revisions")),
+        "{:?}",
+        ev.issues
+    );
+}

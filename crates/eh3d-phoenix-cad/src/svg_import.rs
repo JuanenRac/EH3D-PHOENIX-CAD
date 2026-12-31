@@ -1070,4 +1070,35 @@ mod tests {
             let _ = to_dxf(&String::from_utf8_lossy(&bytes[..cut]), 0.005, 5000);
         }
     }
+
+    #[test]
+    fn a_length_with_a_unit_in_an_attribute_keeps_its_size() {
+        let text = dxf("<svg><line x1='0' y1='0' x2='25.4mm' y2='0'/></svg>");
+        assert!(text.contains("11\n25.400000\n"), "{text}");
+        let report = to_dxf(
+            "<svg><rect width='100%' height='100%'/><line x1='0' y1='0' x2='9' y2='0'/></svg>",
+            0.005,
+            1000,
+        )
+        .unwrap()
+        .1;
+        assert_eq!(report.shapes, 1);
+        assert_eq!(report.skipped.get("percent"), Some(&1));
+    }
+
+    #[test]
+    fn a_curve_that_is_scaled_up_gets_as_many_lines_as_a_large_one() {
+        let small = dxf("<svg><path transform='scale(50)' d='M0 0 A10 10 0 0 1 20 0'/></svg>");
+        let large = dxf("<svg><path d='M0 0 A500 500 0 0 1 1000 0'/></svg>");
+        let (small, large) = (count(&small, "LINE"), count(&large, "LINE"));
+        assert!(small * 10 >= large * 9, "{small} {large}");
+    }
+
+    #[test]
+    fn what_is_not_shown_is_not_drawn_and_is_counted() {
+        let svg = "<svg><g style='display:none'><line x1='0' y1='0' x2='9' y2='0'/></g><line x1='0' y1='1' x2='9' y2='1' visibility='hidden'/><line x1='0' y1='2' x2='9' y2='2'/></svg>";
+        let report = to_dxf(svg, 0.005, 1000).unwrap().1;
+        assert_eq!(report.shapes, 1);
+        assert_eq!(report.skipped.get("hidden"), Some(&2));
+    }
 }
