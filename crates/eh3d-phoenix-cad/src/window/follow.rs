@@ -164,6 +164,36 @@ mod tests {
     }
 
     #[test]
+    fn the_sketches_of_the_project_follow_a_variable() {
+        let mut w = Window::new(Lang::En, Settings::defaults(), UiSettings::defaults()).unwrap();
+        w.add_variable("width", "60 mm");
+        let (mut k, c) = plate(30);
+        k.set_reference(c, false).unwrap();
+        k.set_dimension_expr(c, Some("width / 2")).unwrap();
+        w.keep_sketch(k.clone());
+        assert!(!w.status.is_problem(), "{:?}", w.status);
+        w.set_variable("width", "80 mm");
+        let mut expected = k;
+        expected
+            .resolve_dimensions(&w.mech.vars, &w.settings)
+            .unwrap();
+        expected.solve(&w.sketch_settings).unwrap();
+        assert_eq!(w.mech.sketch("plate"), Some(&expected));
+    }
+
+    #[test]
+    fn a_sketch_over_the_limits_it_would_be_read_back_with_is_not_kept() {
+        let mut w = Window::new(Lang::En, Settings::defaults(), UiSettings::defaults()).unwrap();
+        w.keep_sketch(plate(30).0);
+        assert!(!w.status.is_problem(), "{:?}", w.status);
+        w.sketch_settings.max_elements = 1;
+        let before = w.mech.sketches.clone();
+        assert!(!w.keep_sketch(plate(40).0));
+        assert!(w.status.text(Lang::En).contains("sketch.max_elements"));
+        assert_eq!(w.mech.sketches, before);
+    }
+
+    #[test]
     fn a_variable_takes_the_reference_dimension_and_follows_the_drawing() {
         let (mut w, c) = project();
         assert!(

@@ -578,7 +578,7 @@ fn info(args: &[String]) -> Answer {
 }
 
 fn save(args: &[String]) -> Answer {
-    let a = parse(args, &["--seal"], &["--backup"])?;
+    let a = parse(args, &["--seal"], &["--backup", "--overwrite"])?;
     let (project, target) = two_words(&a, "a project and the file of the suite (.eh3d)")?;
     let target = Path::new(target);
     if !eh3dfile::is_eh3d(target) {
@@ -587,6 +587,17 @@ fn save(args: &[String]) -> Answer {
     let bytes = eh3dfile::load_project_bytes(Path::new(project), MAX_BYTES).map_err(say(a.lang))?;
     // only a project of this program goes into its branch
     Document::from_bytes(&bytes, bytes.len()).map_err(say(a.lang))?;
+    // the box of another project is not replaced without being asked for; the same box again changes nothing
+    if !a.has("--overwrite")
+        && target.is_file()
+        && eh3dfile::has_project(target).map_err(say(a.lang))?
+        && eh3dfile::read_cad_project(target, MAX_BYTES).map_err(say(a.lang))? != bytes
+    {
+        return Err(error_text(
+            &CadError::ExportExists(format!("{BRANCH}/{PROJECT_ENTRY}")),
+            a.lang,
+        ));
+    }
     let mut how = save_settings(&a);
     if let Some(by) = a.value("--seal") {
         how.seal = Some(Seal {
@@ -905,7 +916,20 @@ pub(crate) fn check_fit(file: &Path, s: &All, clearance: Length, lang: Lang) -> 
         // the sentence of a post has one place only: a second value has nowhere to go
         line(&mut out, message, lang, &[&p.part, &mm_text(p.short)]);
     }
-    Ok((out, changes.is_empty() && problems.is_empty()))
+    // a box with a post that holds nothing, a hole with no post or a step that fails is not
+    // approved, whatever the room of its parts; what an update would report is asked of a copy
+    let update = boardfit::update_board(&s.lib, &mut mech.clone(), &now).map_err(say(lang))?;
+    for name in &update.orphans {
+        line(&mut out, Msg::SuitePostOrphan, lang, &[name]);
+    }
+    for name in &update.bare {
+        line(&mut out, Msg::SuiteHoleBare, lang, &[name]);
+    }
+    for name in &update.failed {
+        line(&mut out, Msg::SuiteStepFailed, lang, &[name]);
+    }
+    let sound = update.orphans.is_empty() && update.bare.is_empty() && update.failed.is_empty();
+    Ok((out, sound && changes.is_empty() && problems.is_empty()))
 }
 
 fn openings(args: &[String]) -> Answer {
@@ -1008,6 +1032,14 @@ pub(crate) fn hand_back(
 ) -> Answer {
     let win = window(file, lang, s)?;
     let mut out = String::new();
+    // a box that lacks a step is not the box: nothing of it is handed to the other programs
+    let failed = win.failed_steps();
+    if !failed.is_empty() {
+        for name in &failed {
+            line(&mut out, Msg::SuiteStepFailed, lang, &[name]);
+        }
+        return Ok((out, false));
+    }
     let mut ok = true;
     let mut changes: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
     let mut put = |out: &mut String, name: &str, made: Result<Vec<u8>, CadError>| match made {
@@ -1369,6 +1401,22 @@ mod tests {
     }
 
     #[test]
+    fn a_box_with_a_post_that_holds_nothing_is_still_not_approved_after_the_board_is_taken() {
+        let dir = Scratch::new("orphan");
+        let file = dir.path("job.eh3d");
+        let f = text(&file);
+        write_board(&file, &sample());
+        passed(&["eh3d-new", &f]);
+        passed(&["eh3d-check", &f]);
+        let mut fewer = sample();
+        fewer.board.holes.remove(0);
+        write_board(&file, &fewer);
+        failed(&["eh3d-board", &f]);
+        let found = failed(&["eh3d-check", &f, "--lang", "en"]);
+        assert!(found.contains("H1"), "{found}");
+    }
+
+    #[test]
     fn a_project_goes_into_the_suite_file_and_comes_back_the_same() {
         let dir = Scratch::new("round");
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/box.phoenixproj");
@@ -1415,6 +1463,22 @@ mod tests {
         passed(&["eh3d-save", source, &f, "--seal", "tester", "--time", "T1"]);
         let refused = call(&["eh3d-save", source, &f]).unwrap_err();
         assert!(refused.contains("PHOENIX-CAD-064"), "{refused}");
+    }
+
+    #[test]
+    fn a_box_of_another_project_is_replaced_only_when_asked() {
+        let dir = Scratch::new("replace");
+        let f = text(&dir.path("p.eh3d"));
+        let first = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/frame.phoenixproj");
+        let second = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/box.phoenixproj");
+        passed(&["eh3d-save", first, &f]);
+        passed(&["eh3d-save", first, &f]);
+        let before = std::fs::read(&f).unwrap();
+        let refused = call(&["eh3d-save", second, &f]).unwrap_err();
+        assert!(refused.contains("PHOENIX-CAD-040"), "{refused}");
+        assert_eq!(std::fs::read(&f).unwrap(), before);
+        passed(&["eh3d-save", second, &f, "--overwrite"]);
+        assert_ne!(std::fs::read(&f).unwrap(), before);
     }
 
     #[test]

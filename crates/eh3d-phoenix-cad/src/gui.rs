@@ -66,6 +66,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
+mod leave;
 mod modelview;
 #[cfg(test)]
 mod paneltests;
@@ -253,6 +254,12 @@ struct App {
     config_path: Option<PathBuf>,
     /// Where the look chosen is kept; none keeps nothing.
     theme_path: Option<PathBuf>,
+    /// What was asked for while there is unsaved work, waiting for the answer.
+    leaving: Option<leave::Leave>,
+    /// True once the person agreed to close the program.
+    quit_agreed: bool,
+    /// The file of another project a save was about to replace: the second order writes it.
+    name_asked: Option<PathBuf>,
     /// The window of the tools and the settings, while it is open.
     toolbox: Option<toolbox::Toolbox>,
     /// What a picture of the window was asked to show unfolded.
@@ -361,6 +368,9 @@ impl App {
             workspace,
             dim_edits: HashMap::new(),
             shot: None,
+            leaving: None,
+            quit_agreed: false,
+            name_asked: None,
             toolbox: None,
             show_asked: None,
             ribbon_view: ribbon::RibbonView::default(),
@@ -605,7 +615,9 @@ impl App {
                 }
             }
             Write::SaveAs { target, overwrite } => {
+                let before = self.win.path.clone();
                 if suitewin::save_as(&mut self.win, &target, overwrite) {
+                    self.sheet_follows(&before);
                     self.recent_added.push(target.display().to_string());
                 }
             }
@@ -900,9 +912,7 @@ impl App {
             self.view_original(&file);
         }
         if let Some(path) = pick {
-            if suitewin::open_any(&mut self.win, &path) {
-                self.recent_added.push(path.display().to_string());
-            }
+            self.leave(leave::Leave::File(path), ctx);
             again = true;
         }
         if trust {
@@ -2420,7 +2430,7 @@ impl App {
         }
         if server_open {
             let name = self.panels.server_name.clone();
-            self.win.server_open_now(&name);
+            self.leave(leave::Leave::Server(name), ctx);
         }
         if compare_file {
             let file = self.panels.compare_file.clone();
@@ -2533,8 +2543,9 @@ impl App {
         };
         match show_dialog(ctx, &mut dialog, self.win.lang) {
             None => self.dialog = Some(dialog),
-            Some(Outcome::Cancel) => {}
+            Some(Outcome::Cancel) => self.name_asked = None,
             Some(Outcome::Pick(path)) => {
+                let before = self.win.path.clone();
                 // the box to write over a file that exists is ticked again only by the settings
                 // or by the person: an order to write over is for one file
                 let done = if let Some(ask) = dialog.suite {
@@ -2550,10 +2561,26 @@ impl App {
                 } else {
                     match (dialog.sketch, dialog.save.is_some()) {
                         (false, true) => {
-                            !self.ask_first(Write::Save(path.clone())) && self.win.save_to(&path)
+                            if self.name_is_free(&path, before.as_deref()) {
+                                !self.ask_first(Write::Save(path.clone()))
+                                    && self.win.save_to(&path)
+                            } else {
+                                let name = path.display().to_string();
+                                self.win.status = Status::Problem(Msg::NameTaken, vec![name]);
+                                false
+                            }
                         }
                         (false, false) => suitewin::open_any(&mut self.win, &path),
-                        (true, true) => self.sketch.save_to(&path),
+                        (true, true) => {
+                            let own = self.sketch.path.clone();
+                            if self.name_is_free(&path, own.as_deref()) {
+                                self.sketch.save_to(&path)
+                            } else {
+                                let name = path.display().to_string();
+                                self.sketch.status = Status::Problem(Msg::NameTaken, vec![name]);
+                                false
+                            }
+                        }
                         (true, false) => {
                             let opened = self.sketch.open_file(&path);
                             self.fit_next = opened;
@@ -2577,6 +2604,10 @@ impl App {
                             | SuiteAsk::NewKey
                     )
                 );
+                // the sheet that is not saved goes with a project that takes another name
+                if done && dialog.save.is_some() && !dialog.sketch {
+                    self.sheet_follows(&before);
+                }
                 if done && dialog.export.is_none() && !dialog.dxf && !imported {
                     self.recent_added.push(path.display().to_string());
                 }
@@ -3403,24 +3434,14 @@ impl App {
         self.attachments.set_limits(self.win.ui.attachments.clone());
         let dropped = self.attachments.take_drop(ctx, suitewin::opens_file);
         // a file dropped while a question waits is not opened
-        if let Some(p) = dropped.first().filter(|_| self.asking.is_none()) {
-            let opened = if crate::shot::is_sketch_file(p) {
-                self.fit_next = self.sketch.open_file(p);
-                self.workspace = StartView::Sketch;
-                self.pending_active.push(dockui::id::SKETCH);
-                self.fit_next
-            } else {
-                suitewin::open_any(&mut self.win, p)
-            };
-            if opened {
-                self.recent_added.push(p.display().to_string());
-            }
-            self.refresh_branches();
+        let waiting = self.asking.is_some() || self.leaving.is_some();
+        if let Some(p) = dropped.first().filter(|_| !waiting) {
+            self.leave(leave::Leave::File(p.to_path_buf()), ctx);
         }
         if self.workspace == StartView::Sketch {
             self.sketch.lang = self.win.lang;
             self.sketch.set_variables(&self.win.mech.vars);
-            if self.asking.is_none() {
+            if self.asking.is_none() && self.leaving.is_none() {
                 self.sketch_keys(ctx);
             }
         } else if !ctx.egui_wants_keyboard_input()
@@ -3453,6 +3474,7 @@ impl App {
         self.consent_window(ctx);
         self.unlock_window(ctx);
         self.changed_window(ctx);
+        self.leave_window(ctx);
         self.shot_tick(ctx);
     }
 
@@ -4046,25 +4068,15 @@ impl App {
     /// Does what a command of the menus says.
     fn run_cmd(&mut self, cmd: Cmd, ctx: &egui::Context) {
         // while a question waits for the person, only leaving the program is listened to
-        if self.asking.is_some() && !matches!(cmd, Cmd::Std(StdAction::Quit)) {
+        if (self.asking.is_some() || self.leaving.is_some())
+            && !matches!(cmd, Cmd::Std(StdAction::Quit))
+        {
             return;
         }
         let sketch = self.workspace == StartView::Sketch;
         match cmd {
-            Cmd::Std(StdAction::New) => {
-                if sketch {
-                    self.sketch.new_sketch();
-                } else {
-                    self.win.new_project();
-                }
-            }
-            Cmd::Std(StdAction::Open) => {
-                if sketch {
-                    self.open_sketch_dialog();
-                } else {
-                    self.open_dialog();
-                }
-            }
+            Cmd::Std(StdAction::New) => self.leave(leave::Leave::New, ctx),
+            Cmd::Std(StdAction::Open) => self.leave(leave::Leave::Open, ctx),
             Cmd::Std(StdAction::Save) => {
                 if sketch {
                     self.save_sketch_or_ask();
@@ -4097,7 +4109,7 @@ impl App {
             Cmd::Std(_) => {}
             Cmd::OpenLibrary => self.open_library_dialog(),
             Cmd::ImportDxf => self.panels.open = Some(Panel::ImportDxf),
-            Cmd::SuiteOpen => self.suite_dialog(SuiteAsk::Open),
+            Cmd::SuiteOpen => self.leave(leave::Leave::SuiteOpen, ctx),
             Cmd::SuiteSave => self.suite_save(),
             Cmd::SuiteSaveAs => self.suite_dialog(SuiteAsk::SaveAs),
             Cmd::SuiteImport => self.suite_dialog(SuiteAsk::Import),
@@ -4180,8 +4192,12 @@ impl App {
             return;
         }
         if let Some(kept) = self.sketch.sketch_for_project() {
-            self.win.keep_sketch(kept);
-            self.sketch.mark_kept();
+            if self.win.keep_sketch(kept) {
+                self.sketch.mark_kept();
+            } else {
+                // refused by the model: the sketch panel says why and keeps its unsaved mark
+                self.sketch.status = self.win.status.clone();
+            }
         }
     }
 
@@ -4205,10 +4221,17 @@ impl App {
         let Some(path) = self.config_path.clone() else {
             return;
         };
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        // a settings file that cannot be read is left alone: writing it would keep the panels and lose the rest
+        let text = match toolbox::read_settings(&path) {
+            Ok(text) => text,
+            Err(e) => {
+                self.win.status = Status::Error(CadError::Io(e));
+                return;
+            }
+        };
         let merged = dockui::with_dock_section(&text, pairs);
-        if let Err(e) = std::fs::write(&path, merged) {
-            self.win.status = Status::Error(CadError::Io(format!("{}: {e}", path.display())));
+        if let Err(e) = crate::store::save_atomic(&path, merged.as_bytes(), 0) {
+            self.win.status = Status::Error(e);
         }
     }
 }
@@ -4307,22 +4330,12 @@ impl Shell {
             Some(MenuChosen::App(cmd)) => app.run_cmd(cmd, ctx),
             Some(MenuChosen::Recent(path)) => {
                 let path = PathBuf::from(path);
-                let opened = if crate::shot::is_sketch_file(&path) {
-                    app.fit_next = app.sketch.open_file(&path);
-                    app.workspace = StartView::Sketch;
-                    app.pending_active.push(dockui::id::SKETCH);
-                    app.fit_next
-                } else {
-                    suitewin::open_any(&mut app.win, &path)
-                };
-                if opened {
-                    app.recent_added.push(path.display().to_string());
-                } else if !path.exists() {
+                if !path.exists() {
                     // a file that is gone is taken out of the list
                     let gone = path.display().to_string();
                     self.dock.core_mut().recent_mut().remove(&gone);
                 }
-                app.refresh_branches();
+                app.leave(leave::Leave::File(path), ctx);
             }
             Some(MenuChosen::Dock(_)) | None => {}
         }
@@ -4351,7 +4364,11 @@ impl Shell {
         let ctx = ui.ctx().clone();
         // the passwords of encrypted branches live in memory only while the window is open
         if ctx.input(|i| i.viewport().close_requested()) {
-            crate::eh3dfile::forget_all();
+            if self.app.borrow_mut().may_close() {
+                crate::eh3dfile::forget_all();
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
         let (lang, facts) = {
             let mut app = self.app.borrow_mut();
@@ -4949,6 +4966,52 @@ mod tests {
         app.suite_save();
         assert!(app.asking.is_none());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_sketch_the_project_refuses_stays_unsaved() {
+        let win = Window::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            UiSettings::defaults(),
+        )
+        .unwrap();
+        let sketch = SketchEditor::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            SketchSettings::defaults(),
+            SketchUiSettings::defaults(),
+        );
+        let mut app = App::new(win, sketch, StartView::Sketch);
+        app.win.sketch_settings.max_sketches = 0;
+        app.sketch.dirty = true;
+        app.keep_sketch();
+        assert!(app.sketch.dirty && app.sketch.status.is_problem());
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_left_as_it_is_by_the_layout() {
+        let win = Window::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            UiSettings::defaults(),
+        )
+        .unwrap();
+        let sketch = SketchEditor::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            SketchSettings::defaults(),
+            SketchUiSettings::defaults(),
+        );
+        let mut app = App::new(win, sketch, StartView::Sketch);
+        let path =
+            std::env::temp_dir().join(format!("phoenix-cad-layout-{}.ini", std::process::id()));
+        let bytes = b"language = es\n\xff\xfe\n";
+        std::fs::write(&path, bytes).unwrap();
+        app.config_path = Some(path.clone());
+        app.save_layout(&[("dock.layout".to_string(), "x".to_string())]);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

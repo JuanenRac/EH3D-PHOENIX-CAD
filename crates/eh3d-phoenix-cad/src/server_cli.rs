@@ -128,6 +128,18 @@ fn stem(path: &Path) -> Option<String> {
 
 /// Runs one of the [`COMMANDS`] with its arguments and gives the text to print.
 pub fn run(command: &str, args: &[String]) -> Result<String, String> {
+    run_judged(command, args).map(|(out, _)| out)
+}
+
+/// The output of `run` and whether it passed: false when the station said that the project does
+/// not (`server-check`), which the program ends with 1 for.
+pub fn run_judged(command: &str, args: &[String]) -> Result<(String, bool), String> {
+    let mut passed = true;
+    let out = answered(command, args, &mut passed)?;
+    Ok((out, passed))
+}
+
+fn answered(command: &str, args: &[String], passed: &mut bool) -> Result<String, String> {
     let o = parse(args)?;
     let lang = o.lang.unwrap_or(Lang::En);
     let settings = settings_of(o.config.as_deref())?;
@@ -183,6 +195,19 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
                 .ok_or("the project needs a name: give --name")?;
             let bytes = store::load_limited(&file, settings.mechanical.max_bytes as u64)
                 .map_err(|e| format!("{}: {e}", file.display()))?;
+            if !o.overwrite {
+                // another version on the server is replaced only when it is asked for
+                if let Some(held) = store
+                    .held(&name, &bytes)
+                    .map_err(failed)?
+                    .filter(|h| !h.same)
+                {
+                    return Err(format!(
+                        "{name} has another version on the server (version {}): give --overwrite to replace it",
+                        held.version
+                    ));
+                }
+            }
             let w = store.save(&name, &bytes, &o.comment).map_err(failed)?;
             let msg = if w.unchanged {
                 Msg::ServerUnchanged
@@ -271,6 +296,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
                 }
             };
             let answer = store.station(&kind, &name, &project).map_err(failed)?;
+            *passed = answer.verdict.pass;
             Ok(describe(lang, &name, &answer))
         }
         other => Err(format!("{other}: not a command of the server")),
@@ -456,6 +482,9 @@ mod tests {
             again,
             "box is already on the server as version 1; nothing was written\n"
         );
+        // other bytes under a name the server already has wait for --overwrite
+        let refused = run("server-save", &with(vec![PLATE, "--name", "box"])).unwrap_err();
+        assert!(refused.contains("--overwrite"), "{refused}");
         let renamed = run("server-save", &with(vec![BOX, "--name", "Box two"])).unwrap();
         assert_eq!(renamed, "Box two saved on the server (version 1)\n");
         let list = run("server-list", &with(vec!["BOX"])).unwrap();
@@ -626,7 +655,8 @@ mod tests {
             all.extend(words(&["--config", cfg.as_str()]));
             all
         };
-        let out = run("server-check", &with(vec![PLATE])).unwrap();
+        let (out, passed) = run_judged("server-check", &with(vec![PLATE])).unwrap();
+        assert!(passed);
         assert_eq!(
             out,
             "plate: pass (0 errors, 0 warnings)\nEvidence: simulator (the station checks the structure of the file; it has no geometry kernel)\n"

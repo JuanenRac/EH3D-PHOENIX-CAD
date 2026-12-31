@@ -45,8 +45,8 @@ impl Window {
             direction: d.mate_direction.name().to_string(),
             axis: d.mate_axis.name().to_string(),
             edge: d.mate_edge.name().to_string(),
-            distance: mm_text(d.mate_distance.get()),
-            plane: mm_text(d.mate_plane.get()),
+            distance: format!("{} mm", mm_text(d.mate_distance.get())),
+            plane: format!("{} mm", mm_text(d.mate_plane.get())),
             turn: (u32::from(d.mate_quarters) * 90).to_string(),
             proportion: d.mate_permille.to_string(),
         }

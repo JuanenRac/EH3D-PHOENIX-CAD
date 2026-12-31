@@ -306,3 +306,10 @@ A tangent constraint between two curves of which neither is a circle or an arc, 
 A dimension can be made a **reference**: it shows what the drawing measures, in brackets, and the solver ignores it, so a figure that is only to be read does not over-constrain the sketch. Making it a reference takes the value measured at that moment and removes its formula; making it drive again takes the value of that moment, so nothing moves either way. A reference cannot be given a value or a formula, and only a dimension can be one; a distance of zero is refused. An angle is shown from 0 to less than 180 degrees (a line has no preferred sense) and the distance from a point to a line without a side. In the window each line of the dimensions panel has a box for it; from the command line `sketch-edit FILE --op reference --constraint c3` and `--op driving --constraint c3`. A sketch with a reference dimension is written as version 3 of the sketch file, which a program that reads only the older versions refuses with the two versions in the message.
 
 A variable of the project can follow a reference dimension of one of its sketches, so the box takes its size from the drawing (`PROJECT_DOMAIN.md`, the domain of the variable links).
+
+## What keeps a sketch of the project
+
+* A sketch follows the variables its driving dimensions use before the model is built again: after a variable or a variant changes, and when a project is opened (the project is then marked as not saved).
+* A sketch with more elements or constraints than the limits is not kept in the project and `sketch-import` does not write it: it could not be read back.
+* `sketch-edit` writes nothing when the sketch is left contradictory or does not solve.
+* In the window, a DXF drawing whose sketch has the name of one in the project replaces it only when the same order is given twice.

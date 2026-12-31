@@ -12,6 +12,26 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **Work that is not saved is asked about:** closing the program, a new project, opening another one (by the menu, a recent file, a file dropped on the window, the branches window or the server) and leaving with unsaved changes of the sketch or of the drawing sheet ask first (Save, Discard, Cancel; in the eight languages). Saving under the name of another file that exists needs the same order twice, and a drawing sheet that is not saved goes with the project to its new name.
+
+- **Saving cannot destroy the older copies:** the copies (`.bak1`, `.bak2`...) are moved only after the new file is in place, so a save that fails (a file another program holds open) leaves every copy as it was.
+
+- **What the server holds is not replaced unasked:** the window and `server-save` refuse to write over a version this program has not seen (a second order in the window, `--overwrite` in the command), a project of a file with an encrypted branch is never sent from the window, and a login is forgotten when the address of the server changes. `server-check` ends with 1 when the station says the project does not pass.
+
+- **Passwords and settings:** the window asks for a new password twice before it encrypts or makes a key, and a settings file that cannot be read is no longer replaced when the layout or the settings are saved.
+
+- **A STEP file in inches is read in inches:** the unit is the one the representation contexts assign, never the millimetre an inch is defined by; a file with two units of length is refused. With the placements on, a part in more places than are kept (64) is refused instead of losing copies.
+
+- **A small 3MF file can no longer hang the program:** components without triangles are bounded like the rest.
+
+- **An incomplete box is not handed on:** `export` writes nothing when a step cannot be applied (unless `--force`, also in the window of the tools), the window says which steps are missing, `eh3d-check` does not approve a box with a failed step, a post that holds nothing or a hole with no post, and `eh3d-publish` writes nothing of a box with a failed step.
+
+- **`eh3d-save` does not replace the box of another project** unless `--overwrite` is given.
+
+- **Variables, sketches and fields:** sketches follow a variable or a variant before the model is built again (and when a project is opened), a sketch over its limits is not kept and `sketch-import` and `sketch-edit` write nothing that cannot be read back or solved, a sketch the project refuses stays marked as not saved, a field left as it was shown keeps its exact value, a DXF drawing replaces a sketch of the same name only when ordered twice, and the prefilled lengths of mates and patterns of parts carry their unit.
+
+- **Several solids in one mesh file:** the commands say which solid could not be changed and was written as it was.
+
 - **Saving the project no longer removes the drawing sheet just kept:** after the panel «Planos» kept the sheet in the project file, the next save of the project wrote the document without it (or with the older one), with the attributes of the parts handed over to the history lost in the same way. The window now holds what the panel wrote. Tried only by the tests.
 
 ### Changed

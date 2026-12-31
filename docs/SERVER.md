@@ -32,7 +32,8 @@ A value out of its range is refused with its key (`server.server_retries`). The 
 Under the application `phoenix-cad` of the project store (`/api/v1/apps/phoenix-cad/projects`, see `PROJECT_STORE.md` of EH3D-SERVER):
 
 * a project of the store is named like the project here (1 to 120 characters, no control character) and holds the file `project.phoenixproj`, which is the project file as it is, the file `project.json`, which is the same project as the station of the server reads it (see below), and the folder `reports/`;
-* the server keeps every version of a file. A new version is written with `If-Match`, the tag of the version it is made from (read just before), so two people never overwrite each other: a change made in the meantime is refused with the text of `precondition_failed` in the language of the person, and the next save goes over it knowingly. The same bytes as the current version make no version;
+* the server keeps every version of a file. A new version is written with `If-Match`, the tag of the version it is made from (read just before), so a change made between the two is refused with the text of `precondition_failed` in the language of the person. The window also remembers the version it opened or saved: when the server holds another one, the first order to save sends nothing and says so, and the second one replaces it. The command line has no such memory: it replaces another version only with `--overwrite`. The same bytes as the current version make no version;
+* a project that comes from a file with an encrypted branch is never sent to the server, neither to be kept nor to be checked;
 * a project is sent as text (the project file of this program is text); a file that holds other bytes is refused before anything is sent, and what comes back is checked to be a project file before it is given back;
 * the bytes of a file go with `Client::put_if_match` of the client of the suite (the header `If-Match` and the type `application/octet-stream`) and are read with `Client::get_with_etag`, so this program has no transport of its own; a write is sent once, because after a time-out the first try may have been applied.
 
@@ -44,7 +45,7 @@ All of them take `--config FILE` and `--lang CODE` (English without it). Without
 |---|---|
 | `server-status [--metrics]` | the name, version and state the server says of itself; `--metrics` adds what the link has done (`requests`, `attempts`, `retries`, `replies`, `server_errors`, `failures`, `disconnects` and the latency of the answers in microseconds: last, smallest, mean, median, 95th percentile and largest), from the client of the suite, with no token and no address |
 | `server-list [TEXT]` | the projects whose name has the text, in any letter case, the last changed first |
-| `server-save PROJECT [--name NAME] [--comment TEXT]` | saves the project file as a new version of the file of the project NAME (the name of the file without `--name`) |
+| `server-save PROJECT [--name NAME] [--comment TEXT] [--overwrite]` | saves the project file as a new version of the file of the project NAME (the name of the file without `--name`); when the server already has another version it is replaced only with `--overwrite` |
 | `server-load NAME --out FILE [--overwrite]` | reads the project, checks it is a project file and writes it to FILE, never over a file that exists unless `--overwrite` is given |
 | `server-report NAME --from FILE [--report NAME] [--comment TEXT]` | sends a text file (the output of `bom`, `partlist`, `holes`...) to `reports/` of the project |
 
@@ -84,7 +85,7 @@ EH3D-SERVER has a plugin `cad`: stations that read the *structure* of a project 
 
 | Command | What it does |
 |---|---|
-| `server-check PROJECT [--name NAME] [--kind check\|report]` | makes the contract of a project file, asks the station for a `check` (or, with `--kind report`, a `report` that adds the counts of parts, sketches and features) and tells the verdict, one line for each thing it found and, for a report, the counts, in the language of `--lang` |
+| `server-check PROJECT [--name NAME] [--kind check\|report]` | makes the contract of a project file, asks the station for a `check` (or, with `--kind report`, a `report` that adds the counts of parts, sketches and features) and tells the verdict, one line for each thing it found and, for a report, the counts, in the language of `--lang`; it ends with 1 when the verdict is not a pass |
 | `server-check --stored NAME [--kind ...]` | the same with the `project.json` that the last save of the project NAME wrote, read from the store |
 | `server-contract PROJECT [--name NAME]` | prints the `project.json` that a save would write for the project file, as the settings of `[contract]` ask for it; it asks nothing of the network, so it needs no address and no server |
 

@@ -77,7 +77,7 @@ jobs:
         working-directory: EH3D-PHOENIX-CAD
       # the tests of the window draw it with no screen
       - name: Tests of the window
-        run: "cargo test -p eh3d-phoenix-cad --lib --features gui gui::"
+        run: "cargo test -p eh3d-phoenix-cad --lib --features gui -- gui:: linkpane::"
         working-directory: EH3D-PHOENIX-CAD
       - name: The figure of tests of the README files is the one that ran
         if: runner.os == 'Linux'

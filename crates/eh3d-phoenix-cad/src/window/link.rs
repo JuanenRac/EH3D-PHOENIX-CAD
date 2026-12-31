@@ -181,6 +181,16 @@ impl Window {
             .map(|s| s.to_string_lossy().into_owned())
     }
 
+    /// Remembers the version of the server that holds these bytes, so that the next save from this window may follow it.
+    fn remember_server(&mut self, store: &mut Store, name: &str, bytes: &[u8]) {
+        self.server_seen = store
+            .held(name, bytes)
+            .ok()
+            .flatten()
+            .filter(|held| held.same)
+            .map(|held| (name.to_string(), held.tag));
+    }
+
     fn server_problem(&mut self, text: String) -> bool {
         self.status = Status::Problem(Msg::ServerText, vec![text]);
         false
@@ -191,6 +201,10 @@ impl Window {
     /// history: the server is one more place to keep it, not a save. False, and the status says
     /// why, when there is no name, the link refuses or the project cannot be written.
     pub fn server_save_with(&mut self, store: &mut Store, typed: &str, comment: &str) -> bool {
+        // what is encrypted on this computer is never sent in clear (the command line refuses it too)
+        if self.unlocked_file.is_some() {
+            return self.server_problem(Msg::ServerEncrypted.tr(self.lang).to_string());
+        }
         store.set_contract(crate::servercad::ContractOptions::from_settings(
             &self.settings,
         ));
@@ -210,8 +224,23 @@ impl Window {
                 return false;
             }
         };
+        // a version somebody else saved is not replaced without a second order to save
+        match store.held(&name, &bytes) {
+            Ok(Some(held)) => {
+                let known = Some((name.clone(), held.tag));
+                if !held.same && self.server_seen != known {
+                    self.server_seen = known;
+                    self.status =
+                        Status::Problem(Msg::ServerNewer, vec![name, held.version.to_string()]);
+                    return false;
+                }
+            }
+            Ok(None) => {}
+            Err(e) => return self.server_problem(e.text),
+        }
         match store.save(&name, &bytes, comment) {
             Ok(w) => {
+                self.remember_server(store, &name, &bytes);
                 let msg = if w.unchanged {
                     Msg::ServerUnchanged
                 } else {
@@ -235,6 +264,9 @@ impl Window {
         };
         match self.read_project_bytes(&bytes, None) {
             Ok(()) => {
+                // the password of the file that was open before does not belong to this project
+                self.release_passwords();
+                self.remember_server(store, name, &bytes);
                 self.status = Status::Done(
                     Msg::ServerLoaded,
                     vec![name.to_string(), bytes.len().to_string()],
@@ -251,6 +283,11 @@ impl Window {
     /// The project of this window as the station `cad` of the server reads it (unsaved changes
     /// included), under the name it has on the server.
     pub fn station_project_text(&self, name: &str) -> Result<String, CadError> {
+        if self.unlocked_file.is_some() {
+            return Err(CadError::SuiteBranch(
+                Msg::ServerEncrypted.tr(self.lang).to_string(),
+            ));
+        }
         let mut document = self.document.clone();
         document.set_mechanical(&self.mech, &self.settings.mechanical)?;
         document.set_sketches(&self.mech.sketches, &self.sketch_settings)?;
@@ -493,6 +530,81 @@ mod tests {
         assert_eq!(other.server_name_for(""), None);
         assert!(!other.server_save_with(&mut store, "", ""));
         assert!(matches!(other.status, Status::Problem(Msg::ServerText, _)));
+    }
+
+    #[test]
+    fn a_version_saved_by_somebody_else_is_replaced_only_by_a_second_order() {
+        let mem = MemoryStore::new(TOKEN);
+        let mut store = store_over(&mem, Lang::En);
+        let mut ana = fresh(Lang::En);
+        assert!(ana.open(&frame()));
+        assert!(
+            ana.server_save_with(&mut store, "shared", ""),
+            "{:?}",
+            ana.status
+        );
+        let mut luis = fresh(Lang::En);
+        assert!(
+            luis.server_open_with(&mut store, "shared"),
+            "{:?}",
+            luis.status
+        );
+        assert!(ana.apply_units_text("in", "3"));
+        assert!(
+            ana.server_save_with(&mut store, "shared", ""),
+            "{:?}",
+            ana.status
+        );
+        assert!(luis.apply_units_text("cm", "2"));
+        assert!(!luis.server_save_with(&mut store, "shared", ""));
+        assert!(
+            matches!(luis.status, Status::Problem(Msg::ServerNewer, _)),
+            "{:?}",
+            luis.status
+        );
+        assert!(
+            luis.server_save_with(&mut store, "shared", ""),
+            "{:?}",
+            luis.status
+        );
+    }
+
+    #[test]
+    fn a_project_of_an_encrypted_file_is_not_sent_to_the_server() {
+        let mem = MemoryStore::new(TOKEN);
+        let mut store = store_over(&mem, Lang::En);
+        let mut w = fresh(Lang::En);
+        assert!(w.open(&frame()));
+        // what unlocking an encrypted branch leaves in the window
+        w.unlocked_file = Some(frame());
+        assert!(!w.server_save_with(&mut store, "secret", ""));
+        w.server_station_with(&mut store, "check", "secret");
+        assert!(w.status.is_problem(), "{:?}", w.status);
+        assert!(mem.project_names().is_empty());
+        // another project takes its place and the block goes with the password
+        w.new_project();
+        assert!(
+            w.server_save_with(&mut store, "fresh", ""),
+            "{:?}",
+            w.status
+        );
+    }
+
+    #[test]
+    fn opening_a_project_of_the_server_forgets_the_password_of_the_file_that_was_open() {
+        let mem = MemoryStore::new(TOKEN);
+        let mut store = store_over(&mem, Lang::En);
+        let mut w = fresh(Lang::En);
+        assert!(w.open(&frame()));
+        assert!(
+            w.server_save_with(&mut store, "plain", ""),
+            "{:?}",
+            w.status
+        );
+        // what unlocking an encrypted branch leaves in the window
+        w.unlocked_file = Some(frame());
+        assert!(w.server_open_with(&mut store, "plain"), "{:?}", w.status);
+        assert_eq!(w.unlocked_file, None);
     }
 
     #[test]

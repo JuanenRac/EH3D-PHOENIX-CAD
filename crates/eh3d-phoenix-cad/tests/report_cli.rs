@@ -1016,6 +1016,32 @@ fn a_dimension_is_made_a_reference_and_driving_again_from_the_command_line() {
 }
 
 #[test]
+fn an_edit_that_leaves_the_sketch_contradictory_writes_nothing() {
+    let dir = Scratch::new("sketch-edit-contradiction");
+    let sketch = dir.file("two.phoenixsketch");
+    // the same line with two lengths that both drive it: 40 mm and 50 mm
+    let held = format!("{EDIT_SKETCH}c1 on length e5 40000000\nc2 on length e5 50000000\n")
+        .replace("next 13 1", "next 13 3");
+    fs::write(&sketch, &held).unwrap();
+    let (code, _, err) = run(&[
+        "sketch-edit",
+        sketch.as_str(),
+        "--op",
+        "linear",
+        "--items",
+        "e12",
+        "--step",
+        "1,1",
+        "--count",
+        "2",
+        "--overwrite",
+    ]);
+    assert_ne!(code, 0);
+    assert!(err.contains("PHOENIX-CAD-03"), "{err}");
+    assert_eq!(fs::read_to_string(&sketch).unwrap(), held);
+}
+
+#[test]
 fn a_refused_edit_writes_nothing_and_a_file_is_only_written_over_when_ordered() {
     let dir = Scratch::new("sketch-edit-refused");
     let plate = dir.file("plate.phoenixsketch");

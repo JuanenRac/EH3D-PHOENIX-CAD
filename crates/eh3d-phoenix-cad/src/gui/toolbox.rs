@@ -228,6 +228,8 @@ pub(super) struct Toolbox {
     group: Group,
     command: &'static Command,
     values: Vec<String>,
+    /// The password typed again, for the commands that put a new lock on something.
+    again: String,
     /// The field that is being browsed for, and its folder.
     browse: Option<(usize, Browser)>,
     confirm: bool,
@@ -249,6 +251,7 @@ impl Toolbox {
             group: command.group,
             command,
             values: toolbox::blank(command),
+            again: String::new(),
             browse: None,
             confirm: false,
             running: None,
@@ -264,10 +267,27 @@ impl Toolbox {
         self.command = command;
         self.group = command.group;
         self.values = toolbox::blank(command);
+        self.again.clear();
         self.browse = None;
         self.confirm = false;
         self.answer.clear();
     }
+}
+
+/// Whether a command puts a new password on something: a typing slip there cannot be recovered.
+fn sets_a_password(command: &Command) -> bool {
+    matches!(command.id, "eh3d-encrypt" | "eh3d-keygen")
+}
+
+/// False while the password of a new lock and its repetition differ.
+fn password_repeated(command: &Command, values: &[String], again: &str) -> bool {
+    !sets_a_password(command)
+        || command
+            .args
+            .iter()
+            .zip(values)
+            .filter(|(arg, _)| arg.kind == Kind::KeyPassword)
+            .all(|(_, value)| value == again)
 }
 
 /// The settings file of the user, used when none was given with `--config`.
@@ -550,7 +570,20 @@ impl App {
                     });
                     ui.end_row();
                 }
+                if sets_a_password(command) {
+                    ui.label(Msg::PasswordAgain.tr(lang));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.again)
+                            .password(true)
+                            .desired_width(220.0),
+                    );
+                    ui.end_row();
+                }
             });
+        let repeated = password_repeated(command, &form.values, &form.again);
+        if !repeated && !form.again.is_empty() {
+            ui.colored_label(danger_ink(), Msg::PasswordDiffers.tr(lang));
+        }
         if let Some(i) = browse {
             let start = project
                 .as_ref()
@@ -606,7 +639,7 @@ impl App {
             .map(|p| p.display().to_string());
         let line = toolbox::line(command, &form.values, lang.code(), config.as_deref());
         ui.horizontal(|ui| {
-            let ready = allowed && line.is_ok() && form.running.is_none();
+            let ready = allowed && repeated && line.is_ok() && form.running.is_none();
             let asks = WRITES_SUITE.contains(&command.id);
             let words = if form.confirm {
                 say(&CONFIRM, lang)
@@ -654,10 +687,13 @@ impl App {
     fn settings_tab(&mut self, ui: &mut egui::Ui, form: &mut Toolbox) {
         let lang = self.win.lang;
         let path = self.settings_file();
-        let current = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .unwrap_or_default();
+        // a file that cannot be read is not the same as no file: writing over it would lose every other setting
+        let read = path.as_ref().map(|p| read_settings(p));
+        let unreadable = matches!(read, Some(Err(_)));
+        if let Some(Err(e)) = &read {
+            form.note = e.clone();
+        }
+        let current = read.and_then(Result::ok).unwrap_or_default();
         let mine = settingsedit::keys(&current);
         let mut sections: Vec<&str> = Vec::new();
         for key in &form.keys {
@@ -727,7 +763,10 @@ impl App {
         ui.horizontal(|ui| {
             let button = eh3d_dock::gui::primary_button(Phoenix::Cad, say(&SAVE, lang));
             if ui
-                .add_enabled(!form.edits.is_empty() && path.is_some(), button)
+                .add_enabled(
+                    !form.edits.is_empty() && path.is_some() && !unreadable,
+                    button,
+                )
                 .clicked()
             {
                 if let Some(path) = &path {
@@ -749,6 +788,15 @@ impl App {
     }
 }
 
+/// The text of a settings file; a file that is not there is an empty one, one that cannot be read is told.
+pub(super) fn read_settings(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 /// Writes a settings file after the program has read it without complaint.
 fn save_settings(path: &Path, text: &str) -> Result<(), String> {
     let read = Settings::with_user_config(text).map_err(|e| e.to_string())?;
@@ -760,7 +808,7 @@ fn save_settings(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    crate::store::save_atomic(path, text.as_bytes(), 0).map_err(|e| e.to_string())
 }
 
 /// The control of a setting after what its default holds. The answer is whether it changed.
@@ -799,5 +847,29 @@ fn setting_field(ui: &mut egui::Ui, key: &Key, value: &mut String) -> bool {
         None => ui
             .add(egui::TextEdit::singleline(value).desired_width(180.0))
             .changed(),
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_password_is_typed_twice_before_the_command_runs() {
+        for id in ["eh3d-encrypt", "eh3d-keygen"] {
+            let command = toolbox::command(id).unwrap();
+            assert!(command.args.iter().any(|a| a.kind == Kind::KeyPassword));
+            let mut values = toolbox::blank(command);
+            for (arg, value) in command.args.iter().zip(values.iter_mut()) {
+                if arg.kind == Kind::KeyPassword {
+                    *value = "correct horse staple".to_string();
+                }
+            }
+            assert!(!password_repeated(command, &values, "correct horse stable"));
+            assert!(!password_repeated(command, &values, ""));
+            assert!(password_repeated(command, &values, "correct horse staple"));
+        }
+        let decrypt = toolbox::command("eh3d-decrypt").unwrap();
+        assert!(password_repeated(decrypt, &toolbox::blank(decrypt), ""));
     }
 }

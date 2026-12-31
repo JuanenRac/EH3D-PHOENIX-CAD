@@ -52,13 +52,13 @@ impl Window {
             count: d.pattern_count.to_string(),
             rows: "2".to_string(),
             step: [
-                mm_text(d.pattern_step.get()),
+                format!("{} mm", mm_text(d.pattern_step.get())),
                 "0".to_string(),
                 "0".to_string(),
             ],
             center: [
-                mm_text(d.pattern_radius.get()),
-                mm_text(d.pattern_radius.get()),
+                format!("{} mm", mm_text(d.pattern_radius.get())),
+                format!("{} mm", mm_text(d.pattern_radius.get())),
             ],
             angle: (d.pattern_angle.get() / 1_000_000_000).to_string(),
         }

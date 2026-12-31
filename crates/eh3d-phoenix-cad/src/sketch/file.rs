@@ -728,6 +728,23 @@ pub fn from_text(text: &str) -> Result<Sketch, CadError> {
         .map_err(|e| CadError::SketchFile(e.to_string()))
 }
 
+impl Sketch {
+    /// Refuses a sketch with more elements or constraints than the settings let it be read back with, so that nothing is
+    /// written that cannot be opened again.
+    pub fn check_limits(&self, settings: &SketchSettings) -> Result<(), CadError> {
+        let (elements, constraints) = (self.elements().len(), self.constraints().len());
+        if elements > settings.max_elements || constraints > settings.max_constraints {
+            return Err(CadError::SketchFile(format!(
+                "the sketch {} has {elements} elements and {constraints} constraints; the limits are {} (sketch.max_elements) and {} (sketch.max_constraints)",
+                self.name(),
+                settings.max_elements,
+                settings.max_constraints
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Writes a sketch to a file, atomically, keeping `backups` older copies.
 pub fn write_file(path: &Path, sketch: &Sketch, backups: u32) -> Result<(), CadError> {
     store::save_atomic(path, to_text(sketch).as_bytes(), backups)
@@ -739,13 +756,7 @@ pub fn read_file(path: &Path, settings: &SketchSettings) -> Result<Sketch, CadEr
     let text = String::from_utf8(bytes)
         .map_err(|_| CadError::SketchFile("the file is not text".into()))?;
     let sketch = from_text(&text)?;
-    if sketch.elements().len() > settings.max_elements
-        || sketch.constraints().len() > settings.max_constraints
-    {
-        return Err(CadError::SketchFile(
-            "the sketch is larger than the settings allow".into(),
-        ));
-    }
+    sketch.check_limits(settings)?;
     Ok(sketch)
 }
 

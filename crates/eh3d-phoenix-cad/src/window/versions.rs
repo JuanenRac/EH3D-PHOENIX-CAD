@@ -203,6 +203,8 @@ mod tests {
         let mut empty =
             Window::new(Lang::En, Settings::defaults(), UiSettings::defaults()).unwrap();
         assert!(empty.open(&box_file));
+        // the first order only says that the server holds another version
+        empty.server_save_with(&mut store, "frame", "");
         assert!(
             empty.server_save_with(&mut store, "frame", ""),
             "{:?}",
