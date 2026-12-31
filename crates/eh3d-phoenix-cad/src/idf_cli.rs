@@ -128,6 +128,16 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
     let mut targets = vec![target.as_path()];
     targets.extend(drawing.as_deref());
     check_all(&targets, a.has("--overwrite"), a.lang)?;
+    // the project is written last: its folder is looked at before anything else is written
+    if let Some((path, _)) = &project {
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if folder.is_some_and(|p| !p.is_dir()) || path.is_dir() {
+            return Err(format!(
+                "{}: the folder does not exist or the name is a folder (nothing was written)",
+                path.display()
+            ));
+        }
+    }
     if let Some((path, _)) = &project {
         if path.exists() && !a.has("--overwrite") {
             let name = path.display().to_string();

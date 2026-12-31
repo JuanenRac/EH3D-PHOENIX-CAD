@@ -51,6 +51,8 @@ impl Seen {
     pub fn changed(&self, path: &Path) -> bool {
         match (self.files.get(path), mark(path)) {
             (Some(known), Some(now)) => *known != now,
+            // there and not readable (held by another program): it is not known to be the same
+            (Some(_), None) => path.exists(),
             _ => false,
         }
     }

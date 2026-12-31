@@ -692,27 +692,60 @@ impl Window {
             export::check_target(&path, overwrite, self.path.as_deref()).map_err(fail)?;
             ready.push((name.to_string(), path, bytes));
         }
-        ready
-            .into_iter()
-            .map(
-                |(name, path, bytes)| -> Result<VariantFile, (String, CadError)> {
-                    let written = export::write_bytes(
-                        &path,
-                        &bytes,
-                        overwrite,
-                        self.path.as_deref(),
-                        self.ui.export.max_kib,
-                    )
-                    .map_err(|e| (name.clone(), e))?;
-                    Ok(VariantFile {
-                        name,
-                        path,
-                        bytes: written,
-                    })
-                },
+        write_together(ready, |path, bytes| {
+            export::write_bytes(
+                path,
+                bytes,
+                overwrite,
+                self.path.as_deref(),
+                self.ui.export.max_kib,
             )
-            .collect()
+        })
     }
+}
+
+/// Writes the files of an export with `write`. When one fails, the ones already written are taken
+/// back: a new one is removed and one that was replaced gets what it held.
+fn write_together(
+    ready: Vec<(String, PathBuf, Vec<u8>)>,
+    mut write: impl FnMut(&Path, &[u8]) -> Result<usize, CadError>,
+) -> Result<Vec<VariantFile>, (String, CadError)> {
+    let mut done: Vec<(VariantFile, Option<Vec<u8>>)> = Vec::new();
+    for (name, path, bytes) in ready {
+        let before = std::fs::read(&path).ok();
+        match write(&path, &bytes) {
+            Ok(written) => done.push((
+                VariantFile {
+                    name,
+                    path,
+                    bytes: written,
+                },
+                before,
+            )),
+            Err(e) => {
+                let mut left = Vec::new();
+                for (file, before) in done {
+                    let undone = match before {
+                        Some(old) => std::fs::write(&file.path, old),
+                        None => std::fs::remove_file(&file.path),
+                    };
+                    if undone.is_err() {
+                        left.push(file.path.display().to_string());
+                    }
+                }
+                let e = if left.is_empty() {
+                    e
+                } else {
+                    CadError::Export(format!(
+                        "{e}; written and not taken back: {}",
+                        left.join(", ")
+                    ))
+                };
+                return Err((name, e));
+            }
+        }
+    }
+    Ok(done.into_iter().map(|(file, _)| file).collect())
 }
 
 #[cfg(test)]

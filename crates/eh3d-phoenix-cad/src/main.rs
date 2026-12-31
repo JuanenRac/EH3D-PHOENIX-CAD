@@ -1387,9 +1387,11 @@ fn run_mesh_info(args: &[String]) -> Result<bool, String> {
         }
         (None, None) => None,
     };
-    let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let name = file.to_string_lossy();
     let limits = eh3d_phoenix_cad::interchange::ReadLimits::from_settings(&settings.mesh);
+    let most = limits.max_bytes.max(limits.step.max_bytes) as u64;
+    let bytes = eh3d_phoenix_cad::store::load_limited(&file, most)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     let read = eh3d_phoenix_cad::interchange::read_file_checked(&name, &bytes, &limits)
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let bodies = read.bodies;

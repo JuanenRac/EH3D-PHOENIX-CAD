@@ -960,6 +960,7 @@ impl Window {
         self.manual = self.ui.fit;
         self.status = Status::Done(Msg::NewProject, Vec::new());
         self.refresh();
+        self.clear_measurements();
     }
 
     /// The built model.
@@ -4518,7 +4519,10 @@ impl Window {
     /// the project that was open stays as it was.
     pub fn open(&mut self, path: &Path) -> bool {
         let opened = match self.read_project(path) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.clear_measurements();
+                true
+            }
             Err(status) => {
                 self.status = status;
                 false

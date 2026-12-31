@@ -89,8 +89,11 @@ pub(crate) fn read_input(
     String,
 > {
     let (settings, ui) = load_settings(config)?;
-    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let limits = ReadLimits::from_settings(&settings.mesh);
+    // the size is looked at before the file is taken into memory
+    let most = limits.max_bytes.max(limits.step.max_bytes) as u64;
+    let bytes = crate::store::load_limited(file, most)
+        .map_err(|e| format!("{}: {}", file.display(), error_text(&e, lang)))?;
     let read = interchange::read_file_checked(&file.to_string_lossy(), &bytes, &limits)
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut text = String::new();

@@ -405,9 +405,7 @@ impl<'a, 'm> Index<'a, 'm> {
                 .map(|(name, _)| name.as_str())
                 .filter(|s| !s.is_empty()),
         );
-        if parts.is_empty() {
-            return;
-        }
+        // a path without a single name is counted all the same, or nothing stops the walk
         let motion = if complete {
             trail
                 .iter()
@@ -502,6 +500,7 @@ pub(super) fn solid_names(reader: &Reader<'_>, solids: &[usize]) -> Vec<StepName
             names.product_id = product_id;
             let mut found: Vec<Step> = Vec::new();
             index.paths(d, &mut Vec::new(), &mut vec![d], &mut found);
+            found.retain(|(path, _)| !path.is_empty());
             (names.occurrences, names.placements) = found.into_iter().unzip();
         }
         names.label = shown(&names);
