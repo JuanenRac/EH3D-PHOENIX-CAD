@@ -6,6 +6,7 @@ All notable changes to this project are documented here.
 
 ### Security
 
+- **An encrypted branch with no file refuses a wrong password.** The password was tried on the first file of the branch, so with none any password was taken, a mistyped one included, and what was saved next was sealed under it. It is now checked against the password check of the branch record (EH3D-COMMON) and refused with `PHOENIX-CAD-065`. Branches encrypted before are read as they were and get the check with their next save.
 - **The saved token belongs to one server (changes behaviour):** the token of `[server]` kept in the keychain of the system is kept under the address of the server, so a settings file with another `server_address` does not get it. **A token kept by an earlier version is not used:** write `server_token` in the settings file once more. A token saved with no server address, or with one that names no server, is removed when a server is typed in the panel of the server.
 - **Shared server client:** one try has one time limit and an answer cut short is an error.
 
