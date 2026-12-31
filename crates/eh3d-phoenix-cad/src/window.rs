@@ -10895,4 +10895,14 @@ mass: "
         assert!(w.open(&file), "{:?}", w.status);
         assert!(w.measurements().is_empty() && w.picked() == 0);
     }
+
+    #[test]
+    fn a_new_pattern_of_parts_keeps_the_decimals_of_the_angle_of_the_settings() {
+        let (mut w, _) = pattern_window();
+        w.ui.new_step.pattern_angle = crate::units::Angle::new(22_500_000_000).unwrap();
+        let mut draft = w.part_pattern_draft_new();
+        assert_eq!(draft.angle, "22.5");
+        draft.kind = "circular".into();
+        assert!(w.part_pattern_layout(&draft).is_ok());
+    }
 }

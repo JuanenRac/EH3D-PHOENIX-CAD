@@ -329,4 +329,16 @@ mod tests {
         assert_eq!(num(-0.0001), "0.000");
         assert_eq!(num(-2.5), "-2.500");
     }
+
+    #[test]
+    fn ellipses_and_spans_of_splines_are_named_in_the_text() {
+        let mut i = info(&sketch());
+        (i.ellipses, i.splines) = (2, 3);
+        for lang in Lang::ALL {
+            let text = text_in(&i, lang);
+            let line = text.lines().nth(1).unwrap();
+            assert!(line.contains('2') && line.contains('3'), "{line}");
+            assert!(!line.contains('{'), "{line}");
+        }
+    }
 }

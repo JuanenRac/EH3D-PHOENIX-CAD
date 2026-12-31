@@ -3333,4 +3333,18 @@ mod tests {
         }
         s.validate().unwrap();
     }
+
+    #[test]
+    fn a_line_that_is_its_own_mirror_image_is_not_drawn_twice() {
+        let mut s = sketch();
+        let o = s.add_point(mm(0), mm(0)).unwrap();
+        let top = s.add_point(mm(0), mm(10)).unwrap();
+        let axis = s.add_line(o, top).unwrap();
+        let p = s.add_point(mm(-10), mm(5)).unwrap();
+        let q = s.add_point(mm(10), mm(5)).unwrap();
+        let line = s.add_line(p, q).unwrap();
+        let before = s.clone();
+        assert!(s.mirror(&[line], axis, true).unwrap().is_empty());
+        assert_eq!(s, before);
+    }
 }

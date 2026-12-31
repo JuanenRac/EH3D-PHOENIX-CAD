@@ -441,4 +441,11 @@ row = 6 mm
         assert_eq!(s, kept);
         assert!(s.set_field("title", &"x".repeat(MAX_TEXT)).is_ok());
     }
+
+    #[test]
+    fn what_other_programs_read_as_an_order_is_written_as_codes() {
+        assert_eq!(dxf_text("50%%d"), "50\\U+0025\\U+0025d");
+        assert_eq!(dxf_text("a\\P"), "a\\U+005CP");
+        assert_eq!(dxf_text("50% more"), "50% more");
+    }
 }

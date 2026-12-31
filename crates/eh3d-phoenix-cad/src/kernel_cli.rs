@@ -1418,7 +1418,7 @@ mod tests {
             ok && text.contains("points of the outline written"),
             "{text}"
         );
-        assert!(fs::read_to_string(&e).unwrap().contains("LWPOLYLINE"));
+        assert!(fs::read_to_string(&e).unwrap().contains("POLYLINE"));
         let sp = dir.join("s.dxf");
         run(
             "sketch-spline",

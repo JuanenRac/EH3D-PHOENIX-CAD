@@ -934,4 +934,15 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_model_that_requires_an_extension_that_is_not_read_is_refused() {
+        let model = |required: &str, uri: &str| {
+            format!("<model unit='millimeter' xmlns:b='{uri}' requiredextensions='{required}'><resources></resources><build></build></model>")
+        };
+        let lattice = "http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02";
+        let materials = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
+        assert!(parse_model(&model("b", lattice), 10).is_err());
+        assert!(parse_model(&model("b", materials), 10).is_ok());
+    }
 }

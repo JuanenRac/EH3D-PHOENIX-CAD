@@ -661,8 +661,10 @@ mod tests {
             "{out}"
         );
         assert!(!Path::new(&target).exists());
-        let (_, ok) = run("drawing-export", &s(&[&path, &target, "--force"])).unwrap();
+        let (out, ok) = run("drawing-export", &s(&[&path, &target, "--force"])).unwrap();
         assert!(ok && Path::new(&target).exists());
+        // forced, what is wrong with the sheet is told all the same
+        assert!(out.contains("PHOENIX-CAD-055"), "{out}");
     }
 
     #[test]

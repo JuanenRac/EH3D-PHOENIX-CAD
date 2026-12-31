@@ -344,4 +344,13 @@ mod tests {
         assert_eq!(number(12.0), "12");
         assert_eq!(number(1.0e-3), "0.001");
     }
+
+    #[test]
+    fn a_polyline_is_written_with_the_entities_of_the_version_the_file_declares() {
+        let text = polyline_dxf(&[(0.0, 0.0), (1.0, 0.0), (1.0, 2.0)], true);
+        assert!(text.contains("AC1009") && !text.contains("LWPOLYLINE"));
+        assert!(text.contains("0\nPOLYLINE\n8\n0\n66\n1\n70\n1\n"), "{text}");
+        assert_eq!(text.matches("0\nVERTEX\n").count(), 3);
+        assert!(text.contains("0\nSEQEND\n"));
+    }
 }
