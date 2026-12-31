@@ -126,8 +126,8 @@ pub fn part_nodes(
     }
     let mut ready: Vec<Id> = uses
         .keys()
-        .filter(|id| !waiting.contains_key(id))
         .copied()
+        .filter(|id| !waiting.contains_key(id))
         .collect();
     let mut done = 0usize;
     while let Some(id) = ready.pop() {
