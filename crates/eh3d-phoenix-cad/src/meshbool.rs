@@ -47,6 +47,13 @@ pub const MAX_PIECES: usize = 20_000;
 /// The most triangles the result may have unless the caller says another number.
 pub const DEFAULT_MAX_TRIANGLES: usize = 400_000;
 
+/// How many times one triangle may be split before the splitting is taken to go round in a cycle.
+const MAX_SPLITS_OF_ONE: u32 = 8;
+
+/// Two points joined to break such a cycle are at most this far apart, in nanometres (the second
+/// solid is moved by less than that).
+const JOIN_NM: f64 = 1.0;
+
 /// What the operation keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
@@ -690,7 +697,37 @@ fn keep(
 
 /// Splits the sides that have another point of the surface on them, so that the triangles that
 /// meet along a side share its points.
-fn split_sides(points: &[P3], triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>, String> {
+///
+/// Two points a fraction of a nanometre apart can each lie on a side that ends in the other, and
+/// splitting would then give the same triangles for ever. Such a pair is made one point and the
+/// splitting starts again; every time there is one point less, so it ends.
+fn split_sides(points: &[P3], mut triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>, String> {
+    loop {
+        match split_pass(points, &triangles)? {
+            Split::Done(done) => return Ok(done),
+            Split::Cycle { gone, kept } => {
+                for t in &mut triangles {
+                    for i in t.iter_mut() {
+                        if *i == gone {
+                            *i = kept;
+                        }
+                    }
+                }
+                triangles.retain(|t| t[0] != t[1] && t[1] != t[2] && t[0] != t[2]);
+            }
+        }
+    }
+}
+
+/// What one pass of [`split_sides`] gave.
+enum Split {
+    /// Every side was split at the points on it.
+    Done(Vec<[u32; 3]>),
+    /// The splitting went round: the point `gone` has to become the point `kept`.
+    Cycle { gone: u32, kept: u32 },
+}
+
+fn split_pass(points: &[P3], triangles: &[[u32; 3]]) -> Result<Split, String> {
     let mut used: Vec<u32> = triangles.iter().flatten().copied().collect();
     used.sort_unstable();
     used.dedup();
@@ -739,7 +776,8 @@ fn split_sides(points: &[P3], triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>,
     };
 
     let mut done = Vec::with_capacity(triangles.len());
-    let mut stack = triangles;
+    let mut stack = triangles.to_vec();
+    let mut splits: HashMap<[u32; 3], u32> = HashMap::new();
     let mut steps = 0usize;
     while let Some(t) = stack.pop() {
         steps += 1;
@@ -758,6 +796,25 @@ fn split_sides(points: &[P3], triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>,
             if on.is_empty() {
                 continue;
             }
+            // the same triangle, whichever corner it starts at
+            let turned = [t, [t[1], t[2], t[0]], [t[2], t[0], t[1]]];
+            let count = splits
+                .entry(turned.into_iter().min().unwrap_or(t))
+                .or_insert(0);
+            *count += 1;
+            if *count > MAX_SPLITS_OF_ONE {
+                let gap = |i: u32, j: u32| length(sub(points[i as usize], points[j as usize]));
+                let near = on
+                    .iter()
+                    .flat_map(|&(_, p)| [(p, a), (p, b)])
+                    .min_by(|x, y| gap(x.0, x.1).total_cmp(&gap(y.0, y.1)));
+                return match near {
+                    Some((gone, kept)) if gap(gone, kept) <= JOIN_NM => {
+                        Ok(Split::Cycle { gone, kept })
+                    }
+                    _ => Err("the sides of the result could not be put in order".to_owned()),
+                };
+            }
             let mut chain = vec![a];
             chain.extend(on.iter().map(|e| e.1));
             chain.push(b);
@@ -771,7 +828,7 @@ fn split_sides(points: &[P3], triangles: Vec<[u32; 3]>) -> Result<Vec<[u32; 3]>,
             done.push(t);
         }
     }
-    Ok(done)
+    Ok(Split::Done(done))
 }
 
 /// Whether two triangles of one plane share some area: no side of either one has the other

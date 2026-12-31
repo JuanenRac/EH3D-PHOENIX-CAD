@@ -335,3 +335,17 @@ fn a_cut_right_through_leaves_no_skin_over_the_opening() {
         );
     }
 }
+
+#[test]
+fn two_points_that_lie_on_each_others_sides_do_not_split_for_ever() {
+    // the second and the last point are a seventh of a nanometre apart
+    let points = [
+        [8_184_867.172_008_673, 8_184_867.172_008_673, 0.0],
+        [8_543_788.099_290_634, 7_820_625.125_903_239, 0.0],
+        [13_733_355.314_478_733, 2_554_120.559_866_843_7, 0.0],
+        [8_543_788.202_901_21, 7_820_625.020_756_594, 0.0],
+    ];
+    let done = split_sides(&points, vec![[0, 1, 2], [3, 2, 0]]).unwrap();
+    assert!(done.iter().all(|t| !t.contains(&1)), "{done:?}");
+    assert_eq!(done.len(), 2);
+}
