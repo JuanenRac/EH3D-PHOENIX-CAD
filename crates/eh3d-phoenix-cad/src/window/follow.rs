@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sketches_of_the_project_follow_a_variable_and_one_too_large_is_not_kept() {
+    fn the_sketches_of_the_project_follow_a_variable() {
         let mut w = Window::new(Lang::En, Settings::defaults(), UiSettings::defaults()).unwrap();
         w.add_variable("width", "60 mm");
         let (mut k, c) = plate(30);
@@ -179,10 +179,16 @@ mod tests {
             .unwrap();
         expected.solve(&w.sketch_settings).unwrap();
         assert_eq!(w.mech.sketch("plate"), Some(&expected));
-        // a sketch over the limits of the settings could not be read back, so it is not kept
+    }
+
+    #[test]
+    fn a_sketch_over_the_limits_it_would_be_read_back_with_is_not_kept() {
+        let mut w = Window::new(Lang::En, Settings::defaults(), UiSettings::defaults()).unwrap();
+        w.keep_sketch(plate(30).0);
+        assert!(!w.status.is_problem(), "{:?}", w.status);
         w.sketch_settings.max_elements = 1;
         let before = w.mech.sketches.clone();
-        w.keep_sketch(plate(40).0);
+        assert!(!w.keep_sketch(plate(40).0));
         assert!(w.status.text(Lang::En).contains("sketch.max_elements"));
         assert_eq!(w.mech.sketches, before);
     }

@@ -1270,6 +1270,60 @@ mod tests {
     }
 
     #[test]
+    fn a_solid_that_is_left_as_it_was_is_named_and_the_command_does_not_succeed() {
+        let dir = folder();
+        // a solid 10 mm tall that starts at x and is w mm wide
+        let boxed = |x: f64, w: f64| {
+            let mut m = crate::mesh::Mesh::default();
+            for z in [0.0, 10.0] {
+                for y in [0.0, w] {
+                    for dx in [0.0, w] {
+                        m.vertices.push([(x + dx) * 1.0e6, y * 1.0e6, z * 1.0e6]);
+                    }
+                }
+            }
+            for q in [
+                [0u32, 4, 6, 2],
+                [1, 3, 7, 5],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+            ] {
+                m.triangles.push([q[0], q[1], q[2]]);
+                m.triangles.push([q[0], q[2], q[3]]);
+            }
+            m
+        };
+        let (wide, thin) = (boxed(0.0, 20.0), boxed(40.0, 1.0));
+        let input = dir.join("two.3mf");
+        fs::write(
+            &input,
+            crate::interchange::three_mf(&[("wide", &wide), ("thin", &thin)]),
+        )
+        .unwrap();
+        let out = dir.join("out.3mf");
+        let (text, ok) = run(
+            "mesh-draft",
+            &args(&[
+                &s(&input),
+                &s(&out),
+                "--axis",
+                "z",
+                "--neutral",
+                "0",
+                "--angle",
+                "10",
+            ]),
+        )
+        .unwrap();
+        assert!(!ok, "{text}");
+        assert!(text.contains("thin was NOT changed: "), "{text}");
+        assert!(out.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_rim_that_is_not_there_or_is_badly_asked_for_is_refused() {
         let dir = folder();
         let a = cube_file(&dir, "a.stl", 0.0, 10.0);

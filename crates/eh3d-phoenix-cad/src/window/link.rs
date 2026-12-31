@@ -591,6 +591,23 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_project_of_the_server_forgets_the_password_of_the_file_that_was_open() {
+        let mem = MemoryStore::new(TOKEN);
+        let mut store = store_over(&mem, Lang::En);
+        let mut w = fresh(Lang::En);
+        assert!(w.open(&frame()));
+        assert!(
+            w.server_save_with(&mut store, "plain", ""),
+            "{:?}",
+            w.status
+        );
+        // what unlocking an encrypted branch leaves in the window
+        w.unlocked_file = Some(frame());
+        assert!(w.server_open_with(&mut store, "plain"), "{:?}", w.status);
+        assert_eq!(w.unlocked_file, None);
+    }
+
+    #[test]
     fn what_the_server_cannot_do_is_told_in_the_language_of_the_window() {
         let mem = MemoryStore::new(TOKEN);
         let mut w = fresh(Lang::Es);

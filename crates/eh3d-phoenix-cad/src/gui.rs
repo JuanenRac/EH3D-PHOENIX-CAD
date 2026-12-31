@@ -4969,7 +4969,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sketch_the_project_refuses_stays_unsaved_and_an_unreadable_settings_file_is_left_alone() {
+    fn a_sketch_the_project_refuses_stays_unsaved() {
         let win = Window::new(
             Lang::En,
             crate::config::Settings::defaults(),
@@ -4987,7 +4987,23 @@ mod tests {
         app.sketch.dirty = true;
         app.keep_sketch();
         assert!(app.sketch.dirty && app.sketch.status.is_problem());
+    }
 
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_left_as_it_is_by_the_layout() {
+        let win = Window::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            UiSettings::defaults(),
+        )
+        .unwrap();
+        let sketch = SketchEditor::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            SketchSettings::defaults(),
+            SketchUiSettings::defaults(),
+        );
+        let mut app = App::new(win, sketch, StartView::Sketch);
         let path =
             std::env::temp_dir().join(format!("phoenix-cad-layout-{}.ini", std::process::id()));
         let bytes = b"language = es\n\xff\xfe\n";

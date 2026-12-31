@@ -7037,6 +7037,26 @@ mod tests {
         assert!(locked.sketch_names().is_empty());
     }
 
+    #[test]
+    fn a_drawing_takes_the_place_of_a_sketch_of_the_same_name_only_on_a_second_order() {
+        let dir = Scratch::new("dxf-name");
+        let file = dir.0.join("bracket.dxf");
+        std::fs::write(&file, square_dxf(10.0)).unwrap();
+        let mut w = fresh();
+        assert!(w.import_dxf(&file, "", Face::Top, "mm").is_some());
+        let kept = w.find_sketch(Some("bracket")).unwrap();
+        std::fs::write(&file, square_dxf(20.0)).unwrap();
+        assert!(w.import_dxf(&file, "", Face::Top, "mm").is_none());
+        assert!(
+            matches!(w.status, Status::Problem(Msg::SketchNameTaken, _)),
+            "{:?}",
+            w.status
+        );
+        assert_eq!(w.find_sketch(Some("bracket")).unwrap(), kept);
+        assert!(w.import_dxf(&file, "", Face::Top, "mm").is_some());
+        assert_ne!(w.find_sketch(Some("bracket")).unwrap(), kept);
+    }
+
     /// A drawing with a square on the layer CUT and a circle on the layer HOLES.
     fn two_layer_dxf() -> String {
         let line = |x1: f64, y1: f64, x2: f64, y2: f64| {

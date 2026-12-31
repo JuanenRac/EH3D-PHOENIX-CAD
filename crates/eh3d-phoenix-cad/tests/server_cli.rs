@@ -228,3 +228,26 @@ fn the_station_checks_a_project_as_the_program_over_a_socket_and_tells_it_in_the
         "{err}"
     );
 }
+
+#[test]
+fn a_check_the_station_does_not_pass_ends_with_one() {
+    let mem = MemoryStore::new("bin-token");
+    let served = serve(&mem).unwrap();
+    let dir = Scratch::new("failed-check");
+    let cfg = dir.file("settings.cfg");
+    fs::write(
+        &cfg,
+        format!(
+            "[server]\nserver_address = {}\nserver_token = bin-token\nserver_machine = cad1\nserver_retries = 0\n",
+            served.address
+        ),
+    )
+    .unwrap();
+    let (code, _, err) = run(&["server-save", BOX, "--config", &cfg]);
+    assert_eq!(code, 0, "{err}");
+    // the contract the station reads is replaced by one it cannot accept
+    mem.write_behind("box", "project.json", "{\"schema\":\"other\"}");
+    let (code, out, err) = run(&["server-check", "--stored", "box", "--config", &cfg]);
+    assert!(out.starts_with("box: fail ("), "{out} {err}");
+    assert_eq!(code, 1, "{out}");
+}
