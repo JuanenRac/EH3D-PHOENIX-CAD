@@ -9069,7 +9069,9 @@ total,0,
     fn the_hole_schedule_of_a_project_lists_its_holes_and_its_tools() {
         let w = example();
         let csv = w.holes_csv_text(false);
-        let n = w.enclosure().holes().len();
+        // the holes of the screws of the lid are in the table too
+        let n = w.enclosure().all_holes().len();
+        assert!(n > w.enclosure().holes().len(), "{n}");
         assert!(
             csv.ends_with(&format!(
                 "total,{n},,,,,,
@@ -9178,7 +9180,7 @@ total,0,
     fn the_hole_panel_lists_the_holes_or_the_tools_and_a_new_project_has_nothing_to_report() {
         use crate::panels::{Panel, PanelOptions};
         let mut w = example();
-        let n = w.enclosure().holes().len();
+        let n = w.enclosure().all_holes().len();
         let holes = w.panel_text(Panel::Holes, &PanelOptions::default());
         assert_eq!(holes.lines().count(), n + 1, "{holes}");
         assert!(holes.ends_with(&format!("holes: {n}\n")), "{holes}");
