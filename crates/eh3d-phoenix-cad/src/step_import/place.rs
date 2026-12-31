@@ -345,6 +345,30 @@ mod tests {
     }
 
     #[test]
+    fn a_part_in_more_places_than_are_placed_is_refused_rather_than_cut_short() {
+        let many = || -> Vec<Vec<String>> {
+            (0..=super::super::names::MAX_PATHS)
+                .map(|k| {
+                    link(
+                        2000 + 20 * k,
+                        &format!("Bolt {k}"),
+                        RACK,
+                        BOLT,
+                        [20.0 * k as f64, 0.0, 0.0],
+                        UP,
+                        ALONG,
+                        false,
+                    )
+                })
+                .collect()
+        };
+        let err = read_step(&rack(many()), &placed()).unwrap_err();
+        assert!(err.contains("more places"), "{err}");
+        // with the placements off the part is read once, as before
+        assert_eq!(read_step(&rack(many()), &limits()).unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_part_is_moved_to_the_place_of_its_occurrence_and_not_moved_when_the_placements_are_off() {
         let text = rack(vec![link(
             1600,

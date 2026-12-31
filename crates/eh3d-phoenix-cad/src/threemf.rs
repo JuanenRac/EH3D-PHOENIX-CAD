@@ -476,6 +476,7 @@ fn flatten(
     mesh: &mut Mesh,
     colours: &mut Vec<Option<[u8; 3]>>,
     budget: &mut usize,
+    work: &mut usize,
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err(format!(
@@ -491,6 +492,11 @@ fn flatten(
             "the object {id} has components in other files of the package, which are not read"
         ));
     }
+    // components without triangles cost nothing of the budget of triangles: a few lines of them
+    // can still be visited more times than any computer can count
+    *work = work
+        .checked_sub(object.vertices.len().saturating_add(1))
+        .ok_or("the components put together are far more than the model can hold")?;
     let flip = determinant(transform) < 0.0;
     let first = mesh.vertices.len() as u32;
     for v in &object.vertices {
@@ -532,6 +538,7 @@ fn flatten(
             mesh,
             colours,
             budget,
+            work,
         )?;
     }
     Ok(())
@@ -621,6 +628,7 @@ pub fn read_package(
         model.build.clone()
     };
     let mut budget = max_triangles;
+    let mut work = max_triangles.saturating_mul(4).saturating_add(10_000);
     let mut bodies = Vec::new();
     for (id, transform) in items {
         let mut mesh = Mesh::default();
@@ -633,6 +641,7 @@ pub fn read_package(
             &mut mesh,
             &mut colours,
             &mut budget,
+            &mut work,
         )?;
         let object = model.objects.get(&id);
         let name = object.map(|o| o.name.clone()).unwrap_or_default();
@@ -804,6 +813,22 @@ mod tests {
         assert!(read_package(&package(&ok), &limits(), 3)
             .unwrap_err()
             .contains("more than 3"));
+    }
+
+    #[test]
+    fn components_without_triangles_cannot_hang_the_reading() {
+        // ten components on each of fifteen levels: 10^15 visits of objects with nothing in them
+        let mut objects = String::from("<object id='1'></object>");
+        for id in 2..=16 {
+            let inner = format!("<component objectid='{}'/>", id - 1).repeat(10);
+            objects.push_str(&format!(
+                "<object id='{id}'><components>{inner}</components></object>"
+            ));
+        }
+        let model = wrap("millimeter", &objects, "<item objectid='16'/>");
+        assert!(read_package(&package(&model), &limits(), 1000)
+            .unwrap_err()
+            .contains("far more"));
     }
 
     #[test]

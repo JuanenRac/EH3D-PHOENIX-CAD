@@ -371,7 +371,7 @@ impl<'a, 'm> Index<'a, 'm> {
     /// occurrences, the last one placed first in `trail`, with the motion of the whole chain when
     /// it is `complete` (it reaches a top product) and every occurrence of it has one.
     fn emit(&self, top: Option<usize>, trail: &[Step], complete: bool, out: &mut Vec<Step>) {
-        if out.len() >= MAX_PATHS {
+        if out.len() > MAX_PATHS {
             return;
         }
         let top_name = top.map_or_else(String::new, |d| self.product_of(d).0);
@@ -412,7 +412,7 @@ impl<'a, 'm> Index<'a, 'm> {
         seen: &mut Vec<usize>,
         out: &mut Vec<Step>,
     ) {
-        if out.len() >= MAX_PATHS {
+        if out.len() > MAX_PATHS {
             return;
         }
         let above: &[usize] = self.placed.get(&definition).map_or(&[][..], Vec::as_slice);

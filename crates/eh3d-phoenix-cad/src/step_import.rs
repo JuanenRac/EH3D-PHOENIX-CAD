@@ -470,31 +470,83 @@ fn unit_nm(entity: &Entity) -> Option<f64> {
     None
 }
 
-/// The unit of length of the file in nanometres: the first length unit it names, millimetres when
-/// it names none.
-fn length_unit(map: &BTreeMap<usize, Entity>) -> Result<f64, String> {
-    for (id, e) in map {
-        let names_length = e.name == "LENGTH_UNIT"
-            || e.name == "SI_UNIT"
-            || e.name == "CONVERSION_BASED_UNIT"
-            || e.args
-                .iter()
-                .any(|a| matches!(a, Arg::Typed(n, _) if n == "LENGTH_UNIT"));
-        if names_length {
-            if let Some(nm) = unit_nm(e) {
-                return Ok(nm);
+/// The parts of an entity: itself, or each of the names of one made of several.
+fn parts(e: &Entity) -> impl Iterator<Item = (&str, &[Arg])> {
+    let single = (!e.name.is_empty()).then_some((e.name.as_str(), e.args.as_slice()));
+    single
+        .into_iter()
+        .chain(e.args.iter().filter_map(|a| match a {
+            Arg::Typed(n, v) if e.name.is_empty() => Some((n.as_str(), v.as_slice())),
+            _ => None,
+        }))
+}
+
+/// The units that other units are converted from: the millimetre that an inch is 25.4 of is in
+/// the file, but the file is not written in it.
+fn conversion_bases(map: &BTreeMap<usize, Entity>) -> Vec<usize> {
+    let mut bases = Vec::new();
+    for e in map.values() {
+        for (name, args) in parts(e) {
+            if name != "CONVERSION_BASED_UNIT" {
+                continue;
             }
-            if e.args
-                .iter()
-                .any(|a| matches!(a, Arg::Typed(n, _) if n == "LENGTH_UNIT"))
-            {
-                return Err(format!(
-                    "#{id}: the unit of length is not one this reader knows"
-                ));
+            let Some(Arg::Ref(factor)) = args.get(1) else {
+                continue;
+            };
+            let Some(factor) = map.get(factor) else {
+                continue;
+            };
+            for (_, args) in parts(factor) {
+                bases.extend(args.iter().filter_map(|a| match a {
+                    Arg::Ref(id) => Some(*id),
+                    _ => None,
+                }));
             }
         }
     }
-    Ok(1.0e6)
+    bases
+}
+
+/// The unit of length of the file in nanometres: the one that its representation contexts assign,
+/// or, when no context assigns one, the one length unit that no other unit is converted from;
+/// millimetres when it names none. A file with several units of length is refused.
+fn length_unit(map: &BTreeMap<usize, Entity>) -> Result<f64, String> {
+    let is_length = |e: &Entity| parts(e).any(|(n, _)| n == "LENGTH_UNIT");
+    let mut units: Vec<usize> = Vec::new();
+    for e in map.values() {
+        for (name, args) in parts(e) {
+            if name != "GLOBAL_UNIT_ASSIGNED_CONTEXT" {
+                continue;
+            }
+            let Some(Arg::List(assigned)) = args.first() else {
+                continue;
+            };
+            units.extend(assigned.iter().filter_map(|a| match a {
+                Arg::Ref(id) if map.get(id).is_some_and(is_length) => Some(*id),
+                _ => None,
+            }));
+        }
+    }
+    if units.is_empty() {
+        let bases = conversion_bases(map);
+        units = map
+            .iter()
+            .filter(|(id, e)| is_length(e) && !bases.contains(id))
+            .map(|(id, _)| *id)
+            .collect();
+    }
+    let mut unit: Option<f64> = None;
+    for id in units {
+        let nm = unit_nm(&map[&id])
+            .ok_or_else(|| format!("#{id}: the unit of length is not one this reader knows"))?;
+        if unit.is_some_and(|first| first != nm) {
+            return Err(format!(
+                "#{id}: the file has more than one unit of length, and only one is read"
+            ));
+        }
+        unit = Some(nm);
+    }
+    Ok(unit.unwrap_or(1.0e6))
 }
 
 /// The radians of one unit of the angles of the file: degrees when it names them.
@@ -1845,6 +1897,17 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
                 step_names.placement_colours.push(place.colour);
             }
         }
+        if step_names.occurrences.len() > names::MAX_PATHS {
+            if limits.place {
+                return Err(format!(
+                    "#{id}: the part is in more places than the {} that are placed",
+                    names::MAX_PATHS
+                ));
+            }
+            step_names.occurrences.truncate(names::MAX_PATHS);
+            step_names.placements.truncate(names::MAX_PATHS);
+            step_names.placement_colours.truncate(names::MAX_PATHS);
+        }
         let faces_before = faces_seen;
         let name = step_names.label.clone();
         let outer = Reader::reference(&e.args, 1, id, &e.name)?;
@@ -2046,6 +2109,21 @@ mod tests {
         let inch =
             volume("#900=(CONVERSION_BASED_UNIT('INCH',#901)LENGTH_UNIT()NAMED_UNIT(#902));");
         assert!((inch / (10.0f64 * 25.4e6).powi(3) - 1.0).abs() < 1e-12);
+        // the millimetre that the inch is defined by is not the unit of the file, wherever it is
+        let converted = "#898=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+             #899=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#898);\n\
+             #900=(CONVERSION_BASED_UNIT('INCH',#899)LENGTH_UNIT()NAMED_UNIT(#902));";
+        assert_eq!(volume(converted), inch);
+        let assigned = format!(
+            "{converted}\n#903=(GEOMETRIC_REPRESENTATION_CONTEXT(3)\
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#900))REPRESENTATION_CONTEXT('','3D'));"
+        );
+        assert_eq!(volume(&assigned), inch);
+        // two units of length and no way to tell which one the file is written in
+        let two = format!("{MM}\n#901=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.CENTI.,.METRE.));");
+        assert!(read_step(&file(&two, &refs), &limits())
+            .unwrap_err()
+            .contains("more than one unit of length"));
         assert!(read_step(
             &file(
                 "#900=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.GIGA.,.METRE.));",
