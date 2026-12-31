@@ -225,3 +225,77 @@ fn the_panel_of_the_window_takes_the_settings_of_the_window() {
     assert_eq!(panel.sketch_settings.max_sketches, 3);
     assert_eq!(panel.hist.max_nodes, 9);
 }
+
+#[test]
+fn an_arc_from_zero_to_a_full_turn_is_a_circle() {
+    let text = "0\nSECTION\n2\nENTITIES\n0\nARC\n8\n0\n10\n10\n20\n10\n40\n5\n50\n0\n51\n360\n0\nENDSEC\n0\nEOF\n";
+    let got = crate::dxf_import::from_dxf(
+        text,
+        "drawn",
+        SketchPlane::on_face(Face::Front),
+        1_000_000,
+        1_000,
+        100,
+    )
+    .unwrap();
+    assert_eq!((got.circles, got.arcs), (1, 0));
+}
+
+#[test]
+fn a_limit_below_a_micrometre_is_shown() {
+    use crate::iso286::{limits, limits_text, Class, Table};
+    let class = Class::parse("H7").unwrap();
+    let found = limits(&Table::shipped(), 10.0005, &class).unwrap();
+    let text = limits_text(10.0005, "H7", &found, Lang::En);
+    assert!(text.contains("10.0185"), "{text}");
+}
+
+#[test]
+fn an_obj_file_with_too_many_triangles_is_refused() {
+    use crate::interchange::{read_file_checked, ReadLimits};
+    let mut limits = ReadLimits::shipped();
+    limits.max_triangles = 1;
+    let quad = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
+    let refused = read_file_checked("a.obj", quad, &limits).unwrap_err();
+    assert!(refused.contains("more than 1 triangles"), "{refused}");
+}
+
+#[test]
+fn a_value_that_looks_like_a_place_is_not_filled_again() {
+    assert_eq!(crate::lang::fill("{0} {1}", &["{1}", "x"]), "{1} x");
+}
+
+#[test]
+fn a_name_with_a_comma_keeps_its_column_in_the_placement_table() {
+    let table = crate::placement::Table {
+        rows: vec![crate::placement::Row {
+            name: "left, upper".to_string(),
+            part: "=1+1".to_string(),
+            min: [0; 3],
+            size: [0; 3],
+            turn: "+x/0".to_string(),
+        }],
+        min: None,
+        size: [0; 3],
+    };
+    let csv = crate::placement::table_csv(&table);
+    assert!(csv.contains("\"left, upper\",'=1+1,"), "{csv}");
+}
+
+#[test]
+fn a_text_stl_file_that_stops_between_facets_is_said_to() {
+    let text = "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n";
+    let got = crate::stlread::read(text.as_bytes(), 100).unwrap();
+    assert!(
+        got.warnings.iter().any(|w| w.name() == "missing_end_solid"),
+        "{:?}",
+        got.warnings
+    );
+}
+
+#[test]
+fn a_link_with_one_negative_deviation_is_refused() {
+    use crate::iso286::Table;
+    assert!(crate::tolstack::parse_link("a=50:-0.1", &Table::shipped()).is_err());
+    assert!(crate::tolstack::parse_link("a=50:0.1", &Table::shipped()).is_ok());
+}

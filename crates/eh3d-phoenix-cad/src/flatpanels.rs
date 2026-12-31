@@ -383,4 +383,11 @@ mod tests {
         assert_eq!(svg, to_svg(&layout));
         assert_eq!(dxf, to_dxf(&layout));
     }
+
+    #[test]
+    fn the_flat_drawing_says_that_it_is_in_millimetres() {
+        let layout = pack(panels(&with_holes()).unwrap(), mm(400), mm(5)).unwrap();
+        let said = crate::dxf_import::header_unit(&to_dxf(&layout)).unwrap();
+        assert_eq!(said, Some("mm"));
+    }
 }

@@ -193,4 +193,15 @@ mod tests {
         let same = annotate("25.00", &dev, 25_000_000, &t, TolDisplay::Deviation, 3).unwrap();
         assert_eq!(same, "25.00 +0.100/-0.050");
     }
+
+    #[test]
+    fn the_limits_of_a_negative_ordinate_stay_negative() {
+        let t = Table::shipped();
+        let dev = Tol::Dev {
+            upper_nm: 100_000,
+            lower_nm: -50_000,
+        };
+        let got = annotate("-5.00", &dev, -5_000_000, &t, TolDisplay::Limits, 3).unwrap();
+        assert_eq!(got, "-4.900/-5.050");
+    }
 }

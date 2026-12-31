@@ -990,4 +990,11 @@ mod tests {
             let _ = read(&good, Some(&damaged), Holes::All, 5_000, &limits());
         }
     }
+
+    #[test]
+    fn a_record_that_starts_with_a_decimal_point_is_not_a_section() {
+        let holes = ".DRILLED_HOLES\n.5e3 500 500 NPTH BOARD MTG ECAD\n.END_DRILLED_HOLES\n";
+        let text = format!("{HEAD}{SQUARE}{holes}");
+        assert!(read(&text, None, Holes::Mounting, 5_000, &limits()).is_ok());
+    }
 }

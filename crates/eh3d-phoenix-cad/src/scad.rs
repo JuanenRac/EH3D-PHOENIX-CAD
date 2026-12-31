@@ -1370,4 +1370,12 @@ mod tests {
         // every block that is opened is closed
         assert_eq!(text.matches('{').count(), text.matches('}').count());
     }
+
+    #[test]
+    fn a_name_with_a_line_break_does_not_leave_its_comment() {
+        let mut e = enclosure();
+        add(&mut e, "a\ncube(9);", Face::Front, 20, 15, 4);
+        let out = to_scad(&e);
+        assert!(!out.lines().any(|l| l.starts_with("cube(9);")), "{out}");
+    }
 }

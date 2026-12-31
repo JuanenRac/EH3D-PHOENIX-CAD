@@ -4047,4 +4047,21 @@ mod run_tests {
         assert_eq!(ran.code, None);
         assert!(started.elapsed() < Duration::from_secs(60));
     }
+
+    #[test]
+    fn the_spaces_of_a_password_are_kept() {
+        let (command, at) = COMMANDS
+            .iter()
+            .find_map(|c| {
+                c.args
+                    .iter()
+                    .position(|a| matches!(a.kind, Kind::ServerPassword))
+                    .map(|at| (c, at))
+            })
+            .unwrap();
+        let mut values = vec!["x".to_string(); command.args.len()];
+        values[at] = " a b ".to_string();
+        let filled = line(command, &values, "en", None).unwrap();
+        assert_eq!(filled.server_password.as_deref(), Some(" a b "));
+    }
 }
