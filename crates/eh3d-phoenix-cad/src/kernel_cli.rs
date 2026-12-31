@@ -882,6 +882,15 @@ fn section_broken(args: &[String]) -> Result<(String, bool), String> {
         )
     };
     let (bodies, mut text, settings, ui) = read_input(&input, a.value("--config"), a.lang)?;
+    if let Some(open) = bodies
+        .iter()
+        .find(|b| !crate::meshbool::is_closed(&b.mesh.triangles))
+    {
+        return Err(format!(
+            "{}: the mesh is not closed, so its section cannot be told",
+            open.name
+        ));
+    }
     let solids: Vec<SolidBody> = bodies
         .iter()
         .map(|b| SolidBody {
@@ -1629,8 +1638,11 @@ mod tests {
     fn a_broken_section_of_an_open_surface_is_refused() {
         let dir = folder();
         let file = dir.join("open.obj");
-        std::fs::write(&file, "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 1 4 3\n")
-            .unwrap();
+        std::fs::write(
+            &file,
+            "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 1 4 3\n",
+        )
+        .unwrap();
         let e = run(
             "section-broken",
             &args(&[&s(&file), "--axis", "z", "--planes", "2"]),

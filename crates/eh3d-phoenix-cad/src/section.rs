@@ -134,6 +134,11 @@ fn cut_mesh(mesh: &Mesh, axis: usize, position: f64) -> Vec<Vec<(f64, f64)>> {
                 None => break,
             }
         }
+        // a walk that does not come back to its start is a hole of the surface, not an outline:
+        // closing it would draw a line that is not there
+        if current != *start {
+            continue;
+        }
         points.dedup();
         if points.first() == points.last() && points.len() > 1 {
             points.pop();

@@ -679,8 +679,8 @@ fn read_obj_within(text: &str, max_triangles: usize) -> Result<Vec<Body>, String
                         "the file holds more than {max_triangles} triangles"
                     ));
                 }
-                for k in 1..corners.len() - 1 {
-                    let triangle = [corners[0], corners[k], corners[k + 1]];
+                let cut = crate::triangulate::face(&corners, &body.mesh.vertices);
+                for triangle in cut {
                     let one = colour_of(triangle[0])
                         .filter(|c| triangle.iter().all(|t| colour_of(*t) == Some(*c)));
                     if let Some(of_body) = painted.last_mut() {

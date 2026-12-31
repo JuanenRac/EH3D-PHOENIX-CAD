@@ -34,6 +34,8 @@ pub enum ReadWarning {
     BinaryWithSolidHeader,
     /// A text file stops after a facet without the `endsolid` that closes its solid.
     MissingEndSolid,
+    /// The file names no unit of length: millimetres were assumed.
+    UnitAssumed,
     /// Something of the file is not read (what).
     Ignored(String),
     /// A STEP file has faces on a surface of revolution or of linear extrusion, read as the
@@ -56,6 +58,7 @@ impl ReadWarning {
             ReadWarning::NonFinite(_) => "non_finite",
             ReadWarning::BinaryWithSolidHeader => "binary_with_solid_header",
             ReadWarning::MissingEndSolid => "missing_end_solid",
+            ReadWarning::UnitAssumed => "unit_assumed",
             ReadWarning::Ignored(_) => "ignored",
             ReadWarning::UnverifiedSweptSurface => "unverified_swept_surface",
             ReadWarning::UnverifiedPlacement => "unverified_placement",

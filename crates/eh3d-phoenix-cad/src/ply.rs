@@ -372,14 +372,13 @@ pub fn read(bytes: &[u8], max_triangles: usize) -> Result<(Body, Vec<ReadWarning
                     if corners.len() < 3 {
                         return Err("a face has fewer than three vertices".to_owned());
                     }
-                    for k in 1..corners.len() - 1 {
+                    for triangle in crate::triangulate::face(&corners, &mesh.vertices) {
                         if mesh.triangles.len() >= max_triangles {
                             return Err(format!(
                                 "the file holds more than {max_triangles} triangles"
                             ));
                         }
-                        mesh.triangles
-                            .push([corners[0], corners[k], corners[k + 1]]);
+                        mesh.triangles.push(triangle);
                         face_colours.push(Colour::whole(parts));
                     }
                 }

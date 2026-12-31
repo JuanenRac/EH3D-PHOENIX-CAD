@@ -152,8 +152,14 @@ pub fn rod(spec: &Spec) -> Result<Rod, String> {
     let mut triangles = Vec::with_capacity(2 * columns * rows + 2 * columns);
     for j in 0..rows {
         for i in 0..columns {
-            triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
-            triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            // the diagonal follows the crest, which climbs the other way on a left hand
+            if spec.left {
+                triangles.push([at(i, j), at(i + 1, j), at(i, j + 1)]);
+                triangles.push([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+            } else {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
         }
     }
     for i in 0..columns {
