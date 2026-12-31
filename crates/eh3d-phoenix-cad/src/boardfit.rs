@@ -305,6 +305,8 @@ pub enum Outcome {
     Same,
     /// The box refuses it, and why.
     Refused(CadError),
+    /// Its step is there but suppressed or after the tip: it is brought up to date and left off.
+    Disabled,
 }
 
 /// Adds or moves in a recipe the opening of every connector of the board. An opening the box
@@ -325,6 +327,7 @@ pub fn apply_openings(
             .position(|s| matches!(&s.op, Operation::AddHole { id: other, .. } if *other == id));
         let mut trial = built.enclosure.clone();
         let outcome = match built.enclosure.holes().get(&id) {
+            None if existing.is_some() => Outcome::Disabled,
             Some(old) if *old == hole => Outcome::Same,
             Some(_) => match trial.apply(Operation::ReplaceHole {
                 id,
@@ -342,7 +345,7 @@ pub fn apply_openings(
             },
         };
         match (&outcome, existing) {
-            (Outcome::Moved, Some(index)) => {
+            (Outcome::Moved | Outcome::Disabled, Some(index)) => {
                 if let Some(step) = mech.steps.get_mut(index) {
                     step.op = Operation::AddHole { id, hole };
                 }

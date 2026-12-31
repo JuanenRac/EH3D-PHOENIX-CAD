@@ -225,7 +225,7 @@ pub fn plan<'a>(
     instances: impl Iterator<Item = &'a PartInstance>,
     settings: &StockSettings,
 ) -> Result<Plan, CadError> {
-    let mut groups: BTreeMap<(String, String), (i64, Vec<i64>)> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String, String), (i64, Vec<i64>)> = BTreeMap::new();
     for i in instances {
         if i.part.kind() != Kind::Profile {
             continue;
@@ -233,14 +233,30 @@ pub fn plan<'a>(
         let (Shape::Profile { max_cut, .. }, Some(cut)) = (&i.part.shape, i.cut_length()) else {
             continue;
         };
+        let sizes = format!(
+            "{}; bar {}",
+            i.part.shape.sizes_text(),
+            mm_text(max_cut.get())
+        );
         let entry = groups
-            .entry((i.part.name.clone(), i.part.material.clone()))
+            .entry((i.part.name.clone(), i.part.material.clone(), sizes))
             .or_insert((max_cut.get(), Vec::new()));
         entry.1.push(cut.get());
     }
+    // two profiles of one name and material but other sizes are named apart
+    let mut named: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (part, material, _) in groups.keys() {
+        *named.entry((part.clone(), material.clone())).or_insert(0) += 1;
+    }
     let mut lines = Vec::with_capacity(groups.len());
     let mut total = 0usize;
-    for ((part, material), (bar_nm, cuts)) in groups {
+    for ((mut part, material, sizes), (bar_nm, cuts)) in groups {
+        if named
+            .get(&(part.clone(), material.clone()))
+            .is_some_and(|n| *n > 1)
+        {
+            part = format!("{part} [{sizes}]");
+        }
         let bars = pack(cuts, bar_nm, settings, &part)?;
         total += bars.len();
         if total > settings.max_bars {

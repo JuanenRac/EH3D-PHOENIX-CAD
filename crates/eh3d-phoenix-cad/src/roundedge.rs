@@ -290,11 +290,11 @@ pub fn round_edge_any(
     // two faces on planes across two axes, square to each other: the corner of a box
     let on_axis = |n: [f64; 2]| n[0].abs() < 1.0e-9 || n[1].abs() < 1.0e-9;
     let dotn = edge.n1[0] * edge.n2[0] + edge.n1[1] * edge.n2[1];
+    let contact = r / (edge.alpha / 2.0).tan();
+    edge.fits(contact, "radius")?;
     if !edge.concave && on_axis(edge.n1) && on_axis(edge.n2) && dotn.abs() < 1.0e-9 {
         return round_edge(solid, a, b, radius_mm, segments, max_triangles);
     }
-    let contact = r / (edge.alpha / 2.0).tan();
-    edge.fits(contact, "radius")?;
     let centre_at = r / (edge.alpha / 2.0).sin();
     let (d1, d2) = (edge.d1, edge.d2);
     let inward = [d1[0] + d2[0], d1[1] + d2[1]];
@@ -746,6 +746,27 @@ fn rim(
     let ((sr, sh), concave) = found.unwrap_or(((1.0, 1.0), false));
     if sr < 0.0 && r >= big {
         return Err("the radius of the fillet must be smaller than the circle".to_owned());
+    }
+    if !concave {
+        // both faces of a convex rim must reach as far from the edge as they are cut
+        let reach = 0.999 * r;
+        let probes: Vec<P3> = [
+            (big + sr * eps, h0 + sh * reach),
+            (big + sr * reach, h0 + sh * eps),
+        ]
+        .iter()
+        .map(|&(rho, height)| {
+            let (sin, cos) = 0.3f64.sin_cos();
+            let mut p = [0.0; 3];
+            p[iu] = cu + rho * cos;
+            p[iv] = cv + rho * sin;
+            p[axis] = height;
+            p
+        })
+        .collect();
+        if meshbool::contains_each(solid, &probes).contains(&false) {
+            return Err("the radius does not fit in the faces of the edge".to_owned());
+        }
     }
     // the profile of the tool in (distance from the axis, height): the square at the corner of
     // the edge, reaching `over` outside the material and `r` into it, less the circle of the

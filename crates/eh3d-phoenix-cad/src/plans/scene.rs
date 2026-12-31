@@ -939,6 +939,25 @@ pub fn evaluate(
     } else {
         0
     };
+    // a table taller than the sheet would be drawn over the frame or off the paper
+    let room = sh - 2 * margin;
+    for (table, height) in [
+        ("bill", title_h + bom_h),
+        ("revisions", rev_h),
+        ("stacks", stack_h),
+    ] {
+        if height > room {
+            issues.push(Issue {
+                code: BAD_VIEW,
+                subject: format!("table {table}"),
+                detail: format!(
+                    "the table is {} mm tall and the frame has room for {} mm",
+                    mm_text(height),
+                    mm_text(room)
+                ),
+            });
+        }
+    }
     let area = (
         (
             margin + s.view_gap_um / 2,

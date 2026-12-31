@@ -78,20 +78,15 @@ fn detail_of(style: &HoleStyle) -> String {
 
 /// The holes of the box in order, with their tags.
 pub fn rows(enclosure: &Enclosure) -> Vec<HoleRow> {
-    let mut holes: Vec<_> = enclosure.holes().iter().collect();
-    holes.sort_by(|(ia, a), (ib, b)| {
-        (a.face, a.u.get(), a.v.get(), &a.name, *ia).cmp(&(
-            b.face,
-            b.u.get(),
-            b.v.get(),
-            &b.name,
-            *ib,
-        ))
+    // the holes of the screws of the lid are drilled too
+    let mut holes = enclosure.all_holes();
+    holes.sort_by(|a, b| {
+        (a.face, a.u.get(), a.v.get(), &a.name).cmp(&(b.face, b.u.get(), b.v.get(), &b.name))
     });
     holes
         .into_iter()
         .enumerate()
-        .map(|(n, (_, h))| HoleRow {
+        .map(|(n, h)| HoleRow {
             tag: format!("H{}", n + 1),
             name: h.name.clone(),
             face: h.face.name(),

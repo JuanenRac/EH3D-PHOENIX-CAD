@@ -996,6 +996,8 @@ struct Drag {
     targets: Vec<(ElementId, Mm)>,
     start: Mm,
     over: Option<ElementId>,
+    /// Where it was dragged to, kept for the drop when the solver does not run at each move.
+    dropped: Option<Mm>,
 }
 
 /// The sketch window: the sketch and everything the person sees of it.
@@ -3120,6 +3122,7 @@ impl SketchEditor {
             targets,
             start: self.view.to_mm(px),
             over: None,
+            dropped: None,
         });
         true
     }
@@ -3152,15 +3155,19 @@ impl SketchEditor {
         }
         if let Some(d) = self.drag.as_mut() {
             d.over = over;
+            d.dropped = Some(delta);
         }
-        if !self.ui.live_drag {
-            return;
+        if self.ui.live_drag {
+            self.solve_held(&drag.targets, delta);
         }
-        // everything that is dragged is held at the pointer; when the constraints between the
-        // dragged points forbid it (the two ends of a horizontal line cannot both be held), only
-        // the first one is held and the others follow where the constraints put them
-        if !self.solve_drag(&drag.targets, delta) && drag.targets.len() > 1 {
-            self.solve_drag(&drag.targets[..1], delta);
+    }
+
+    /// Everything that is dragged is held at the pointer; when the constraints between the dragged
+    /// points forbid it (the two ends of a horizontal line cannot both be held), only the first
+    /// one is held and the others follow where the constraints put them.
+    fn solve_held(&mut self, targets: &[(ElementId, Mm)], delta: Mm) {
+        if !self.solve_drag(targets, delta) && targets.len() > 1 {
+            self.solve_drag(&targets[..1], delta);
         }
     }
 
@@ -3198,6 +3205,9 @@ impl SketchEditor {
         let Some(drag) = self.drag.take() else {
             return;
         };
+        if let (false, Some(delta)) = (self.ui.live_drag, drag.dropped) {
+            self.solve_held(&drag.targets, delta);
+        }
         if let (Some(over), [(point, _)]) = (drag.over, drag.targets.as_slice()) {
             if self.position(*point) == self.position(over) {
                 let _ = self

@@ -829,6 +829,54 @@ fn union_shift(a: &[[P3; 3]], b: &[[P3; 3]]) -> P3 {
     shift
 }
 
+/// The move of the second solid of a difference. A corner of it on a face that lies flush with a
+/// face of the first one, both looking the same way, goes out along that way: it reaches past the
+/// first solid and no skin is left over the opening.
+fn difference_move(a: &[[P3; 3]], b: &[[P3; 3]]) -> Vec<[P3; 3]> {
+    let bits = |p: P3| p.map(f64::to_bits);
+    let mut ways: std::collections::HashMap<[u64; 3], P3> = std::collections::HashMap::new();
+    if !a.is_empty() && !b.is_empty() {
+        let grid = BoxGrid::new(b);
+        for ta in a {
+            let Some(na) = unit_normal(ta) else { continue };
+            let (lo, hi) = bounds(ta);
+            for j in grid.near(lo, hi) {
+                let tb = &b[j as usize];
+                let Some(nb) = unit_normal(tb) else { continue };
+                if dot(na, nb) < 1.0 - 1.0e-9
+                    || dot(sub(tb[0], ta[0]), na).abs() > WELD_NM
+                    || !overlap_in_plane(ta, tb, na)
+                {
+                    continue;
+                }
+                for p in tb {
+                    let way = ways.entry(bits(*p)).or_insert([0.0; 3]);
+                    for k in 0..3 {
+                        if nb[k].abs() > 1.0e-6 {
+                            way[k] = nb[k].signum();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    b.iter()
+        .map(|t| {
+            t.map(|p| {
+                let mut shift = SHIFT_NM;
+                if let Some(way) = ways.get(&bits(p)) {
+                    for k in 0..3 {
+                        if way[k] != 0.0 {
+                            shift[k] = SHIFT_NM[k] * way[k];
+                        }
+                    }
+                }
+                add(p, shift)
+            })
+        })
+        .collect()
+}
+
 /// The union, the difference or the intersection of two closed solids of triangles.
 ///
 /// Both surfaces must be closed and turned outwards. The result has at most `max_triangles`
@@ -838,15 +886,19 @@ pub fn boolean(a: &Mesh, b: &Mesh, op: Op, max_triangles: usize) -> Result<Outco
     check_input(b, "second")?;
     let ta = corners(a);
     let unmoved = corners(b);
-    let shift = if op == Op::Union {
-        union_shift(&ta, &unmoved)
+    let tb: Vec<[P3; 3]> = if op == Op::Difference {
+        difference_move(&ta, &unmoved)
     } else {
-        SHIFT_NM
+        let shift = if op == Op::Union {
+            union_shift(&ta, &unmoved)
+        } else {
+            SHIFT_NM
+        };
+        unmoved
+            .into_iter()
+            .map(|t| t.map(|p| add(p, shift)))
+            .collect()
     };
-    let tb: Vec<[P3; 3]> = unmoved
-        .into_iter()
-        .map(|t| t.map(|p| add(p, shift)))
-        .collect();
     let (of_a, of_b) = crossings(&ta, &tb);
     let in_b = Inside::new(&tb);
     let in_a = Inside::new(&ta);

@@ -133,7 +133,8 @@ fn material_cost_milli(mass_ug: i128, price_milli_per_kg: u32) -> Result<i128, C
 /// The bill of a list of parts, priced with the settings of the cost. Refused with
 /// `PHOENIX-CAD-045` for a quantity or a sum that overflows.
 pub fn from_list(list: &List, cost: &CostSettings) -> Result<Bom, CadError> {
-    type Key = (Kind, bool, bool, String, String, [i64; 3]);
+    // the volume and the mass too: two bodies of one name and box can weigh differently
+    type Key = (Kind, bool, bool, String, String, [i64; 3], i128, i128);
     let mut groups: BTreeMap<Key, (u32, &Row)> = BTreeMap::new();
     for r in &list.rows {
         // a part is known by the part of its library, a body by its own name
@@ -142,7 +143,16 @@ pub fn from_list(list: &List, cost: &CostSettings) -> Result<Bom, CadError> {
         } else {
             r.part.clone()
         };
-        let key = (r.kind, r.turned, r.swept, who, r.material.clone(), r.size);
+        let key = (
+            r.kind,
+            r.turned,
+            r.swept,
+            who,
+            r.material.clone(),
+            r.size,
+            r.volume_nm3,
+            r.mass_ug,
+        );
         groups
             .entry(key)
             .and_modify(|e| e.0 = e.0.saturating_add(1))
@@ -152,7 +162,7 @@ pub fn from_list(list: &List, cost: &CostSettings) -> Result<Bom, CadError> {
     let mut lines = Vec::with_capacity(groups.len());
     let (mut pieces, mut volume, mut mass, mut subtotal) = (0u32, 0i128, 0i128, 0i128);
     let overflow = |what: &'static str| CadError::Overflow(what);
-    for (i, ((kind, turned, swept, name, material, size), (quantity, row))) in
+    for (i, ((kind, turned, swept, name, material, size, _, _), (quantity, row))) in
         groups.into_iter().enumerate()
     {
         let price = cost.prices_milli_per_kg.get(&material).copied();

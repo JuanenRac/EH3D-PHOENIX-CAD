@@ -508,7 +508,7 @@ fn slice(args: &[String]) -> Result<(String, bool), String> {
     if a.has("--csv") {
         text.push_str("solid,outlines,outer,holes,area_mm2,length_mm,open_segments\n");
     }
-    let mut svg_loops = Vec::new();
+    let mut sections = Vec::new();
     for Body { name, mesh, .. } in &bodies {
         let s = meshops::slice(mesh, axis, at);
         ok &= s.open_segments == 0;
@@ -546,20 +546,18 @@ fn slice(args: &[String]) -> Result<(String, bool), String> {
                 text.push('\n');
             }
         }
-        svg_loops.extend(s.loops);
+        sections.push(s);
     }
     if let Some(target) = a.value("--svg") {
-        let merged = meshops::Slice {
-            loops: svg_loops,
-            area_mm2: 0.0,
-            perimeter_mm: 0.0,
-            outer: 0,
-            holes: 0,
-            open_segments: 0,
-        };
+        if sections.iter().all(|s| s.loops.is_empty()) {
+            return Err(fill(
+                Msg::MeshSliceEmpty.tr(a.lang),
+                &[&input.display().to_string()],
+            ));
+        }
         write_bytes(
             Path::new(target),
-            meshops::slice_svg(&merged).as_bytes(),
+            meshops::slice_svg_of(&sections).as_bytes(),
             a.has("--overwrite"),
             None,
             ui.export.max_kib,

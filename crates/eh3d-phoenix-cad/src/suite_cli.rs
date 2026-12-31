@@ -968,6 +968,7 @@ pub(crate) fn cut_openings(
             Outcome::Added => line(&mut out, Msg::OpenAdded, lang, &[name]),
             Outcome::Moved => line(&mut out, Msg::OpenMoved, lang, &[name]),
             Outcome::Same => line(&mut out, Msg::OpenSame, lang, &[name]),
+            Outcome::Disabled => line(&mut out, Msg::OpenDisabled, lang, &[name]),
             Outcome::Refused(e) => {
                 ok = false;
                 let why = error_text(e, lang);

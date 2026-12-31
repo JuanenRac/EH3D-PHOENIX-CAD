@@ -178,6 +178,18 @@ pub fn draft(
     if shifts.is_empty() {
         return Err("no side face lies on the pull side of the neutral plane".to_owned());
     }
+    // walls that lean past each other turn over the faces between them, whatever the whole solid
+    // still weighs
+    let turned = solid.triangles.iter().any(|t| {
+        let (before, after) = (solid.normal(t), mesh.normal(t));
+        before.iter().zip(after).map(|(a, b)| a * b).sum::<f64>() < 0.0
+    });
+    if turned {
+        return Err(
+            "the draft turns the solid inside out: the angle is too large for a thin part of it"
+                .to_owned(),
+        );
+    }
     if mesh.volume_nm3() <= 0.0 {
         return Err("the draft turns the solid inside out: the angle is too large".to_owned());
     }

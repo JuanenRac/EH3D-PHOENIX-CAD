@@ -338,20 +338,32 @@ fn almost_square(sketch: &Sketch, limit: f64) -> Vec<Finding> {
     out
 }
 
-/// The ends of the lines and arcs of the profile that meet no end of another one (within the
-/// join of the settings, on each axis, as the outlines are made).
+/// The ends of the lines, arcs and spans of splines of the profile that meet no end of another one
+/// (within the join of the settings, on each axis, as the outlines are made). A span does not pass
+/// through its control points: its ends are where the curve is, and are named by the control point
+/// next to each.
 fn open_ends(sketch: &Sketch, join: f64) -> Vec<Finding> {
     let mut ends = Vec::new();
+    let place = |x: f64, y: f64| (x / NM_PER_MM, y / NM_PER_MM);
     for entry in sketch.elements().iter().filter(|e| !e.construction) {
         let pair = match entry.element {
             Element::Line { a, b } => [a, b],
             Element::Arc { start, end, .. } => [start, end],
+            Element::Spline { controls } => {
+                // only the ends are wanted, so the chords may be coarse
+                if let Some(flat) = sketch.curve_polyline_nm(entry.id, 1.0e6) {
+                    if let (Some(first), Some(last)) = (flat.first(), flat.last()) {
+                        ends.push((controls[1], entry.id, place(first.0, first.1)));
+                        ends.push((controls[2], entry.id, place(last.0, last.1)));
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         for point in pair {
             if let Ok((x, y)) = sketch.point(point) {
-                let place = (x.get() as f64 / NM_PER_MM, y.get() as f64 / NM_PER_MM);
-                ends.push((point, entry.id, place));
+                ends.push((point, entry.id, place(x.get() as f64, y.get() as f64)));
             }
         }
     }

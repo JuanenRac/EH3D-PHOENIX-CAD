@@ -70,6 +70,27 @@ fn segments_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     }
 }
 
+/// The distance from `p` to the segment from `a` to `b`.
+fn from_segment(p: Pt, a: Pt, b: Pt) -> f64 {
+    let (r, q) = ((b.0 - a.0, b.1 - a.1), (p.0 - a.0, p.1 - a.1));
+    let len = dot(r, r);
+    let t = if len > 0.0 {
+        (dot(q, r) / len).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (q.0 - t * r.0).hypot(q.1 - t * r.1)
+}
+
+/// Whether two segments cross, or come within a nanometre of each other (an end on a side, or two
+/// sides that run over one another).
+fn segments_meet(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    segments_cross(a, b, c, d)
+        || [(a, c, d), (b, c, d), (c, a, b), (d, a, b)]
+            .iter()
+            .any(|&(p, u, v)| from_segment(p, u, v) <= 1.0)
+}
+
 impl Sketch {
     fn xy(&self, id: ElementId) -> Result<Pt, CadError> {
         let (x, y) = self.point(id)?;
@@ -790,8 +811,10 @@ impl Sketch {
                 if (j + 1) % n == i {
                     continue;
                 }
-                if segments_cross(moved[i], moved[(i + 1) % n], moved[j], moved[(j + 1) % n]) {
-                    return Err(bad_element("the offset outline would cross itself"));
+                if segments_meet(moved[i], moved[(i + 1) % n], moved[j], moved[(j + 1) % n]) {
+                    return Err(bad_element(
+                        "the offset outline would cross or touch itself",
+                    ));
                 }
             }
         }
