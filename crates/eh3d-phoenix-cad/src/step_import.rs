@@ -2591,6 +2591,16 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_that_stands_nearly_square_to_its_face_is_refused() {
+        let text = sphere_file("dome").replace(
+            "#13=PLANE('',#6);",
+            "#13=PLANE('',#51);\n#50=DIRECTION('',(1.,0.,0.002));\n#51=AXIS2_PLACEMENT_3D('',#2,#50,#52);\n#52=DIRECTION('',(0.,1.,0.));",
+        );
+        let e = read_step(&text, &limits()).unwrap_err();
+        assert!(e.contains("not the plane of its corners"), "{e}");
+    }
+
+    #[test]
     fn a_cap_and_a_belt_of_a_sphere_are_read_closed_with_their_volume() {
         let pi = std::f64::consts::PI;
         let read = |text: &str| {
@@ -3662,15 +3672,5 @@ mod seeded_tests {
         assert!(read_step(open, &limits()).is_err());
         assert!(read_step("ISO-10303-21;", &limits()).is_err());
         assert!(read_step("", &limits()).is_err());
-    }
-
-    #[test]
-    fn a_plane_that_stands_nearly_square_to_its_face_is_refused() {
-        let text = sphere_file("dome").replace(
-            "#13=PLANE('',#6);",
-            "#13=PLANE('',#51);\n#50=DIRECTION('',(1.,0.,0.002));\n#51=AXIS2_PLACEMENT_3D('',#2,#50,#52);\n#52=DIRECTION('',(0.,1.,0.));",
-        );
-        let e = read_step(&text, &limits()).unwrap_err();
-        assert!(e.contains("not the plane of its corners"), "{e}");
     }
 }
