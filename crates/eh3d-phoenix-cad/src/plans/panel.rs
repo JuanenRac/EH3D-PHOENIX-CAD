@@ -1132,6 +1132,26 @@ impl PlanState {
             "" => None,
             t => Some(parse_mm(t)?),
         };
+        // a half section that cannot be made leaves the sheet as it was, with no whole section
+        let before = self.plan.clone();
+        let dirty = self.dirty;
+        let added = self.add_halved(parent, kind, position, split_nm, lang);
+        if added.is_err() {
+            self.plan = before;
+            self.dirty = dirty;
+            self.evaluate(lang)?;
+        }
+        added
+    }
+
+    fn add_halved(
+        &mut self,
+        parent: Id,
+        kind: ViewKind,
+        position: &str,
+        split_nm: Option<i64>,
+        lang: Lang,
+    ) -> Result<String, CadError> {
         let label = self.add_cut(parent, kind, position, Vec::new(), lang)?;
         let middle = self.eval.as_ref().and_then(|e| {
             let plan = self.plan.as_ref()?;

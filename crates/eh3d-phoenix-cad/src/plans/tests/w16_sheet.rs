@@ -249,6 +249,34 @@ fn the_panel_adds_a_half_section_from_the_middle_or_from_a_coordinate() {
 }
 
 #[test]
+fn a_half_section_that_cannot_be_made_adds_nothing() {
+    let d = hollow("40 mm");
+    let mut st = loaded(&d, &with_view(half(10, 15)));
+    let before = st.plan.clone();
+    let mut form = PlanForm {
+        view: 1,
+        position: "1000".into(),
+        ..PlanForm::default()
+    };
+    assert!(form
+        .apply(&mut st, FormAction::HalfSection, Lang::En)
+        .is_err());
+    assert_eq!(st.plan, before);
+    assert!(!st.dirty);
+}
+
+#[test]
+fn two_stacks_cannot_share_an_identity() {
+    let s = sheet();
+    let mut p = Plan::new(&s);
+    for _ in 0..2 {
+        p.stacks.push(gap(None));
+    }
+    let e = p.validate(&s).unwrap_err();
+    assert!(e.to_string().contains("used twice"), "{e}");
+}
+
+#[test]
 fn the_marks_of_a_symbol_are_kept_in_the_sheet_and_drawn() {
     let s = sheet();
     let d = hollow("40 mm");

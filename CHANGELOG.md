@@ -21,6 +21,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A half section that fails leaves the sheet as it was,** two stacks of tolerances cannot share an identity, and `drawing-export --view` refuses a name that two views have.
+
 - **`idf-import` says what it does not use of a library:** extra outlines of a component and components listed twice are counted.
 
 - **A check that could not be made is not told as clear:** when the parts cannot be checked for shared volume, the report and the previews of a mate and of a pattern of parts say so and why.

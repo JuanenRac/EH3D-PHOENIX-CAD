@@ -1681,6 +1681,9 @@ impl Plan {
             return Err(bad("too many stacks of tolerances"));
         }
         for t in &self.stacks {
+            if !ids.insert(t.id) {
+                return Err(bad(format!("the id {} is used twice", t.id)));
+            }
             if !valid_text(&t.name, s.max_text) {
                 return Err(bad(
                     "the name of a stack is one line within the limit of a text",
