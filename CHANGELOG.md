@@ -21,6 +21,20 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **Geometry that is read or written keeps its shape:** concave faces of OBJ and PLY files are cut inside their outline; `section-broken` refuses an open mesh instead of closing its outline with a line that is not there; a STEP plane that stands far from its face is refused; a left hand thread has the same volume as a right hand one; a line that is its own mirror image is not drawn a second time.
+
+- **Drawings keep their size and their entities:** an SVG page without a width takes its height and keeps the proportions; a mirrored circle stays a circle; DXF faces in mils, yards and decimetres are read and an assumed unit is told; the DXF outlines written use the `POLYLINE` of the declared version and texts that other programs read as orders are written as codes.
+
+- **A 3MF model that requires an extension that is not read is refused.**
+
+- **Work is not lost or mixed up:** the texts of one project are not written into another; `eh3d-feature`, `eh3d-encrypt`, `eh3d-decrypt` and `eh3d-sign` ask before they rewrite the file of the suite; `eh3d-save` warns about the signature of the file it writes; undo calculates the dimensions again with the variables of today; a project file that cannot be read is not taken as unchanged.
+
+- **All the files or none:** `mesh-split`, `idf-import` and the export of the variants do not leave a part of their files behind, and `mesh-split` names the pieces of an earlier run.
+
+- **Large and odd files:** the mesh commands look at the size of a file before reading it, and a STEP assembly without names no longer walks for ever.
+
+- **Reports and panels:** a new or opened project starts without the measurements of the last one; a pattern of parts keeps the decimals of its angle; `drawing-export --force` still tells what is wrong with the sheet; the information of a sketch names its ellipses and spans of splines.
+
 - **A STEP import says what it leaves out:** with `mesh.step_place_occurrences` off (the default) the warning `assembly_not_placed` gives the places that were not used and the repetitions that are missing; faces, curves and points that stand beside a solid and further `DATA` sections are named; a part behind a plain relationship between representations is placed.
 
 - **Faceted STEP files of hollow and split solids:** a cavity is written as the void of its solid and separate pieces as separate solids.
