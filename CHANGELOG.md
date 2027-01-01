@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- A number field of the tool forms shows what is sent: a required one holds its least value, an optional one left alone shows a dash and sends nothing
+
 - A long value of the title block is written with smaller letters so that it stays inside its cell
 
 - An occurrence of a STEP assembly that has no name places its part like a named one

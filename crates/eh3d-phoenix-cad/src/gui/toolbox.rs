@@ -545,8 +545,13 @@ impl App {
                             controls::unit_field(ui, value, unit, 0.5, 140.0);
                         }
                         Kind::Count(low, high) => {
+                            fill_count(value, a.required, low);
                             let mut number = value.parse::<i64>().unwrap_or(low);
-                            let drag = egui::DragValue::new(&mut number).range(low..=high);
+                            let mut drag = egui::DragValue::new(&mut number).range(low..=high);
+                            // an optional field that is left alone sends nothing and shows none
+                            if value.is_empty() {
+                                drag = drag.custom_formatter(|_, _| "-".to_owned());
+                            }
                             if ui.add(drag).changed() {
                                 *value = number.to_string();
                             }
@@ -873,6 +878,13 @@ fn setting_field(ui: &mut egui::Ui, key: &Key, value: &mut String) -> bool {
     }
 }
 
+/// The number a required count starts with: the one that is shown is the one that is sent.
+fn fill_count(value: &mut String, required: bool, low: i64) {
+    if required && value.is_empty() {
+        *value = low.to_string();
+    }
+}
+
 #[cfg(test)]
 mod password_tests {
     use super::*;
@@ -908,5 +920,18 @@ mod password_tests {
             assert!(toolbox::command(id).is_some(), "{id}");
             assert!(WRITES_SUITE.contains(&id), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::fill_count;
+
+    #[test]
+    fn the_number_a_required_count_shows_is_its_value_and_an_optional_one_stays_empty() {
+        let (mut required, mut optional) = (String::new(), String::new());
+        fill_count(&mut required, true, 8);
+        fill_count(&mut optional, false, 8);
+        assert_eq!((required.as_str(), optional.as_str()), ("8", ""));
     }
 }
