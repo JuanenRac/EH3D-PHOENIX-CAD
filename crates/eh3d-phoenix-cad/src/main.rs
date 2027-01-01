@@ -132,6 +132,7 @@ const HELP: &str = "eh3d-phoenix-cad: parametric enclosures: the model tree, the
 --open FILE is the same as giving the file by itself; a sketch file opens the window on the sketch. --lang takes en, es, de, fr, it, ja, zh or pt; without it the language of the system is used (the reports cutplan, clearance, placements, holes and balance and the answer of sketch-export are in English unless --lang is given; with --text the first four are lines for a person in that language instead of comma separated values).
 --shot writes a PNG file of the window (the exit code is 0 when it was written, 1 when it was not and 2 when the arguments are wrong); the window keeps no settings in that mode.
 --config FILE reads a settings file over the defaults: it only needs the keys it changes (see the output of config).
+Every command exits with 0 when all is well, with 1 when a check does not pass or the command could not run, and with 2 for a wrong use.
 check exits with 0 when every step was applied and the board fits, and with 1 when a step was refused or the board does not fit.
 interference exits with 0 when every step was applied and no two parts share volume, and with 1 when one does.
 export never writes over a file that exists unless --overwrite is given; --title-field (organisation, title, number, revision or author, as often as needed) turns the title block of a drawing on with those texts and --cut-line (x=40 mm, z=1.5 in:B) draws the cutting line of a plane in a dxf or svg view, over the settings title_block and drawing.cut_line; --out defaults to the name of the project with the extension of the format, in the current folder; --view is for dxf and svg (the plan, top, is the default); --ascii or --binary overrides the setting mesh.stl_binary for stl. It exits with 0 when the file was written and with 1 when it was not (the code of the reason is printed).";
@@ -2146,7 +2147,7 @@ fn dispatch(args: Vec<String>) -> ExitCode {
             || eh3d_phoenix_cad::suite_cli::COMMANDS.contains(&c.as_str())
             || eh3d_phoenix_cad::sketchcheck::COMMANDS.contains(&c.as_str())
     }) {
-        // a check that does not pass exits with 1, as a command that could not run; a wrong use exits with 2
+        // the codes of the suite: 1 when a check does not pass or the command could not run, 2 for a wrong use
         let ran = if eh3d_phoenix_cad::plans_cli::COMMANDS.contains(&command.as_str()) {
             eh3d_phoenix_cad::plans_cli::run(command, &args[1..])
         } else if eh3d_phoenix_cad::suite_cli::COMMANDS.contains(&command.as_str()) {
@@ -2183,8 +2184,9 @@ fn dispatch(args: Vec<String>) -> ExitCode {
 
 /// The exit code of the convention of the suite for an error: 2 when the command line was used wrongly (an unknown command, option or language, a value that does
 /// not make sense or something a command needs that is missing) and 1 for a failure of the work (a file that cannot be read or written, a script that is refused).
+/// A check that does not pass is not an error and also ends with 1.
 fn exit_code(message: &str) -> u8 {
-    const USAGE: [&str; 18] = [
+    const USAGE: &[&str] = &[
         "only one ",
         "takes no arguments",
         "takes only options",
@@ -2203,6 +2205,83 @@ fn exit_code(message: &str) -> u8 {
         "one to three letters",
         "PHOENIX-CAD-007",
         "is not a unit",
+        // options that do not go with each other
+        " is for --",
+        " is for planes",
+        " are for svg",
+        "only for the ",
+        "go together",
+        "goes with ",
+        " go with --",
+        "cannot be given",
+        " need --",
+        "one of the two",
+        "--material, not both",
+        "NAME, not both",
+        "--pocket, not both",
+        "is not combined with",
+        "does one thing at a time",
+        "give --list",
+        "give at least one of --",
+        "give one of --",
+        "give the section with",
+        "name the sketch with",
+        "--view writes",
+        // values that do not make sense
+        " is written X:Y",
+        " is written LOW",
+        " is written AXIS",
+        " is written KEY",
+        " is written POSITION",
+        "the axis is x, y or z",
+        "--section is ",
+        "--op is ",
+        "--from-unit is ",
+        "--keep is ",
+        "--holes is ",
+        "--contour is ",
+        "--lay is ",
+        "--machining is ",
+        "--kind is ",
+        "--support is ",
+        "--max-triangles is ",
+        "--turn is ",
+        "--points is ",
+        "--step is ",
+        "--count is ",
+        "--min is ",
+        "--view is ",
+        "--mate is ",
+        "is a gap in millimetres",
+        "the side is inner or outer",
+        "the state is off",
+        "the kind is length",
+        "the schema is ",
+        "the format is svg",
+        "a scale is auto",
+        "a scale is one factor",
+        "a tangent is --items",
+        "names the two lines",
+        "not material, kind or name",
+        "not a material of",
+        "the materials of the settings are",
+        "not a face (",
+        "not a constraint (",
+        "not an operation (",
+        "not a format of export",
+        "no layer of that name",
+        "--repair must",
+        "--weld must not",
+        "--price must not",
+        "--travel must not",
+        "inner radius must not",
+        "must have a size",
+        "the output must end in",
+        "--export: the name ends in",
+        "--out ends in",
+        "file of the suite ends in",
+        "the drawing ends in",
+        "is not a branch of this program (",
     ];
     if USAGE.iter().any(|m| message.contains(m)) {
         2

@@ -201,7 +201,7 @@ LINE
     }
     // a sheet takes no other view, and the other formats take no sheet
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "stl", "--view", "sheet"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(
         err.contains("--view is only for the formats dxf and svg"),
         "{err}"
@@ -344,7 +344,7 @@ fn a_drawing_gets_its_title_block_and_its_cutting_line_from_the_command_line() {
         "--cut-line",
         "x=3 mm",
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("only for the drawings"), "{err}");
 }
 
@@ -401,13 +401,13 @@ fn the_arguments_are_checked() {
     assert_eq!(code, 2);
     assert!(err.contains("unknown format"), "{err}");
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "stl", "--view", "top"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("only for the formats dxf and svg"), "{err}");
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "dxf", "--ascii"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("only for the format stl"), "{err}");
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "dxf", "--view", "back"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("top, front, side or sheet"), "{err}");
     let (code, _, err) = run(&["export", "--format", "stl"]);
     assert_eq!(code, 2);
@@ -650,7 +650,7 @@ fn the_sheet_is_written_as_a_pdf_file_and_a_pdf_takes_no_single_view() {
     assert_eq!(code, 1);
     assert!(err.contains("PHOENIX-CAD-"), "{err}");
     let (code, _, err) = run(&["export", EXAMPLE, "--format", "pdf", "--view", "top"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("pdf is always the sheet"), "{err}");
     // --view sheet is the same sheet
     let again = dir.file("again.pdf");
@@ -706,7 +706,7 @@ fn a_sketch_is_compensated_only_with_a_diameter_and_a_side() {
             extra[0],
             extra[1],
         ]);
-        assert_ne!(code, 0);
+        assert_eq!(code, 2, "{err}");
         assert!(err.contains("go together"), "{err}");
     }
     assert!(!dir.0.join("none.dxf").exists());

@@ -145,7 +145,7 @@ fn the_step_export_of_a_sketch_needs_a_height_and_a_height_needs_the_step_format
         "--height",
         "4 mm",
     ]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("--height is for --format step"), "{err}");
     for bad in ["0 mm", "-3 mm", "tall"] {
         let (code, _, err) = run(&[
@@ -216,7 +216,7 @@ fn a_density_gives_the_mass_the_centre_and_the_inertia_of_the_solid() {
         let mut full = vec!["mesh-info", out.as_str()];
         full.extend(args.iter().copied());
         let (code, _, err) = run(&full);
-        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
+        assert_eq!(code, 2, "{args:?}: {err}");
         assert!(err.contains(message), "{args:?}: {err}");
     }
     // without a density nothing about mass is said

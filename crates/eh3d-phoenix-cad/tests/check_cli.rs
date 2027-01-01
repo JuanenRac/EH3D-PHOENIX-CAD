@@ -438,4 +438,19 @@ fn a_wrong_use_ends_with_2_and_a_command_that_cannot_run_with_1() {
         "no-such.cfg",
     ]);
     assert_eq!(code, 1, "{err}");
+    // options and values that a command does not accept are a wrong use too
+    for args in [
+        &["history-check", EXAMPLE, "--overwrite"][..],
+        &["params", "box.phoenixproj", "spare.phoenixproj"],
+        &["eh3d-save", EXAMPLE, "box.txt"],
+        &["eh3d-open", "box.eh3d", "--out", "box.txt"],
+        &["drawing-export", EXAMPLE, "out.bin", "--format", "png"],
+        &["mesh-bool", "a.stl", "b.stl", "c.stl", "--op", "minus"],
+        &["mesh-draft-check", "a.stl", "--axis", "w"],
+        &["tap-drill"],
+        &["variants", EXAMPLE, "--value", "1"],
+    ] {
+        let (code, _, err) = run(args);
+        assert_eq!(code, 2, "{args:?}: {err}");
+    }
 }
