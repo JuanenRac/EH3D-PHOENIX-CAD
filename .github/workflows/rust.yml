@@ -1,15 +1,21 @@
 name: EH3D Rust CI
 
 on:
+  # a change of the documents alone builds nothing, but one of a README does: it states the number of
+  # tests, which only this run can check
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "images/**"
+    paths:
+      - "**"
+      - "!**.md"
+      - "!images/**"
+      - "README*.md"
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "images/**"
+    paths:
+      - "**"
+      - "!**.md"
+      - "!images/**"
+      - "README*.md"
   workflow_dispatch:
 
 permissions:

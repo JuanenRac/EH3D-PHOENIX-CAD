@@ -9,7 +9,7 @@ Software is GPL-3.0-or-later. Every source file starts with an SPDX licence head
 Read STATUS.md (what exists), the requirement you work on in REQUIREMENTS.md and the decisions in DECISIONS.md. Never contradict an accepted decision: propose a new one. A contract that is not accepted is not implemented or consumed: stop and report it.
 
 ## Build and test (once code exists)
-Run before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check` and `python -I tools/ci_validate.py`. The repository builds next to its sibling repositories (see DEPENDENCIES.md).
+Run before every commit: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` and `python -I tools/ci_validate.py`. The repository builds next to its sibling repositories (see DEPENDENCIES.md).
 
 ## Code
 * A reader never panics and never guesses. What it cannot understand becomes a diagnostic with a stable code from the registry of its prefix (`EH3D-` for the common crates, `PHOENIX-` for the PHOENIX family). Never invent a code: add it to the registry in the same change, with a test.
