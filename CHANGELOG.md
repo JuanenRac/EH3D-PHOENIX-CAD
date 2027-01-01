@@ -26,6 +26,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **A bad line of a file ends with exit code 1:** a file with a line such as "a vertex needs three numbers" was reported as a wrong use of the command line (code 2).
 - **3MF and SVG files are read element by element:** the list of all the elements is no longer built in memory before it is looked at, and a model with too many triangles is refused at the triangle that passes the limit.
 - **The number of the requirements is checked:** the validator of the repository compares the count that `docs/REQUIREMENTS.md` states with the rows of its table.
 - The radius compensation also builds with a geometry library (`eh3d-geometry`) whose refusal of a too complex region carries its figures and whose options have a time limit, as well as with the version the program is built against today.

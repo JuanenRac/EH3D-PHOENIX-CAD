@@ -2237,6 +2237,11 @@ fn exit_code(message: &str, args: &[String]) -> u8 {
         }
     }
     let coded = message.contains("PHOENIX-CAD-") && !message.contains("PHOENIX-CAD-007");
+    // what is said about a line of a file is a failure of that file, not of the command
+    let of_a_file = message
+        .split("line ")
+        .skip(1)
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
     const USAGE: &[&str] = &[
         "only one ",
         "takes no arguments",
@@ -2340,7 +2345,7 @@ fn exit_code(message: &str, args: &[String]) -> u8 {
     ];
     if USAGE
         .iter()
-        .any(|m| message.contains(m) && !(coded && ALSO_IN_FAILURES.contains(m)))
+        .any(|m| message.contains(m) && !((coded || of_a_file) && ALSO_IN_FAILURES.contains(m)))
     {
         2
     } else {
