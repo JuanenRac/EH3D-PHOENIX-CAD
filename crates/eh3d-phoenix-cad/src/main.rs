@@ -2286,6 +2286,9 @@ fn exit_code(message: &str, args: &[String]) -> u8 {
         " is written POSITION",
         "the axis is x, y or z",
         "not an element (",
+        // the wrong number of points of `measure`, told with an error code
+        "(the vertex second)",
+        "a point and an edge (three points)",
         "--section is ",
         "--op is ",
         "--from-unit is ",
