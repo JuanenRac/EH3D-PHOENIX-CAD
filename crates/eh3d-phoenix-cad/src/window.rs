@@ -5128,12 +5128,35 @@ impl Window {
                 ],
             ));
         }
+        lines.extend(self.lid_gap_lines());
         lines.extend(self.parts_report_lines());
         lines.extend(self.assembly_report_lines(false));
         lines.join(
             "
 ",
         )
+    }
+
+    /// A line for each post that ends far below the screwed lid (`lid.post_gap_warning`).
+    fn lid_gap_lines(&self) -> Vec<String> {
+        let e = &self.built.enclosure;
+        let Some(lid) = e.lid() else {
+            return Vec::new();
+        };
+        crate::mount::posts_far_below_lid(
+            e.params().inner_height,
+            e.posts(),
+            lid,
+            self.settings.lid.post_gap_warning,
+        )
+        .into_iter()
+        .map(|(name, gap)| {
+            fill(
+                Msg::ReportLidGap.tr(self.lang),
+                &[&name, &mm_text(gap.get())],
+            )
+        })
+        .collect()
     }
 
     /// The line that says why the parts could not be checked for shared volume, so that a check
@@ -7323,6 +7346,20 @@ mod tests {
         draft.count = "2".into();
         assert!(w.add_part_pattern(&draft), "{:?}", w.status);
         assert_eq!(part_of(&w, 1).at[0], mm_len(100));
+    }
+
+    #[test]
+    fn the_prefilled_values_of_a_mate_stay_in_millimetres_in_a_project_in_inches() {
+        let (mut w, _) = pattern_window();
+        w.ui.new_step.mate_distance = mm_len(10);
+        w.ui.new_step.mate_plane = mm_len(25);
+        assert!(w.set_project_units(Some(crate::project::ProjectUnits {
+            unit: crate::units::Unit::Inch,
+            decimals: 3,
+        })));
+        let draft = w.mate_draft_new();
+        assert_eq!(w.parse_text(&draft.distance).unwrap(), mm_len(10));
+        assert_eq!(w.parse_text(&draft.plane).unwrap(), mm_len(25));
     }
 
     #[test]

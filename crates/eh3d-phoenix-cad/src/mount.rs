@@ -252,6 +252,27 @@ pub fn lid_holes_of(
     Ok(out)
 }
 
+/// The posts under a screw of the lid that end more than `most` below it, each with its gap: the
+/// screw has nothing to pull against until it reaches them. The posts hold a screw of the lid
+/// when the lid is fixed over them; `most` of zero names none.
+pub fn posts_far_below_lid(
+    inner_height: Length,
+    posts: &BTreeMap<Id, Post>,
+    lid: &Lid,
+    most: Length,
+) -> Vec<(String, Length)> {
+    if matches!(lid.fixing, LidFixing::Corners { .. }) || most.get() <= 0 {
+        return Vec::new();
+    }
+    posts
+        .values()
+        .filter_map(|post| {
+            let gap = inner_height.checked_sub(post.height).ok()?;
+            (gap > most).then(|| (post.name.clone(), gap))
+        })
+        .collect()
+}
+
 /// An id made from another one: the same time and counter, with the random part changed, so that
 /// the same board hole always gives the same post. The result differs from the original.
 pub fn derived_id(id: Id, salt: u8) -> Result<Id, CadError> {
@@ -526,6 +547,26 @@ mod tests {
     }
 
     /// The fixing of the usual tests: a countersunk M3 screw, six millimetres from the corners.
+    #[test]
+    fn a_post_far_below_a_lid_screwed_over_it_is_named() {
+        let mut posts = BTreeMap::new();
+        let mut low = post("low", mm(10), mm(10));
+        low.height = mm(5);
+        let mut high = post("high", mm(30), mm(10));
+        high.height = mm(25);
+        for p in [low, high] {
+            posts.insert(id(posts.len() as u64 + 1), p);
+        }
+        let mut over = lid(None);
+        over.fixing = LidFixing::Posts;
+        let named = posts_far_below_lid(mm(30), &posts, &over, mm(12));
+        assert_eq!(named, vec![("low".to_owned(), mm(25))]);
+        assert!(posts_far_below_lid(mm(30), &posts, &over, mm(0)).is_empty());
+        assert!(posts_far_below_lid(mm(30), &posts, &over, mm(25)).is_empty());
+        over.fixing = LidFixing::Corners { inset: mm(6) };
+        assert!(posts_far_below_lid(mm(30), &posts, &over, mm(12)).is_empty());
+    }
+
     fn lid(lip: Option<Lip>) -> Lid {
         Lid {
             fixing: LidFixing::Auto { inset: mm(6) },

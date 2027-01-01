@@ -11,6 +11,7 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **The report names posts that end far below the lid:** when the lid is screwed over the posts and one of them ends more than `lid.post_gap_warning` (12 mm; 0 never) below it, the report says which and by how much.
 - **Recovery copies of work that is not saved:** while the project or the sketch has changes that are not saved, the window writes a copy every 5 minutes next to the drawing (`box.phoenixproj.autosave`, and `box.phoenixproj.sketch.autosave` for a sketch edited inside a project), never over the drawing itself and written whole or not at all. The new setting `autosave.minutes` of the window settings changes the time; 0 writes none. Opening a drawing that has a copy newer than itself offers to recover it or to delete it (in the eight languages), and saving or discarding removes it. A drawing that has no file yet is copied into `recovery-phoenix-cad` in the settings folder of the user and offered at the next start. The copy of a `.eh3d` file whose branch is encrypted is encrypted with the same password, and when that cannot be done no copy is written. Work that came from an encrypted branch is never copied in clear, also after another project is opened, a new one is started or it is saved under a plain name. Tried only by the tests, never on a screen.
 
 - **The panel of the drawing sheet fills what had no button:** the fields of the title block, the material and name of a part, balloons and the tolerance of a dimension.
@@ -25,6 +26,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **3MF and SVG files are read element by element:** the list of all the elements is no longer built in memory before it is looked at, and a model with too many triangles is refused at the triangle that passes the limit.
 - **The number of the requirements is checked:** the validator of the repository compares the count that `docs/REQUIREMENTS.md` states with the rows of its table.
 - The radius compensation also builds with a geometry library (`eh3d-geometry`) whose refusal of a too complex region carries its figures and whose options have a time limit, as well as with the version the program is built against today.
 
