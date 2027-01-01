@@ -86,6 +86,63 @@ pub fn diff(user_text: &str) -> Result<Vec<Row>, CadError> {
     Ok(rows)
 }
 
+/// The keys of a user file that are no setting but are one or two letters away from a setting of
+/// the same section, each with that setting: a misspelling that would be ignored in silence. The
+/// sections where a user names things of their own (screws, constants, fixings, materials) are
+/// left out.
+pub fn misspelled(user_text: &str) -> Result<Vec<(String, String)>, CadError> {
+    let defaults = [
+        Config::parse(DEFAULT_CONFIG)?,
+        Config::parse(crate::uiconfig::default_file())?,
+        Config::parse(crate::sketch::settings::default_file())?,
+        Config::parse(crate::featuredag::default_file())?,
+        Config::parse(crate::plans::settings::default_file())?,
+    ];
+    let own = ["constants", "screws", "fixing", "materials"];
+    let mut out = Vec::new();
+    for row in diff(user_text)? {
+        if row.status != Status::Extra {
+            continue;
+        }
+        let Some((section, name)) = row.key.rsplit_once('.') else {
+            continue;
+        };
+        if name.len() < 5 || own.iter().any(|w| section.contains(w)) {
+            continue;
+        }
+        let near = defaults
+            .iter()
+            .flat_map(Config::keys)
+            .filter_map(|key| {
+                let (of, word) = key.rsplit_once('.')?;
+                (of == section).then(|| (letters_apart(name, word), key))
+            })
+            .min();
+        if let Some((apart, key)) = near {
+            if apart <= 2 {
+                out.push((row.key.clone(), key.to_string()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// How many letters must be put in, taken out or changed to turn one word into the other.
+fn letters_apart(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut before = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let change = before + usize::from(x != *y);
+            before = row[j + 1];
+            row[j + 1] = change.min(row[j] + 1).min(before + 1);
+        }
+    }
+    row[b.len()]
+}
+
 /// How many keys have each status: changed, the same and extra.
 pub fn counts(rows: &[Row]) -> (usize, usize, usize) {
     let of = |s: Status| rows.iter().filter(|r| r.status == s).count();
@@ -164,6 +221,19 @@ mod tests {
         let mut sorted = keys.clone();
         sorted.sort_unstable();
         assert_eq!(keys, sorted);
+    }
+
+    #[test]
+    fn a_misspelled_setting_is_named_with_the_one_meant() {
+        let found = misspelled("[save]\nbakcups = 0\n[constants]\nbackup = 1 mm\n").unwrap();
+        assert_eq!(
+            found,
+            vec![("save.bakcups".to_string(), "save.backups".to_string())]
+        );
+        assert!(misspelled(USER).unwrap().is_empty());
+        assert!(misspelled(DEFAULT_CONFIG).unwrap().is_empty());
+        assert_eq!(letters_apart("backups", "backups"), 0);
+        assert_eq!(letters_apart("bakups", "backups"), 1);
     }
 
     #[test]

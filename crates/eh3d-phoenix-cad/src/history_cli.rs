@@ -371,9 +371,16 @@ fn built_solid(a: &Args) -> Result<(Solid, crate::prism::Limits), String> {
         return Err(Msg::FeatNoResult.tr(a.lang).to_owned());
     }
     let limits = lib_limits(&dag);
+    // a tip that is turned askew or threaded has a result, only not one made of boxes
+    let triangles = dag.result_id().is_some_and(|id| dag.skew(id).is_some());
+    let none = if triangles {
+        Msg::FeatTriangleResult
+    } else {
+        Msg::FeatNoResult
+    };
     let solid = dag
         .result()
-        .ok_or_else(|| Msg::FeatNoResult.tr(a.lang).to_owned())?
+        .ok_or_else(|| none.tr(a.lang).to_owned())?
         .clone();
     Ok((solid, limits))
 }
@@ -780,6 +787,37 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    #[test]
+    fn a_result_of_triangles_is_said_to_be_one_and_not_to_be_missing() {
+        let c = Settings::defaults();
+        let mut d = FeatureDag::new(HistorySettings::defaults());
+        let cube = [
+            ("x", "0 mm"),
+            ("y", "0 mm"),
+            ("z", "0 mm"),
+            ("sx", "10 mm"),
+            ("sy", "10 mm"),
+            ("sz", "10 mm"),
+        ];
+        d.add_feature(id(1), "cube", Op::Box, &[], &cube, &c)
+            .unwrap();
+        let turn = [
+            ("axis", "2"),
+            ("angle", "45 deg"),
+            ("cx", "5 mm"),
+            ("cy", "5 mm"),
+            ("cz", "0 mm"),
+        ];
+        d.add_feature(id(2), "askew", Op::Turn, &[id(1)], &turn, &c)
+            .unwrap();
+        d.set_tip(Some(id(2)), &c).unwrap();
+        let mut doc = Document::new();
+        doc.set_history(&d).unwrap();
+        let path = crate::testfolder::TestFolder::file("histcli", "p.phoenixproj", &doc.to_bytes());
+        let why = run("history-measure", &s(&[&path, "--lang", "en"])).unwrap_err();
+        assert_eq!(why, Msg::FeatTriangleResult.tr(Lang::En));
     }
 
     #[test]

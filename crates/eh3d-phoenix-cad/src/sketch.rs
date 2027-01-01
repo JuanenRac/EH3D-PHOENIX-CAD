@@ -1351,6 +1351,11 @@ impl Sketch {
         let (p, pa, pb) = (at(corner)?, at(far_a)?, at(far_b)?);
         let (da, db) = ((pa.0 - p.0, pa.1 - p.1), (pb.0 - p.0, pb.1 - p.1));
         let (la, lb) = (da.0.hypot(da.1), db.0.hypot(db.1));
+        // a line with both ends in one place has no direction: every comparison below would be
+        // false and the arc would land on the origin
+        if la < 1.0 || lb < 1.0 {
+            return Err(bad_element("a line with no length has no corner to round"));
+        }
         let (u, v) = ((da.0 / la, da.1 / la), (db.0 / lb, db.1 / lb));
         let cross = u.0 * v.1 - u.1 * v.0;
         if cross.abs() < 1e-9 {
@@ -2724,6 +2729,20 @@ mod tests {
                 "{x},{y}: {outcome:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_corner_with_a_line_of_no_length_is_refused() {
+        let mut s = sketch();
+        let p = s.add_point(mm(5), mm(5)).unwrap();
+        let same = s.add_point(mm(5), mm(5)).unwrap();
+        let pb = s.add_point(mm(5), mm(15)).unwrap();
+        let a = s.add_line(p, same).unwrap();
+        let b = s.add_line(p, pb).unwrap();
+        let before = s.clone();
+        assert!(s.round_corner(a, b, mm(2)).is_err());
+        assert!(s.round_corner(b, a, mm(2)).is_err());
+        assert_eq!(s, before);
     }
 
     #[test]

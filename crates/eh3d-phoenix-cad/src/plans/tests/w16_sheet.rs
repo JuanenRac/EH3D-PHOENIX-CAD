@@ -249,6 +249,82 @@ fn the_panel_adds_a_half_section_from_the_middle_or_from_a_coordinate() {
 }
 
 #[test]
+fn the_panel_fills_the_title_block_a_part_a_balloon_and_a_tolerance() {
+    let d = hollow("40 mm");
+    let mut st = loaded(&d, &toleranced());
+    let mut form = PlanForm::default();
+    for (typed, action) in [
+        ("title=Bracket", FormAction::Field),
+        ("body: steel; Frame", FormAction::Part),
+        ("body", FormAction::Balloon),
+        ("width: +0.2 -0.1", FormAction::Tolerance),
+        ("hole:", FormAction::Tolerance),
+    ] {
+        form.text = typed.into();
+        form.apply(&mut st, action, Lang::En).unwrap();
+        assert!(form.text.is_empty());
+    }
+    let plan = st.plan.as_ref().unwrap();
+    assert_eq!(
+        plan.fields.get("title").map(String::as_str),
+        Some("Bracket")
+    );
+    let part = &plan.parts[&id(4)];
+    assert_eq!(part.material.as_deref(), Some("steel"));
+    assert_eq!(part.description.as_deref(), Some("Frame"));
+    assert_eq!(plan.balloons.len(), 1);
+    assert_eq!(plan.balloons[0].part, id(4));
+    assert_eq!(
+        plan.dims[0].tol,
+        Some(Tol::Dev {
+            upper_nm: 200_000,
+            lower_nm: -100_000,
+        })
+    );
+    assert_eq!(plan.dims[1].tol, None);
+    // what is not there is refused and nothing changes
+    let before = st.plan.clone();
+    for (typed, action) in [
+        ("nobody", FormAction::Balloon),
+        ("nothing: H7", FormAction::Tolerance),
+        ("width: 1 2 3", FormAction::Tolerance),
+        ("no equals sign", FormAction::Field),
+    ] {
+        form.text = typed.into();
+        assert!(form.apply(&mut st, action, Lang::En).is_err(), "{typed}");
+    }
+    assert_eq!(st.plan, before);
+}
+
+#[test]
+fn a_half_section_that_cannot_be_made_adds_nothing() {
+    let d = hollow("40 mm");
+    let mut st = loaded(&d, &with_view(half(10, 15)));
+    let before = st.plan.clone();
+    let mut form = PlanForm {
+        view: 1,
+        position: "1000".into(),
+        ..PlanForm::default()
+    };
+    assert!(form
+        .apply(&mut st, FormAction::HalfSection, Lang::En)
+        .is_err());
+    assert_eq!(st.plan, before);
+    assert!(!st.dirty);
+}
+
+#[test]
+fn two_stacks_cannot_share_an_identity() {
+    let s = sheet();
+    let mut p = Plan::new(&s);
+    for _ in 0..2 {
+        p.stacks.push(gap(None));
+    }
+    let e = p.validate(&s).unwrap_err();
+    assert!(e.to_string().contains("used twice"), "{e}");
+}
+
+#[test]
 fn the_marks_of_a_symbol_are_kept_in_the_sheet_and_drawn() {
     let s = sheet();
     let d = hollow("40 mm");

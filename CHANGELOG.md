@@ -11,6 +11,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **The panel of the drawing sheet fills what had no button:** the fields of the title block, the material and name of a part, balloons and the tolerance of a dimension.
+
 - **The model for fabrication can be exported:** in the export window with a tick box, and with `--fabrication` in `export` (STL, OBJ, 3MF, GLB and STEP), the holes are written with the compensation of `[printer] hole_compensation`. It is not the default, and another format refuses the option.
 
 - **The panel of the drawing sheet can take back:** what was added to a sheet can be removed one by one and the last changes undone; a view that a section, a detail or a note points at is not removed.
@@ -20,6 +22,36 @@ All notable changes to this project are documented here.
 - **The radius of the tool compensated in the drawing of a sketch:** in the window (panel «Sketch as a drawing», in the eight languages) and in `sketch-export` with `--tool-diameter LENGTH --tool-side inside|outside`, the DXF or SVG file holds the path of the centre of a round tool, with exact circles and arcs where the path has them. It is off unless both the diameter and the side are given. Every corner the tool leaves rounded, every narrow place it does not fit and every outline that gets no path is warned with its position; a tool that fits nowhere writes nothing. The new setting `drawing.tool_tolerance` (0.02 mm) is how far the result may be from the outline without a warning. The offset is the one of `eh3d-geometry` (EH3D-CORE-LIBS 0.2.5), now a sibling repository the program is built against.
 
 ### Fixed
+
+- The bill of the window says why its list by sets cannot be made instead of leaving it out
+
+- Rounding a corner with a line that has no length is refused instead of adding an arc at the origin
+
+- A history whose result is a solid of triangles (turned by an angle or threaded) is no longer reported as having no result when it is measured or put on a drawing sheet
+
+- A part used many times through copies and unions is counted by visiting each feature once, so a bill that doubled a part over and over no longer stops the whole drawing sheet
+
+- **The window goes on drawing while the server answers:** saving, opening, listing, comparing and the checks of the station are made on a thread of their own, with a waiting sign; a project that arrives after the work changed is not opened over it.
+
+- **On Windows the program starts in the language of the person:** with no locale variables set, the language of the menus of Windows, or else the region, is asked for.
+
+- **An SVG path of very many commands is read in proportion to its length,** not to its square.
+
+- **The sheet can be exported from its panel again:** a file that is there is replaced when the export is ordered a second time.
+
+- **The centre lines of a DXF drawing have their line type:** long and short strokes, as the SVG and PDF drawings already had.
+
+- **A misspelled setting is no longer ignored in silence:** a key that is one or two letters away from a setting of its section is named at start with the setting meant.
+
+- **The OpenSCAD export says what it leaves out:** when the model has turned or swept bodies, which the script does not draw, the window and the command say how many.
+
+- **A save on the server says what it saved:** `project.json` is made before anything is written, and when only its write fails the message says that the project itself was saved.
+
+- **A half section that fails leaves the sheet as it was,** two stacks of tolerances cannot share an identity, and `drawing-export --view` refuses a name that two views have.
+
+- **`idf-import` says what it does not use of a library:** extra outlines of a component and components listed twice are counted.
+
+- **A check that could not be made is not told as clear:** when the parts cannot be checked for shared volume, the report and the previews of a mate and of a pattern of parts say so and why.
 
 - **Geometry that is read or written keeps its shape:** concave faces of OBJ and PLY files are cut inside their outline; `section-broken` refuses an open mesh instead of closing its outline with a line that is not there; a STEP plane that stands far from its face is refused; a left hand thread has the same volume as a right hand one; a line that is its own mirror image is not drawn a second time.
 

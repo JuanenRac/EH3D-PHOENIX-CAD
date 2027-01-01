@@ -418,6 +418,8 @@ fn path(d: &str, tol: f64) -> Result<Vec<Subpath>, String> {
     };
     let mut out: Vec<Subpath> = Vec::new();
     let mut pts: Vec<[f64; 2]> = Vec::new();
+    // the points of the subpaths that are finished, counted once each
+    let (mut kept, mut counted) = (0usize, 0usize);
     let (mut cur, mut start) = ([0.0f64; 2], [0.0f64; 2]);
     let mut last_cubic: Option<[f64; 2]> = None;
     let mut last_quad: Option<[f64; 2]> = None;
@@ -569,8 +571,9 @@ fn path(d: &str, tol: f64) -> Result<Vec<Subpath>, String> {
         }
         last_cubic = new_cubic;
         last_quad = new_quad;
-        let total: usize = out.iter().map(|(p, _)| p.len()).sum::<usize>() + pts.len();
-        if total > 4_000_000 {
+        kept += out[counted..].iter().map(|(p, _)| p.len()).sum::<usize>();
+        counted = out.len();
+        if kept + pts.len() > 4_000_000 {
             return Err("the path holds more points than are read".to_owned());
         }
     }
@@ -963,6 +966,16 @@ mod tests {
 
     fn count(text: &str, what: &str) -> usize {
         text.lines().filter(|l| *l == what).count()
+    }
+
+    #[test]
+    fn a_path_of_very_many_parts_is_read_in_a_time_that_grows_with_its_length() {
+        let parts = 150_000;
+        let data = "M0 0L1 1".repeat(parts);
+        let began = std::time::Instant::now();
+        let out = path(&data, 0.005).unwrap();
+        assert_eq!(out.len(), parts);
+        assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
     }
 
     #[test]

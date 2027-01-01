@@ -146,6 +146,11 @@ fn load_settings(config: Option<&Path>) -> Result<(Settings, UiSettings), String
     let settings =
         Settings::with_user_config(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let ui = UiSettings::with_user_config(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let lang = Lang::from_env();
+    for (key, meant) in eh3d_phoenix_cad::configdiff::misspelled(&text).unwrap_or_default() {
+        let words = fill(Msg::ConfigKeyMisspelled.tr(lang), &[&key, &meant]);
+        eprintln!("warning: {}: {words}", path.display());
+    }
     Ok((settings, ui))
 }
 
