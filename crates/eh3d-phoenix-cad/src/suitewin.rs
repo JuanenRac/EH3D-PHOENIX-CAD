@@ -594,7 +594,13 @@ pub fn take_board(win: &mut Window) -> Result<BoardTaken, String> {
             made: true,
         }
     };
-    if !win.open(&file) {
+    // a box that was just made has nothing before it to go back to
+    let shown = if has {
+        win.reopen_as_step(&file, Msg::SuiteMenuBoard.tr(lang))
+    } else {
+        win.open(&file)
+    };
+    if !shown {
         return Err(win.status.text(lang));
     }
     Ok(taken)
@@ -657,7 +663,8 @@ pub fn board_work(win: &mut Window, work: BoardWork) -> Result<Worked, String> {
     win.seen_again();
     let (text, passed) = done?;
     // the recipe changed in the file: the window shows what is there
-    if work == BoardWork::CutOpenings && !win.open(&file) {
+    if work == BoardWork::CutOpenings && !win.reopen_as_step(&file, Msg::SuiteMenuOpenings.tr(lang))
+    {
         return Err(win.status.text(lang));
     }
     Ok(Worked { text, passed })
@@ -1186,6 +1193,14 @@ mod tests {
         let again = board_work(&mut win, BoardWork::CutOpenings).unwrap();
         assert!(again.text.contains("already in place"), "{}", again.text);
         assert!(!win.dirty);
+        // the openings are a step that undo takes back, also after a work that changed nothing
+        assert!(win.can_undo());
+        let with_openings = win.mech.clone();
+        win.undo();
+        assert_ne!(win.mech, with_openings);
+        win.redo();
+        assert_eq!(win.mech, with_openings);
+        win.dirty = false;
         let handed = board_work(&mut win, BoardWork::HandBack).unwrap();
         assert!(handed.text.contains("cad/mounts2d.json"), "{}", handed.text);
         assert!(handed.text.contains("docs/cad/bill.txt"), "{}", handed.text);

@@ -400,6 +400,8 @@ pub struct ModelViewSettings {
     pub samples: u32,
     /// The threads that draw the picture; 0 takes what the computer has.
     pub threads: u32,
+    /// The most memory of the buffers of the picture, in megabytes.
+    pub max_buffer_mb: u32,
 }
 
 impl ModelViewSettings {
@@ -412,6 +414,7 @@ impl ModelViewSettings {
             cut_face: count(c, "model_view.cut_face", 0, 1)? == 1,
             samples: count(c, "model_view.samples", 1, 3)?,
             threads: count(c, "model_view.threads", 0, 16)?,
+            max_buffer_mb: count(c, "model_view.max_buffer_mb", 16, 2048)?,
         })
     }
 }

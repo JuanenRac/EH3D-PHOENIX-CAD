@@ -258,6 +258,8 @@ struct App {
     config_path: Option<PathBuf>,
     /// Where the look chosen is kept; none keeps nothing.
     theme_path: Option<PathBuf>,
+    /// Where the language chosen is kept; none keeps nothing.
+    language_path: Option<PathBuf>,
     /// What was asked for while there is unsaved work, waiting for the answer.
     leaving: Option<leave::Leave>,
     /// True once the person agreed to close the program.
@@ -412,6 +414,7 @@ impl App {
             key_store: None,
             config_path: None,
             theme_path: None,
+            language_path: None,
             drew_view3d: false,
             drew_sketch: false,
             plans: PlanState::with_defaults(),
@@ -4269,7 +4272,7 @@ impl App {
                 }
             }
             Cmd::Report(panel) => self.panels.open = Some(panel),
-            Cmd::Language(lang) => self.win.lang = lang,
+            Cmd::Language(lang) => self.choose_language(lang),
             Cmd::Theme(mode) => self.choose_look(ctx, mode),
             Cmd::UpdateNotice => self.turn_notice(),
         }
@@ -4318,6 +4321,17 @@ impl App {
             return;
         };
         if let Err(e) = themefile::save(path, mode) {
+            self.win.status = Status::Error(CadError::Io(format!("{}: {e}", path.display())));
+        }
+    }
+
+    /// Changes the language of the window and keeps the choice for the next time.
+    fn choose_language(&mut self, lang: Lang) {
+        self.win.lang = lang;
+        let Some(path) = self.language_path.as_ref() else {
+            return;
+        };
+        if let Err(e) = themefile::save_language(path, lang) {
             self.win.status = Status::Error(CadError::Io(format!("{}: {e}", path.display())));
         }
     }
@@ -4794,6 +4808,7 @@ pub fn run(start: Start) -> Result<(), String> {
             if let Some(mode) = app.theme_path.as_deref().and_then(themefile::load) {
                 apply_look(&cc.egui_ctx, mode);
             }
+            app.language_path = themefile::language_for_user();
             // the copies of drawings without a file go to the folder of the user too
             let folder = eh3d_dock::recent_store::user_dir(&|name| std::env::var(name).ok())
                 .map(|dir| dir.join(crate::autosave::FOLDER));
@@ -4812,6 +4827,11 @@ pub fn run(start: Start) -> Result<(), String> {
         }),
     )
     .map_err(|e| e.to_string())
+}
+
+/// The language chosen in the window the last time, when one was chosen.
+pub fn saved_language() -> Option<Lang> {
+    themefile::language_for_user().and_then(|p| themefile::load_language(&p))
 }
 
 /// How the picture mode ended: nothing yet, the file was written, or the reason it was not.

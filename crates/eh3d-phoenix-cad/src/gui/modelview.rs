@@ -90,6 +90,26 @@ fn samples_for(moving: bool, wanted: usize) -> usize {
     }
 }
 
+/// The bytes the buffers of a picture take for each point looked at.
+const BYTES_PER_POINT: f64 = 13.0;
+
+/// The pixels for each point of the window and the points along a side of a pixel that keep the
+/// buffers of the picture within `max_mb` megabytes: first fewer points, then a smaller picture.
+fn fit_to_memory(pane: (f64, f64), sharp: f64, samples: usize, max_mb: u32) -> (f64, usize) {
+    let room = f64::from(max_mb) * 1024.0 * 1024.0 / BYTES_PER_POINT;
+    let pixels = (pane.0 * sharp) * (pane.1 * sharp);
+    let mut samples = samples.max(1);
+    while samples > 1 && pixels * (samples * samples) as f64 > room {
+        samples -= 1;
+    }
+    let sharp = if pixels > room {
+        sharp * (room / pixels).sqrt()
+    } else {
+        sharp
+    };
+    (sharp, samples)
+}
+
 impl App {
     fn view_options(&self) -> ViewOptions {
         ViewOptions::new(
@@ -344,7 +364,9 @@ impl App {
                                 Cut::tilted(solid, view.cut_axis, view.cut_tilt, view.cut_share)
                             });
                             let moving = response.dragged() || zooming;
-                            let samples = samples_for(moving, settings.samples as usize);
+                            let wanted = samples_for(moving, settings.samples as usize);
+                            let (sharp, samples) =
+                                fit_to_memory(pane, sharp, wanted, settings.max_buffer_mb);
                             let look = Look {
                                 edges: view.edges,
                                 cut,
@@ -433,5 +455,19 @@ mod sample_tests {
     fn a_view_that_moves_is_drawn_with_one_point_for_each_pixel() {
         assert_eq!(super::samples_for(true, 2), 1);
         assert_eq!(super::samples_for(false, 2), 2);
+    }
+
+    #[test]
+    fn a_large_picture_stays_within_the_memory_it_is_given() {
+        let pane = (3840.0, 2160.0);
+        // it fits as asked
+        assert_eq!(super::fit_to_memory(pane, 1.0, 2, 2048), (1.0, 2));
+        // fewer points first
+        assert_eq!(super::fit_to_memory(pane, 1.0, 2, 192), (1.0, 1));
+        // then a smaller picture
+        let (sharp, samples) = super::fit_to_memory(pane, 2.0, 3, 16);
+        assert_eq!(samples, 1);
+        let bytes = (pane.0 * sharp) * (pane.1 * sharp) * super::BYTES_PER_POINT;
+        assert!(bytes <= 16.0 * 1024.0 * 1024.0 * 1.000_001, "{bytes}");
     }
 }

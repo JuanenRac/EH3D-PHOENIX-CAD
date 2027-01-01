@@ -1136,6 +1136,9 @@ fn a_refused_edit_writes_nothing_and_a_file_is_only_written_over_when_ordered() 
         all.extend_from_slice(&args);
         let (code, _, err) = run(&all);
         assert_ne!(code, 0, "{args:?}");
+        if why == "not an element" {
+            assert_eq!(code, 2, "a wrong use: {err}");
+        }
         assert!(err.contains(why), "{args:?}: {err}");
         assert!(!std::path::Path::new(&out).exists(), "{args:?}");
     }
