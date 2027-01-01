@@ -1017,7 +1017,15 @@ impl Plan {
             .iter()
             .position(|v| v.id == id)
             .ok_or_else(|| CadError::UnknownName(id.to_string()))?;
-        if self.dims.iter().any(|d| d.view == id) {
+        let cut = |v: &View| v.section.as_ref().is_some_and(|c| c.parent == id);
+        let enlarged = |v: &View| v.detail.as_ref().is_some_and(|d| d.parent == id);
+        let pointed = |n: &Note| match n.anchor {
+            NoteAnchor::View { view, .. } | NoteAnchor::Face { view, .. } => view == id,
+        };
+        if self.dims.iter().any(|d| d.view == id)
+            || self.views.iter().any(|v| cut(v) || enlarged(v))
+            || self.notes.iter().any(pointed)
+        {
             return Err(CadError::InUse(id.to_string()));
         }
         self.views.remove(at);
@@ -1673,6 +1681,9 @@ impl Plan {
             return Err(bad("too many stacks of tolerances"));
         }
         for t in &self.stacks {
+            if !ids.insert(t.id) {
+                return Err(bad(format!("the id {} is used twice", t.id)));
+            }
             if !valid_text(&t.name, s.max_text) {
                 return Err(bad(
                     "the name of a stack is one line within the limit of a text",

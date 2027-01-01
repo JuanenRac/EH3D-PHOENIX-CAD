@@ -3276,6 +3276,15 @@ impl SketchEditor {
             .constraints
             .retain(|id| self.sketch.constraint(*id).is_some());
         self.status = Status::Done(message, vec![name]);
+        // the sketch that comes back may hold values from before a variable changed
+        let restored = self.sketch.clone();
+        if let Err(e) = self
+            .sketch
+            .resolve_dimensions(&self.variables, &self.library)
+        {
+            self.sketch = restored;
+            self.status = Status::Error(e);
+        }
         self.evaluate(false);
     }
 
@@ -6275,5 +6284,27 @@ mod tests {
             }
             assert_eq!(all_points(&e), want, "case {case}");
         }
+    }
+
+    #[test]
+    fn undoing_after_a_variable_changed_keeps_the_dimension_with_the_variable() {
+        let mut e = editor();
+        rectangle(&mut e);
+        pick(&mut e, &[1]);
+        e.add_constraint(ConstraintTool::Fixed);
+        pick(&mut e, &[5]);
+        e.add_dimension(DimTool::Length);
+        let id = e.constraint_rows().pop().unwrap().id;
+        let mut vars = Variables::new();
+        vars.set("width", mm(30.0)).unwrap();
+        e.set_variables(&vars);
+        e.edit_dimension(id, "width / 2 + 5 mm");
+        e.edit_dimension(id, "width / 2 + 6 mm");
+        vars.set("width", mm(60.0)).unwrap();
+        e.set_variables(&vars);
+        e.undo();
+        let row = e.constraint_rows().pop().unwrap();
+        assert_eq!(row.edit.as_deref(), Some("width / 2 + 5 mm"));
+        assert_eq!(row.value.as_deref(), Some("35"));
     }
 }

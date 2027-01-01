@@ -106,9 +106,8 @@ impl App {
                 self.refresh_branches();
             }
             Leave::Server(name) => {
-                if self.win.server_open_now(&name) {
-                    self.drop_sheet();
-                }
+                let name = name.trim().to_string();
+                self.server_start(crate::window::ServerAsk::Open { name }, ctx);
             }
             Leave::Quit => {
                 self.quit_agreed = true;
@@ -118,7 +117,7 @@ impl App {
     }
 
     /// Forgets the drawing sheet: the panel reads the one of the project again.
-    fn drop_sheet(&mut self) {
+    pub(super) fn drop_sheet(&mut self) {
         self.plans = PlanState::with_defaults();
         self.plans_seen = None;
     }

@@ -13,6 +13,7 @@
 //! which is the list of drills and cutters that the job needs. Both are written as comma
 //! separated values with the lengths in millimetres.
 
+use crate::plans::bom::csv_field;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -108,13 +109,13 @@ pub fn rows_csv(rows: &[HoleRow]) -> String {
             out,
             "{},{},{},{},{},{},{},{}",
             r.tag,
-            r.name,
+            csv_field(&r.name),
             r.face,
             mm_text(r.u),
             mm_text(r.v),
             mm_text(r.diameter),
             r.style,
-            r.detail
+            csv_field(&r.detail)
         );
     }
     let _ = writeln!(out, "total,{},,,,,,", rows.len());
@@ -140,6 +141,7 @@ pub fn tools(rows: &[HoleRow]) -> Vec<(i64, &'static str, String, usize)> {
 pub fn tools_csv(rows: &[HoleRow]) -> String {
     let mut out = String::from("diameter_mm,style,detail,count\n");
     for (d, style, detail, n) in tools(rows) {
+        let detail = csv_field(&detail);
         let _ = writeln!(out, "{},{style},{detail},{n}", mm_text(d));
     }
     let _ = writeln!(out, "total,,,{}", rows.len());

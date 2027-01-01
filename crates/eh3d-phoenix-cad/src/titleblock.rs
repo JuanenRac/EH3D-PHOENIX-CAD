@@ -237,9 +237,11 @@ pub fn layout(
 /// a question mark.
 pub fn dxf_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // `%%` and the backslash start orders for other programs
+    let percent = text.contains("%%");
     for ch in text.chars() {
         let code = u32::from(ch);
-        if (0x20..0x7f).contains(&code) {
+        if (0x20..0x7f).contains(&code) && ch != '\\' && !(percent && ch == '%') {
             out.push(ch);
         } else if code <= 0xffff && !ch.is_control() {
             out.push_str(&format!("\\U+{code:04X}"));
@@ -440,5 +442,12 @@ row = 6 mm
         assert!(s.set_field("title", "two\nlines").is_err());
         assert_eq!(s, kept);
         assert!(s.set_field("title", &"x".repeat(MAX_TEXT)).is_ok());
+    }
+
+    #[test]
+    fn what_other_programs_read_as_an_order_is_written_as_codes() {
+        assert_eq!(dxf_text("50%%d"), "50\\U+0025\\U+0025d");
+        assert_eq!(dxf_text("a\\P"), "a\\U+005CP");
+        assert_eq!(dxf_text("50% more"), "50% more");
     }
 }

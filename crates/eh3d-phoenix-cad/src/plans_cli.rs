@@ -357,6 +357,7 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         if !matches!(fmt.as_str(), "dxf" | "svg") {
             return Err("--view writes the geometry of one view as dxf or svg".to_owned());
         }
+        named_once(&plan, name)?;
         let mut scene = view_geometry(&plan, &model, &e.sheet, name)
             .map_err(|i| format!("{file}: {}", issue_text(&i, a.lang)))?;
         scene.keep_layers(|name| {
@@ -386,11 +387,11 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         (only.is_empty() || only.iter().any(|l| l == name)) && !hide.iter().any(|l| l == name)
     });
     let mut out = String::new();
+    for i in &eval.issues {
+        out.push_str(&issue_text(i, a.lang));
+        out.push('\n');
+    }
     if !eval.is_clean() && !a.has("--force") {
-        for i in &eval.issues {
-            out.push_str(&issue_text(i, a.lang));
-            out.push('\n');
-        }
         out.push_str(&fill(
             Msg::PlProblems.tr(a.lang),
             &[&eval.issues.len().to_string()],
@@ -423,6 +424,16 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
     ));
     out.push('\n');
     Ok((out, true))
+}
+
+/// Refuses a name that more than one view has: which of them would be written is not known.
+fn named_once(plan: &Plan, name: &str) -> Result<(), String> {
+    if plan.views.iter().filter(|v| v.name == name).count() > 1 {
+        return Err(format!(
+            "{name}: more than one view has this name; give each view its own name"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -661,8 +672,10 @@ mod tests {
             "{out}"
         );
         assert!(!Path::new(&target).exists());
-        let (_, ok) = run("drawing-export", &s(&[&path, &target, "--force"])).unwrap();
+        let (out, ok) = run("drawing-export", &s(&[&path, &target, "--force"])).unwrap();
         assert!(ok && Path::new(&target).exists());
+        // forced, what is wrong with the sheet is told all the same
+        assert!(out.contains("PHOENIX-CAD-055"), "{out}");
     }
 
     #[test]
@@ -704,6 +717,18 @@ mod tests {
         let csv = beside(&path, "b.csv");
         assert!(run("drawing-export", &s(&[&path, &csv, "--only", "OUTLINE"])).is_err());
         assert!(!Path::new(&bad).exists() && !Path::new(&csv).exists());
+    }
+
+    #[test]
+    fn a_name_that_two_views_have_chooses_neither() {
+        let s = SheetSettings::defaults();
+        let mut p = Plan::new(&s);
+        for n in 1..=2 {
+            let view = View::plain(id(n), "front", ViewKind::Front, Source::Tip, false);
+            p.add_view(view, &s).unwrap();
+        }
+        assert!(named_once(&p, "front").unwrap_err().contains("front"));
+        assert!(named_once(&p, "top").is_ok());
     }
 
     #[test]

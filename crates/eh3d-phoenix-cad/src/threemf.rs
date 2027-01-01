@@ -326,6 +326,16 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                 match name.as_str() {
                     "model" => {
                         saw_model = true;
+                        // what the model says it cannot be read without
+                        let required = attr(&attributes, "requiredextensions").unwrap_or("");
+                        for prefix in required.split_whitespace() {
+                            let uri = attr(&attributes, prefix).unwrap_or("");
+                            if !uri.contains("/material/") && !uri.contains("/production/") {
+                                return Err(format!(
+                                    "the model requires an extension that is not read: {prefix} {uri}"
+                                ));
+                            }
+                        }
                         let unit = attr(&attributes, "unit").unwrap_or("millimeter");
                         model.scale = unit_nanometres(unit)
                             .ok_or_else(|| format!("the unit {unit} is not known"))?;
@@ -933,5 +943,16 @@ mod tests {
                 let _ = parse_model(&text, 100);
             }
         }
+    }
+
+    #[test]
+    fn a_model_that_requires_an_extension_that_is_not_read_is_refused() {
+        let model = |required: &str, uri: &str| {
+            format!("<model unit='millimeter' xmlns:b='{uri}' requiredextensions='{required}'><resources></resources><build></build></model>")
+        };
+        let lattice = "http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02";
+        let materials = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
+        assert!(parse_model(&model("b", lattice), 10).is_err());
+        assert!(parse_model(&model("b", materials), 10).is_ok());
     }
 }

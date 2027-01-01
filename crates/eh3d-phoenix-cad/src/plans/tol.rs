@@ -137,10 +137,12 @@ pub fn annotate(
     style: TolDisplay,
     decimals: u32,
 ) -> Result<String, String> {
-    let a = apply(tol, size_nm, table)?;
+    // a negative ordinate has the tolerance of its length, and limits on its own side of zero
+    let a = apply(tol, size_nm.saturating_abs(), table)?;
     if style == TolDisplay::Limits {
         // what stands before the number (the sign of a diameter, the R of a radius) stays
         let prefix = &base[..base.find(|c: char| c.is_ascii_digit()).unwrap_or(0)];
+        let prefix = prefix.trim_end_matches('-');
         let pairs = a
             .devs
             .iter()
@@ -192,5 +194,16 @@ mod tests {
         // the other styles do not change
         let same = annotate("25.00", &dev, 25_000_000, &t, TolDisplay::Deviation, 3).unwrap();
         assert_eq!(same, "25.00 +0.100/-0.050");
+    }
+
+    #[test]
+    fn the_limits_of_a_negative_ordinate_stay_negative() {
+        let t = Table::shipped();
+        let dev = Tol::Dev {
+            upper_nm: 100_000,
+            lower_nm: -50_000,
+        };
+        let got = annotate("-5.00", &dev, -5_000_000, &t, TolDisplay::Limits, 3).unwrap();
+        assert_eq!(got, "-4.900/-5.050");
     }
 }

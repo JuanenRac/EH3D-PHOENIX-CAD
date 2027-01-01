@@ -18,6 +18,11 @@ use crate::fins::FinSet;
 use crate::mount::{Lid, Lip, Post};
 use crate::profile::{Outline, Profile, Pt};
 
+/// A name as it goes into a comment: without the line breaks that would end the comment.
+fn note(text: &str) -> String {
+    text.replace(|c: char| c.is_control(), " ")
+}
+
 /// A length in nanometres as millimetres, with no trailing zeros: `1500000` is `1.5`.
 pub fn mm_text(nm: i64) -> String {
     let sign = if nm < 0 { "-" } else { "" };
@@ -86,7 +91,7 @@ fn edge_cutters_text(group: &str, t: Treatment, edges: &[Edge]) -> String {
         return out;
     }
     for edge in edges {
-        let _ = writeln!(out, "  // {group} edge, {}", edge.label);
+        let _ = writeln!(out, "  // {group} edge, {}", note(edge.label));
         let _ = writeln!(
             out,
             "  {} translate([0, 0, -1]) linear_extrude(height = {}) {};",
@@ -257,7 +262,12 @@ fn styled_hole_text(enclosure: &Enclosure, hole: &Hole) -> String {
         }
     }
     let mut out = String::new();
-    let _ = writeln!(out, "  // hole {}, {} face", hole.name, hole.face.name());
+    let _ = writeln!(
+        out,
+        "  // hole {}, {} face",
+        note(&hole.name),
+        hole.face.name()
+    );
     let _ = writeln!(out, "  {} {{", frame_text(origin, axes));
     out.push_str(&body);
     out.push_str("  }\n");
@@ -288,7 +298,12 @@ fn plain_hole_text(enclosure: &Enclosure, hole: &Hole) -> String {
         Face::Bottom => ((u, y - v, -1_000_000), (0, 0, 0), p.floor.get()),
     };
     let mut out = String::new();
-    let _ = writeln!(out, "  // hole {}, {} face", hole.name, hole.face.name());
+    let _ = writeln!(
+        out,
+        "  // hole {}, {} face",
+        note(&hole.name),
+        hole.face.name()
+    );
     let _ = write!(
         out,
         "  translate([{}, {}, {}])",
@@ -319,7 +334,7 @@ fn post_text(enclosure: &Enclosure, post: &Post) -> String {
     let sunk = p.floor.get().min(1_000_000);
     let height = post.height.get() + sunk;
     let mut out = String::new();
-    let _ = writeln!(out, "  // post {}", post.name);
+    let _ = writeln!(out, "  // post {}", note(&post.name));
     let _ = writeln!(
         out,
         "  translate([{}, {}, {}]) difference() {{",
@@ -420,7 +435,12 @@ fn fins_text(enclosure: &Enclosure, set: &FinSet) -> String {
     let sunk = thickness.min(1_000_000);
     let height = set.height.get();
     let mut out = String::new();
-    let _ = writeln!(out, "  // fins {}, {} face", set.name, set.face.name());
+    let _ = writeln!(
+        out,
+        "  // fins {}, {} face",
+        note(&set.name),
+        set.face.name()
+    );
     for r in set.rects() {
         // the footprints are in nanometres doubled: halves are dropped
         let (u0, u1) = (r.u0.div_euclid(2) as i64, r.u1.div_euclid(2) as i64);
@@ -462,7 +482,9 @@ fn part_text(part: &PartInstance) -> String {
     let _ = writeln!(
         out,
         "  // part {}, {} of the library {}",
-        part.name, part.part.name, part.library
+        note(&part.name),
+        note(&part.part.name),
+        note(&part.library)
     );
     let _ = writeln!(out, "  {frame} {{");
     match &part.part.shape {
@@ -1369,5 +1391,13 @@ mod tests {
         }
         // every block that is opened is closed
         assert_eq!(text.matches('{').count(), text.matches('}').count());
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_does_not_leave_its_comment() {
+        let mut e = enclosure();
+        add(&mut e, "a\ncube(9);", Face::Front, 20, 15, 4);
+        let out = to_scad(&e);
+        assert!(!out.lines().any(|l| l.starts_with("cube(9);")), "{out}");
     }
 }

@@ -418,6 +418,8 @@ fn path(d: &str, tol: f64) -> Result<Vec<Subpath>, String> {
     };
     let mut out: Vec<Subpath> = Vec::new();
     let mut pts: Vec<[f64; 2]> = Vec::new();
+    // the points of the subpaths that are finished, counted once each
+    let (mut kept, mut counted) = (0usize, 0usize);
     let (mut cur, mut start) = ([0.0f64; 2], [0.0f64; 2]);
     let mut last_cubic: Option<[f64; 2]> = None;
     let mut last_quad: Option<[f64; 2]> = None;
@@ -569,8 +571,9 @@ fn path(d: &str, tol: f64) -> Result<Vec<Subpath>, String> {
         }
         last_cubic = new_cubic;
         last_quad = new_quad;
-        let total: usize = out.iter().map(|(p, _)| p.len()).sum::<usize>() + pts.len();
-        if total > 4_000_000 {
+        kept += out[counted..].iter().map(|(p, _)| p.len()).sum::<usize>();
+        counted = out.len();
+        if kept + pts.len() > 4_000_000 {
             return Err("the path holds more points than are read".to_owned());
         }
     }
@@ -731,17 +734,39 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                         seen_svg = true;
                         let view = attr(&a, "viewBox").map(numbers).transpose()?;
                         let width = attr(&a, "width").map(length).transpose()?;
+                        let height = attr(&a, "height").and_then(|h| length(h).ok());
                         if let Some(v) = &view {
                             if v.len() != 4 || v[2] <= 0.0 || v[3] <= 0.0 {
                                 return Err("the viewBox needs four numbers and a size".to_owned());
                             }
                             origin = [v[0], v[1]];
-                            if let Some((w, Some(unit))) = width {
-                                if w > 0.0 {
-                                    page = w * unit / v[2];
+                            // the millimetres of a unit across and down, when the page says them
+                            let across = width.and_then(|(w, unit)| {
+                                unit.filter(|_| w > 0.0).map(|u| w * u / v[2])
+                            });
+                            let down = height.and_then(|(h, unit)| {
+                                unit.filter(|_| h > 0.0).map(|u| h * u / v[3])
+                            });
+                            let aspect = attr(&a, "preserveAspectRatio").unwrap_or("").trim();
+                            match (across, down) {
+                                (Some(x), Some(y)) if aspect.starts_with("none") => {
+                                    if (x - y).abs() > 1e-6 * x.max(y) {
+                                        *report
+                                            .skipped
+                                            .entry("proportion".to_owned())
+                                            .or_insert(0) += 1;
+                                    }
+                                    page = x;
                                 }
+                                (Some(x), Some(y)) if aspect.ends_with("slice") => page = x.max(y),
+                                (Some(x), Some(y)) => page = x.min(y),
+                                (Some(one), None) | (None, Some(one)) => page = one,
+                                (None, None) => {}
                             }
                         }
+                    } else if !is_hidden {
+                        // a canvas inside the drawing: its own place and scale are not applied
+                        *report.skipped.entry("svg".to_owned()).or_insert(0) += 1;
                     }
                 } else if shape && !defined && (is_hidden || !visible) {
                     *report.skipped.entry("hidden".to_owned()).or_insert(0) += 1;
@@ -827,9 +852,10 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                         report.shapes += 1;
                     }
                     if let Some((c, r)) = circle {
-                        let similar = (m[0] - m[3]).abs()
-                            <= 1e-9 * (m[0].abs() + m[3].abs() + 1e-300)
-                            && (m[1] + m[2]).abs() <= 1e-9 * (m[0].abs() + m[1].abs() + 1e-300);
+                        // turned and scaled, or mirrored as well: a circle either way
+                        let near = 1e-9 * (m[0].abs() + m[1].abs() + m[2].abs() + m[3].abs());
+                        let similar = ((m[0] - m[3]).abs() <= near && (m[1] + m[2]).abs() <= near)
+                            || ((m[0] + m[3]).abs() <= near && (m[1] - m[2]).abs() <= near);
                         let scale = (m[0] * m[0] + m[1] * m[1]).sqrt();
                         if similar && scale > 0.0 {
                             count += 1;
@@ -940,6 +966,16 @@ mod tests {
 
     fn count(text: &str, what: &str) -> usize {
         text.lines().filter(|l| *l == what).count()
+    }
+
+    #[test]
+    fn a_path_of_very_many_parts_is_read_in_a_time_that_grows_with_its_length() {
+        let parts = 150_000;
+        let data = "M0 0L1 1".repeat(parts);
+        let began = std::time::Instant::now();
+        let out = path(&data, 0.005).unwrap();
+        assert_eq!(out.len(), parts);
+        assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
     }
 
     #[test]
@@ -1155,5 +1191,35 @@ mod tests {
         let report = to_dxf(svg, 0.005, 1000).unwrap().1;
         assert_eq!(report.shapes, 1);
         assert_eq!(report.skipped.get("hidden"), Some(&2));
+    }
+
+    #[test]
+    fn the_height_of_the_page_scales_a_drawing_without_a_width() {
+        let text = dxf(
+            "<svg height='100mm' viewBox='0 0 100 100'><line x1='0' y1='0' x2='100' y2='0'/></svg>",
+        );
+        assert!(text.contains("11\n100.000000\n"), "{text}");
+        // a page wider than the view box keeps its proportions: the smaller scale is used
+        let text = dxf("<svg width='200mm' height='100mm' viewBox='0 0 100 100'><line x1='0' y1='0' x2='100' y2='0'/></svg>");
+        assert!(text.contains("11\n100.000000\n"), "{text}");
+    }
+
+    #[test]
+    fn a_canvas_inside_the_drawing_and_a_stretched_page_are_told() {
+        let (_, report) = to_dxf(
+            "<svg width='200mm' height='100mm' viewBox='0 0 100 100' preserveAspectRatio='none'><svg x='5'><line x1='0' y1='0' x2='1' y2='0'/></svg></svg>",
+            0.01,
+            100,
+        )
+        .unwrap();
+        assert_eq!(report.skipped.get("svg"), Some(&1));
+        assert_eq!(report.skipped.get("proportion"), Some(&1));
+    }
+
+    #[test]
+    fn a_circle_that_is_mirrored_stays_a_circle() {
+        let text = dxf("<svg><circle transform='scale(-1 1)' cx='5' cy='5' r='3'/></svg>");
+        assert_eq!(count(&text, "CIRCLE"), 1);
+        assert_eq!(count(&text, "LINE"), 0);
     }
 }

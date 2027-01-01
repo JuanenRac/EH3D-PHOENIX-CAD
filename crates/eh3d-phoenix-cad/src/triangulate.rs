@@ -298,6 +298,80 @@ pub fn triangulate(outer: &[Pt], holes: &[Vec<Pt>]) -> Option<Vec<[u32; 3]>> {
     Some(out)
 }
 
+/// The triangles of one flat face of a mesh, given by the numbers of its corners: a fan from the
+/// first corner, or cut by ears when the face is concave and a fan would leave its outline. The
+/// triangles turn the way the face does.
+pub fn face(corners: &[u32], vertices: &[[f64; 3]]) -> Vec<[u32; 3]> {
+    let fan = || {
+        (1..corners.len().saturating_sub(1))
+            .map(|k| [corners[0], corners[k], corners[k + 1]])
+            .collect::<Vec<_>>()
+    };
+    if corners.len() < 4 {
+        return fan();
+    }
+    let Some(places) = corners
+        .iter()
+        .map(|c| vertices.get(*c as usize).copied())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return fan();
+    };
+    // the normal of the whole outline, to look at the face along its largest part
+    let mut normal = [0.0f64; 3];
+    for (i, p) in places.iter().enumerate() {
+        let q = places[(i + 1) % places.len()];
+        normal[0] += (p[1] - q[1]) * (p[2] + q[2]);
+        normal[1] += (p[2] - q[2]) * (p[0] + q[0]);
+        normal[2] += (p[0] - q[0]) * (p[1] + q[1]);
+    }
+    let along = (0..3)
+        .max_by(|a, b| normal[*a].abs().total_cmp(&normal[*b].abs()))
+        .unwrap_or(2);
+    let (u, v) = ((along + 1) % 3, (along + 2) % 3);
+    let first = places[0];
+    let size = places
+        .iter()
+        .flat_map(|p| [(p[u] - first[u]).abs(), (p[v] - first[v]).abs()])
+        .fold(0.0f64, f64::max);
+    if size <= 0.0 {
+        return fan();
+    }
+    // a face of any size is brought to the same one, for the tolerance of the cutting
+    let points: Vec<Pt> = places
+        .iter()
+        .enumerate()
+        .map(|(k, p)| {
+            (
+                k as u32,
+                (p[u] - first[u]) * 100.0 / size,
+                (p[v] - first[v]) * 100.0 / size,
+            )
+        })
+        .collect();
+    let turn = area2(&points);
+    let n = points.len();
+    let convex = (0..n).all(|i| {
+        let (a, b, c) = (points[i], points[(i + 1) % n], points[(i + 2) % n]);
+        orient((a.1, a.2), (b.1, b.2), (c.1, c.2)) * turn >= 0.0
+    });
+    if convex {
+        return fan();
+    }
+    let Some(cut) = triangulate(&points, &[]) else {
+        return fan();
+    };
+    cut.into_iter()
+        .map(|t| {
+            let mut t = t.map(|k| corners[k as usize]);
+            if turn < 0.0 {
+                t.swap(1, 2);
+            }
+            t
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

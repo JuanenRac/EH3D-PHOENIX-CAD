@@ -23,6 +23,8 @@ mod variants;
 mod versions;
 
 pub use follow::LinkRow;
+#[cfg(feature = "gui")]
+pub(crate) use link::{ask_in_background, ServerAsk, ServerTold};
 pub use variants::{StepChoice, VariantCheck, VariantFile, VariantRow, VariantStepRow};
 
 use crate::assembly::{Dim, Edge, Mate, MateKind, Report};
@@ -49,6 +51,7 @@ use crate::mount::{Lid, Post};
 use crate::parametric::{ParamModel, Parameter};
 use crate::pattern::{Layout, PatternOp, Seed};
 use crate::plans::panel::PlanState;
+use crate::plans::settings::SheetSettings;
 use crate::profile::ProfileLimits;
 use crate::project::{Document, ProjectUnits, MAX_UNIT_DECIMALS};
 use crate::scad::mm_text;
@@ -466,6 +469,8 @@ pub struct Info {
     pub fit_from_board: bool,
     /// Which placed parts share volume (`None` when the check could not be made).
     pub interference: Option<Report>,
+    /// Why that check could not be made.
+    pub interference_error: Option<CadError>,
 }
 
 /// The two views.
@@ -643,6 +648,11 @@ pub struct Window {
     pub export_format: Format,
     /// Whether the box to write over an existing file is ticked.
     pub export_overwrite: bool,
+    /// Whether the solid is exported as the model for fabrication (holes widened by the printer
+    /// profile). Off unless it is asked for.
+    pub export_fabrication: bool,
+    /// The settings of the drawing sheets.
+    pub sheet_settings: SheetSettings,
     /// The library of parts that is open, when one is.
     pub library: Option<Library>,
     /// The unit and the decimals of the settings, which a project without units of its own follows.
@@ -837,6 +847,8 @@ impl Window {
             measure_tool: MeasureTool::Off,
             export_format: ui.export.format,
             export_overwrite: ui.export.overwrite,
+            export_fabrication: false,
+            sheet_settings: SheetSettings::defaults(),
             library: None,
             catalog_choice: 0,
             measurements: Vec::new(),
@@ -868,6 +880,7 @@ impl Window {
                 ),
                 fit_from_board: false,
                 interference: None,
+                interference_error: None,
             },
             settings,
             ui,
@@ -895,6 +908,24 @@ impl Window {
         self.history_settings = HistorySettings::with_user_config(&text)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(())
+    }
+
+    /// Reads the settings of the drawing sheets from a settings file.
+    pub fn use_sheet_config(&mut self, path: &Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.sheet_settings = SheetSettings::with_user_config(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    /// A panel of the drawing sheet, on no project yet, with the settings of this window.
+    pub fn plan_state(&self) -> PlanState {
+        PlanState::new(
+            self.sheet_settings.clone(),
+            self.settings.clone(),
+            self.history_settings.clone(),
+            self.sketch_settings.clone(),
+        )
     }
 
     /// Starts a new project with the box of the settings.
@@ -939,6 +970,7 @@ impl Window {
         self.manual = self.ui.fit;
         self.status = Status::Done(Msg::NewProject, Vec::new());
         self.refresh();
+        self.clear_measurements();
     }
 
     /// The built model.
@@ -2630,10 +2662,12 @@ impl Window {
                     text.push_str(&crate::bom::groups_text_in(&b, by, lang));
                 }
                 if options.bom_by_assembly {
-                    if let Ok(sets) = self.bom_assemblies() {
-                        text.push('\n');
-                        text.push_str(&crate::bom::assemblies_text_in(&sets, lang));
-                    }
+                    // a list by sets that cannot be made says why, it is not left out
+                    let sets = self
+                        .bom_assemblies_text()
+                        .unwrap_or_else(|e| error_text(&e, lang));
+                    text.push('\n');
+                    text.push_str(&sets);
                 }
                 text
             }),
@@ -4497,7 +4531,10 @@ impl Window {
     /// the project that was open stays as it was.
     pub fn open(&mut self, path: &Path) -> bool {
         let opened = match self.read_project(path) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.clear_measurements();
+                true
+            }
             Err(status) => {
                 self.status = status;
                 false
@@ -4695,6 +4732,12 @@ impl Window {
         // the sheet is added to what the file holds now: when that was already changed outside, the next save of the project still says so
         let file = plans.path.clone();
         let was_changed = file.as_deref().is_some_and(|p| self.changed_outside(p));
+        // a project of the suite that another program saved meanwhile is not written into
+        if let Some(p) = file.as_deref().filter(|p| eh3dfile::is_eh3d(p)) {
+            if !self.is_unchanged(p) {
+                return Ok(());
+            }
+        }
         let saved = plans.save(self.lang);
         // taken whatever the answer: the file can be written and the evaluation after it fail
         if let Some((plan, history)) = plans.take_written() {
@@ -4703,7 +4746,11 @@ impl Window {
                 self.document.set_history(&history)?;
             }
             if let Some(p) = file.filter(|_| !was_changed) {
-                self.wrote_plain(&p);
+                if eh3dfile::is_eh3d(&p) {
+                    self.seen = Self::mark_of(&p);
+                } else {
+                    self.wrote_plain(&p);
+                }
             }
         }
         saved
@@ -4955,6 +5002,7 @@ impl Window {
         let p = e.params();
         let (ox, oy, oz) = p.outer();
         let (envelope, from_board) = self.envelope();
+        let interference = e.interference();
         Info {
             outer: [ox, oy, oz],
             inner: [p.inner_length, p.inner_width, p.inner_height],
@@ -4970,7 +5018,8 @@ impl Window {
                 .count(),
             fit: check_fit(e, &envelope, self.settings.printer.fit_clearance),
             fit_from_board: from_board,
-            interference: e.interference().ok(),
+            interference_error: interference.as_ref().err().cloned(),
+            interference: interference.ok(),
         }
     }
 
@@ -5055,6 +5104,16 @@ impl Window {
         )
     }
 
+    /// The line that says why the parts could not be checked for shared volume, so that a check
+    /// that was not made is never read as one that found nothing.
+    pub(crate) fn interference_unchecked(&self) -> Option<String> {
+        let error = self.info.interference_error.as_ref()?;
+        Some(fill(
+            Msg::InterferenceUnchecked.tr(self.lang),
+            &[&error_text(error, self.lang)],
+        ))
+    }
+
     /// The text of the check of the assembly, in the language of the window: how many mates there
     /// are and which pairs of parts share volume. It is what the `interference` command prints.
     pub fn assembly_text(&self) -> String {
@@ -5084,6 +5143,7 @@ impl Window {
             return lines;
         }
         let Some(report) = &self.info.interference else {
+            lines.extend(self.interference_unchecked());
             return lines;
         };
         if report.conflicts.is_empty() {
@@ -5199,14 +5259,17 @@ impl Window {
         let stem = name
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem);
-        export::render_titled(
-            format,
-            &self.built.enclosure,
-            &text,
-            &self.settings,
-            self.lang,
-            stem,
-        )
+        let widened;
+        let solid = if self.export_fabrication && format.takes_fabrication() {
+            widened = self
+                .settings
+                .printer
+                .for_fabrication(&self.built.enclosure)?;
+            &widened
+        } else {
+            &self.built.enclosure
+        };
+        export::render_titled(format, solid, &text, &self.settings, self.lang, stem)
     }
 
     /// The text of a format for the model as it is now; a binary STL file is not text and is
@@ -5242,10 +5305,19 @@ impl Window {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 // a file that lacks steps the model refused is never announced as a plain success
+                let undrawn = match format {
+                    Format::Script => self.built.enclosure.bodies_not_in_script(),
+                    _ => (0, 0),
+                };
                 self.status = if self.info.failed > 0 {
                     Status::Problem(
                         Msg::ExportIncomplete,
                         vec![name, self.info.failed.to_string()],
+                    )
+                } else if undrawn != (0, 0) {
+                    Status::Problem(
+                        Msg::ExportScriptOmits,
+                        vec![name, undrawn.0.to_string(), undrawn.1.to_string()],
                     )
                 } else {
                     Status::Done(Msg::Exported, vec![name, bytes.to_string()])
@@ -5847,6 +5919,17 @@ mod tests {
 
     fn mm_len(v: i64) -> Length {
         Length::from_mm(v).unwrap()
+    }
+
+    #[test]
+    fn a_check_of_shared_volume_that_could_not_be_made_is_not_told_as_clear() {
+        let mut w = example();
+        w.info.interference = None;
+        w.info.interference_error = Some(CadError::Mate("a part is out of range".into()));
+        let text = w.assembly_text();
+        assert!(text.contains("could not be checked for shared volume"));
+        assert!(text.contains("a part is out of range"));
+        assert!(!w.assembly_clear());
     }
 
     fn example_path() -> PathBuf {
@@ -10871,5 +10954,39 @@ mass: "
         assert!(matches!(v.status, Status::Error(_)));
         assert!(!v.dirty);
         assert_eq!(v.fields[0].text, "100.000 mm");
+    }
+
+    #[test]
+    fn a_new_project_and_an_opened_one_start_without_the_readings_of_the_last() {
+        let dir = crate::testfolder::TestFolder::new("readings");
+        let file = dir.join("job.phoenixproj");
+        let mut w = example();
+        assert!(w.save_to(&file), "{:?}", w.status);
+        let measure = |w: &mut Window| {
+            w.set_measure_tool(MeasureTool::Distance);
+            let usb = drawn(w, ViewKind::Plan, [30.0, 0.0, 17.0]);
+            let vent = drawn(w, ViewKind::Plan, [52.0, 64.0, 17.0]);
+            w.measure_click(ViewKind::Plan, pane(), usb);
+            w.measure_click(ViewKind::Plan, pane(), vent);
+            w.measure_click(ViewKind::Plan, pane(), usb);
+            assert_eq!((w.measurements().len(), w.picked()), (1, 1));
+        };
+        measure(&mut w);
+        w.new_project();
+        assert!(w.measurements().is_empty() && w.picked() == 0);
+        let mut w = example();
+        measure(&mut w);
+        assert!(w.open(&file), "{:?}", w.status);
+        assert!(w.measurements().is_empty() && w.picked() == 0);
+    }
+
+    #[test]
+    fn a_new_pattern_of_parts_keeps_the_decimals_of_the_angle_of_the_settings() {
+        let (mut w, _) = pattern_window();
+        w.ui.new_step.pattern_angle = crate::units::Angle::new(22_500_000_000).unwrap();
+        let mut draft = w.part_pattern_draft_new();
+        assert_eq!(draft.angle, "22.5");
+        draft.kind = "circular".into();
+        assert!(w.part_pattern_layout(&draft).is_ok());
     }
 }

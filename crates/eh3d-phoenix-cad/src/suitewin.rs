@@ -486,6 +486,21 @@ pub fn write_texts(
     ))
 }
 
+/// [`write_texts`] for a form that was filled from `read_from`: nothing is written when the window
+/// holds another file by now.
+pub fn write_texts_of(
+    win: &mut Window,
+    read_from: Option<&Path>,
+    lang_of_texts: Lang,
+    title: &str,
+    description: &str,
+) -> Result<String, String> {
+    if current_file(win).as_deref() != read_from {
+        return Err(Msg::SuiteTextsOtherFile.tr(win.lang).to_owned());
+    }
+    write_texts(win, lang_of_texts, title, description)
+}
+
 /// The state of a branch in words: current, or out of date with the branches that changed, and
 /// then what is known about its signature and whether it is sealed or encrypted. The words are
 /// those every program of the suite uses, but for the verdict on a signature that was checked.
@@ -936,6 +951,27 @@ mod tests {
         for lang in Lang::ALL {
             assert_eq!(report_lines(&report, lang).len(), 3, "{lang:?}");
         }
+    }
+
+    #[test]
+    fn texts_read_from_one_project_are_not_written_into_another() {
+        let dir = crate::eh3dfile::tests::Scratch::new("othertexts");
+        let (first, second) = (dir.path("one.eh3d"), dir.path("two.eh3d"));
+        let mut win = Window::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            crate::uiconfig::UiSettings::defaults(),
+        )
+        .unwrap();
+        assert!(win.save_to(&first), "{:?}", win.status);
+        let read_from = current_file(&win);
+        assert!(win.save_to(&second), "{:?}", win.status);
+        let why = write_texts_of(&mut win, read_from.as_deref(), Lang::En, "One", "").unwrap_err();
+        assert_eq!(why, Msg::SuiteTextsOtherFile.tr(Lang::En));
+        assert_eq!(read_texts(&second, Lang::En).unwrap(), Default::default());
+        let read_from = current_file(&win);
+        write_texts_of(&mut win, read_from.as_deref(), Lang::En, "Two", "").unwrap();
+        assert_eq!(read_texts(&second, Lang::En).unwrap().0, "Two");
     }
 
     #[test]

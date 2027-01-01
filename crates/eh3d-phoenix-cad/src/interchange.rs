@@ -591,8 +591,14 @@ fn nanometres(text: &str, per_unit: f64, what: &str) -> Result<f64, String> {
 /// that is not a group, a vertex or a face. A face that uses a vertex of another solid, an index
 /// that does not exist or a face with fewer than three corners is an error that says its line.
 pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
+    read_obj_within(text, usize::MAX)
+}
+
+/// [`read_obj`], refused when the faces make more than `max_triangles` triangles.
+fn read_obj_within(text: &str, max_triangles: usize) -> Result<Vec<Body>, String> {
     let mut bodies: Vec<Body> = Vec::new();
     let mut total = 0usize;
+    let mut faces = 0usize;
     // the first vertex (counted from 0 over the file) of the solid that is being read
     let mut first = 0usize;
     // the colour of every vertex of the file, and of every triangle of every solid
@@ -667,8 +673,14 @@ pub fn read_obj(text: &str) -> Result<Vec<Body>, String> {
                         .copied()
                         .flatten()
                 };
-                for k in 1..corners.len() - 1 {
-                    let triangle = [corners[0], corners[k], corners[k + 1]];
+                faces = faces.saturating_add(corners.len() - 2);
+                if faces > max_triangles {
+                    return Err(format!(
+                        "the file holds more than {max_triangles} triangles"
+                    ));
+                }
+                let cut = crate::triangulate::face(&corners, &body.mesh.vertices);
+                for triangle in cut {
                     let one = colour_of(triangle[0])
                         .filter(|c| triangle.iter().all(|t| colour_of(*t) == Some(*c)));
                     if let Some(of_body) = painted.last_mut() {
@@ -871,7 +883,7 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             }
             bodies
         }
-        "obj" => read_obj(&text(bytes)?)?,
+        "obj" => read_obj_within(&text(bytes)?, limits.max_triangles)?,
         "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,
         "step" | "stp" => {
             let (bodies, notes) =
@@ -881,6 +893,15 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             }
             if notes.placed {
                 warnings.push(crate::stlread::ReadWarning::UnverifiedPlacement);
+            }
+            if notes.unplaced_places > 0 {
+                warnings.push(crate::stlread::ReadWarning::AssemblyNotPlaced(
+                    notes.unplaced_places,
+                    notes.unplaced_repetitions,
+                ));
+            }
+            if let Some(what) = notes.left_out() {
+                warnings.push(crate::stlread::ReadWarning::Ignored(what));
             }
             bodies
         }
@@ -1502,5 +1523,21 @@ mod tests {
             assert_eq!(read.len(), count);
             assert!(read.iter().all(|b| b.mesh == a));
         }
+    }
+
+    #[test]
+    fn a_concave_face_of_an_obj_file_is_cut_inside_its_outline() {
+        let text = "v 0 0 0\nv 4 0 0\nv 4 4 0\nv 2 1 0\nf 1 2 3 4\n";
+        let bodies = read_obj(text).unwrap();
+        let mesh = &bodies[0].mesh;
+        assert_eq!(mesh.triangles.len(), 2);
+        let mut total = 0.0;
+        for t in &mesh.triangles {
+            let [a, b, c] = mesh.corners(t);
+            let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(twice > 0.0, "a triangle is turned over: {t:?}");
+            total += twice / 2.0;
+        }
+        assert!((total / 1.0e12 - 6.0).abs() < 1e-9, "{total}");
     }
 }

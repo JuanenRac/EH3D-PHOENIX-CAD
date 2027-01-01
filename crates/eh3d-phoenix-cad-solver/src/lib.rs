@@ -422,29 +422,9 @@ fn dependent_rows(j: &[Vec<f64>], rank_tol: f64) -> (usize, Vec<bool>) {
     (basis.len(), dependent)
 }
 
-/// Whether the row `target` is a combination of the `rows`.
-fn in_span(rows: &[&Vec<f64>], target: &[f64], rank_tol: f64) -> bool {
-    let mut basis: Vec<Vec<f64>> = Vec::new();
-    for row in rows {
-        let mut v = (*row).clone();
-        reduce(&mut v, &basis);
-        let rest: f64 = dot(&v, &v).sqrt();
-        if rest > rank_tol {
-            for e in &mut v {
-                *e /= rest;
-            }
-            basis.push(v);
-        }
-    }
-    let original: f64 = dot(target, target).sqrt();
-    let mut v = target.to_vec();
-    reduce(&mut v, &basis);
-    let rest: f64 = dot(&v, &v).sqrt();
-    rest <= rank_tol * original.max(1.0)
-}
-
 /// The constraints that add nothing, each with the earlier constraints that it depends on, as a
-/// sorted list of indexes.
+/// sorted list of indexes. One pass: every vector of the orthonormal basis keeps its coefficients
+/// over the independent rows, so a dependent row is written over those rows at once.
 fn culprits(
     owners: &[Option<usize>],
     j: &[Vec<f64>],
@@ -452,21 +432,56 @@ fn culprits(
     rank_tol: f64,
 ) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
+    let mut basis: Vec<Vec<f64>> = Vec::new();
+    // `over[k][m]`: the part of the independent row `rows[m]` in the basis vector `k` (m <= k)
+    let mut over: Vec<Vec<f64>> = Vec::new();
+    let mut rows: Vec<usize> = Vec::new();
+    // for each independent row, the squared length of its column of `over`
+    let mut column: Vec<f64> = Vec::new();
     for (row, is_dependent) in dependent.iter().enumerate() {
-        let Some(owner) = owners[row].filter(|_| *is_dependent) else {
+        let mut v = j[row].clone();
+        let mut along = vec![0.0f64; basis.len()];
+        for _ in 0..2 {
+            for (c, b) in along.iter_mut().zip(&basis) {
+                let part = dot(&v, b);
+                *c += part;
+                for (e, f) in v.iter_mut().zip(b) {
+                    *e -= part * f;
+                }
+            }
+        }
+        // the row written over the independent rows before it
+        let mut parts = vec![0.0f64; rows.len()];
+        for (c, coefficients) in along.iter().zip(&over) {
+            for (p, t) in parts.iter_mut().zip(coefficients) {
+                *p += c * t;
+            }
+        }
+        if !*is_dependent {
+            let rest: f64 = dot(&v, &v).sqrt();
+            for e in &mut v {
+                *e /= rest;
+            }
+            let mut own: Vec<f64> = parts.iter().map(|p| -p / rest).collect();
+            own.push(1.0 / rest);
+            column.push(0.0);
+            for (length, t) in column.iter_mut().zip(&own) {
+                *length += t * t;
+            }
+            basis.push(v);
+            over.push(own);
+            rows.push(row);
+            continue;
+        }
+        let Some(owner) = owners[row] else {
             continue;
         };
         out.push(owner);
-        // the independent rows before it
-        let before: Vec<usize> = (0..row).filter(|r| !dependent[*r]).collect();
-        for skip in &before {
-            let others: Vec<&Vec<f64>> = before
-                .iter()
-                .filter(|r| *r != skip)
-                .map(|r| &j[*r])
-                .collect();
-            if !in_span(&others, &j[row], rank_tol) {
-                if let Some(o) = owners[*skip] {
+        // without the row `m` the rest of the combination is left this far from the row
+        let limit = rank_tol * dot(&j[row], &j[row]).sqrt().max(1.0);
+        for ((part, length), m) in parts.iter().zip(&column).zip(&rows) {
+            if part.abs() > limit * length.sqrt() {
+                if let Some(o) = owners[*m] {
                     out.push(o);
                 }
             }

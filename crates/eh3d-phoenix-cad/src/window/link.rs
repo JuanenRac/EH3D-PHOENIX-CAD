@@ -8,8 +8,159 @@
 //! project on the EH3D server. Both are thin: the units are those of `project-units` and the
 //! server is the store of [`crate::server`], the same one the five `server-*` commands use.
 
+use std::sync::mpsc::{channel, Receiver};
+
 use super::*;
-use crate::server::Store;
+use crate::server::{Remote, Store};
+use crate::servercad::Answer;
+
+/// What the window asks of the server. Everything it needs is in it, so the call can be made away
+/// from the thread that draws the window.
+#[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub(crate) enum ServerAsk {
+    /// Keep the project, unless somebody else saved a version that was not seen here.
+    Save {
+        name: String,
+        bytes: Vec<u8>,
+        comment: String,
+        seen: Option<(String, String)>,
+        contract: crate::servercad::ContractOptions,
+    },
+    /// Read a project.
+    Open { name: String },
+    /// The projects whose name holds the text.
+    List { query: String },
+    /// A check or a report of the station.
+    Station {
+        kind: String,
+        name: String,
+        project: String,
+    },
+    /// Read a project to compare it with the open one.
+    Compare { name: String },
+}
+
+/// What the server told.
+#[derive(Debug, Clone)]
+pub(crate) enum ServerTold {
+    /// Why nothing was done.
+    Refused(String),
+    /// Somebody else saved a version: nothing was sent.
+    Newer {
+        name: String,
+        version: u64,
+        tag: String,
+    },
+    /// The project is on the server.
+    Saved {
+        name: String,
+        version: u64,
+        unchanged: bool,
+        seen: Option<(String, String)>,
+    },
+    /// The bytes of a project that was asked to be opened.
+    Loaded {
+        name: String,
+        bytes: Vec<u8>,
+        seen: Option<(String, String)>,
+    },
+    /// The projects of a list.
+    Listed(Vec<Remote>),
+    /// The answer of the station.
+    Answered { name: String, answer: Box<Answer> },
+    /// The bytes of a project to compare.
+    Compared(Vec<u8>),
+}
+
+/// The version of the server that holds these bytes, when one does.
+fn seen_in(store: &mut Store, name: &str, bytes: &[u8]) -> Option<(String, String)> {
+    store
+        .held(name, bytes)
+        .ok()
+        .flatten()
+        .filter(|held| held.same)
+        .map(|held| (name.to_string(), held.tag))
+}
+
+/// Makes the calls of one order. It touches nothing of the window.
+pub(crate) fn ask_server(store: &mut Store, ask: ServerAsk) -> ServerTold {
+    let told = match ask {
+        ServerAsk::Save {
+            name,
+            bytes,
+            comment,
+            seen,
+            contract,
+        } => {
+            store.set_contract(contract);
+            // a version somebody else saved is not replaced without a second order to save
+            match store.held(&name, &bytes) {
+                Ok(Some(held)) => {
+                    let known = Some((name.clone(), held.tag.clone()));
+                    if !held.same && seen != known {
+                        return ServerTold::Newer {
+                            name,
+                            version: held.version,
+                            tag: held.tag,
+                        };
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => return ServerTold::Refused(e.text),
+            }
+            store
+                .save(&name, &bytes, &comment)
+                .map(|w| ServerTold::Saved {
+                    seen: seen_in(store, &name, &bytes),
+                    name,
+                    version: w.version,
+                    unchanged: w.unchanged,
+                })
+        }
+        ServerAsk::Open { name } => store.load(&name).map(|bytes| ServerTold::Loaded {
+            seen: seen_in(store, &name, &bytes),
+            name,
+            bytes,
+        }),
+        ServerAsk::List { query } => store.projects(&query).map(ServerTold::Listed),
+        ServerAsk::Station {
+            kind,
+            name,
+            project,
+        } => store
+            .station(&kind, &name, &project)
+            .map(|answer| ServerTold::Answered {
+                name,
+                answer: Box::new(answer),
+            }),
+        ServerAsk::Compare { name } => store.load(&name).map(ServerTold::Compared),
+    };
+    told.unwrap_or_else(|e| ServerTold::Refused(e.text))
+}
+
+/// [`ask_server`] on a thread of its own, over the link of the settings: the call returns at once
+/// and the answer arrives on the channel, after which `wake` is called.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub(crate) fn ask_in_background(
+    link: eh3d_serverclient::Settings,
+    lang: Lang,
+    max_bytes: usize,
+    ask: ServerAsk,
+    wake: impl FnOnce() + Send + 'static,
+) -> Receiver<ServerTold> {
+    let (tell, told) = channel();
+    std::thread::spawn(move || {
+        let answer = match Store::connect(&link, lang, max_bytes) {
+            Ok(mut store) => ask_server(&mut store, ask),
+            Err(e) => ServerTold::Refused(e.text),
+        };
+        // nobody waits any more when the window is closed
+        let _ = tell.send(answer);
+        wake();
+    });
+    told
+}
 
 impl Window {
     // -----------------------------------------------------------------------------------------
@@ -181,35 +332,22 @@ impl Window {
             .map(|s| s.to_string_lossy().into_owned())
     }
 
-    /// Remembers the version of the server that holds these bytes, so that the next save from this window may follow it.
-    fn remember_server(&mut self, store: &mut Store, name: &str, bytes: &[u8]) {
-        self.server_seen = store
-            .held(name, bytes)
-            .ok()
-            .flatten()
-            .filter(|held| held.same)
-            .map(|held| (name.to_string(), held.tag));
-    }
-
     fn server_problem(&mut self, text: String) -> bool {
         self.status = Status::Problem(Msg::ServerText, vec![text]);
         false
     }
 
-    /// Saves the project on the server as a new version of its file (nothing is written when it is
-    /// the version already there). The project keeps its own file, its unsaved mark and its
-    /// history: the server is one more place to keep it, not a save. False, and the status says
-    /// why, when there is no name, the link refuses or the project cannot be written.
-    pub fn server_save_with(&mut self, store: &mut Store, typed: &str, comment: &str) -> bool {
+    /// The order to save the project on the server, or nothing when it is refused here (the
+    /// status says why): no name, what is encrypted, or a project that cannot be written.
+    pub(crate) fn server_save_ask(&mut self, typed: &str, comment: &str) -> Option<ServerAsk> {
         // what is encrypted on this computer is never sent in clear (the command line refuses it too)
         if self.unlocked_file.is_some() {
-            return self.server_problem(Msg::ServerEncrypted.tr(self.lang).to_string());
+            self.server_problem(Msg::ServerEncrypted.tr(self.lang).to_string());
+            return None;
         }
-        store.set_contract(crate::servercad::ContractOptions::from_settings(
-            &self.settings,
-        ));
         let Some(name) = self.server_name_for(typed) else {
-            return self.server_problem(Msg::ServerBadName.tr(self.lang).replace("{0}", ""));
+            self.server_problem(Msg::ServerBadName.tr(self.lang).replace("{0}", ""));
+            return None;
         };
         let mut document = self.document.clone();
         let bytes = match document
@@ -221,35 +359,118 @@ impl Window {
             Ok(()) => document.to_bytes(),
             Err(e) => {
                 self.status = Status::Error(e);
-                return false;
+                return None;
             }
         };
-        // a version somebody else saved is not replaced without a second order to save
-        match store.held(&name, &bytes) {
-            Ok(Some(held)) => {
-                let known = Some((name.clone(), held.tag));
-                if !held.same && self.server_seen != known {
-                    self.server_seen = known;
-                    self.status =
-                        Status::Problem(Msg::ServerNewer, vec![name, held.version.to_string()]);
-                    return false;
-                }
+        Some(ServerAsk::Save {
+            name,
+            bytes,
+            comment: comment.to_string(),
+            seen: self.server_seen.clone(),
+            contract: crate::servercad::ContractOptions::from_settings(&self.settings),
+        })
+    }
+
+    /// The order to check or report the project at the station, or why there is none.
+    pub(crate) fn server_station_ask(
+        &mut self,
+        kind: &str,
+        typed: &str,
+    ) -> Result<ServerAsk, String> {
+        let Some(name) = self.server_name_for(typed) else {
+            let text = Msg::ServerBadName.tr(self.lang).replace("{0}", "");
+            self.server_problem(text.clone());
+            return Err(text);
+        };
+        match self.station_project_text(&name) {
+            Ok(project) => Ok(ServerAsk::Station {
+                kind: kind.to_string(),
+                name,
+                project,
+            }),
+            Err(e) => {
+                let text = e.to_string();
+                self.status = Status::Error(e);
+                Err(text)
             }
-            Ok(None) => {}
-            Err(e) => return self.server_problem(e.text),
         }
-        match store.save(&name, &bytes, comment) {
-            Ok(w) => {
-                self.remember_server(store, &name, &bytes);
-                let msg = if w.unchanged {
+    }
+
+    /// Puts into the window what the server told: whether it was done, and the text the panel
+    /// shows for a list, an answer of the station or a comparison.
+    pub(crate) fn server_take(&mut self, told: ServerTold) -> (bool, String) {
+        match told {
+            ServerTold::Refused(text) => {
+                self.server_problem(text.clone());
+                (false, text)
+            }
+            ServerTold::Newer { name, version, tag } => {
+                self.server_seen = Some((name.clone(), tag));
+                self.status = Status::Problem(Msg::ServerNewer, vec![name, version.to_string()]);
+                (false, String::new())
+            }
+            ServerTold::Saved {
+                name,
+                version,
+                unchanged,
+                seen,
+            } => {
+                self.server_seen = seen;
+                let msg = if unchanged {
                     Msg::ServerUnchanged
                 } else {
                     Msg::ServerSaved
                 };
-                self.status = Status::Done(msg, vec![name, w.version.to_string()]);
-                true
+                self.status = Status::Done(msg, vec![name, version.to_string()]);
+                (true, String::new())
             }
-            Err(e) => self.server_problem(e.text),
+            ServerTold::Loaded { name, bytes, seen } => {
+                match self.read_project_bytes(&bytes, None) {
+                    Ok(()) => {
+                        // the password of the file that was open before does not belong to this project
+                        self.release_passwords();
+                        self.server_seen = seen;
+                        self.status =
+                            Status::Done(Msg::ServerLoaded, vec![name, bytes.len().to_string()]);
+                        (true, String::new())
+                    }
+                    Err(status) => {
+                        self.status = status;
+                        (false, String::new())
+                    }
+                }
+            }
+            ServerTold::Listed(list) => (true, self.server_lines(&list)),
+            ServerTold::Answered { name, answer } => {
+                let v = &answer.verdict;
+                let word = if v.pass {
+                    Msg::ServerPass
+                } else {
+                    Msg::ServerFail
+                };
+                self.status = Status::Done(
+                    Msg::ServerCheckHead,
+                    vec![
+                        name.clone(),
+                        word.tr(self.lang).to_string(),
+                        v.errors.to_string(),
+                        v.warnings.to_string(),
+                    ],
+                );
+                (true, crate::server_cli::describe(self.lang, &name, &answer))
+            }
+            ServerTold::Compared(bytes) => (true, self.compare_with_bytes_text(&bytes)),
+        }
+    }
+
+    /// Saves the project on the server as a new version of its file (nothing is written when it is
+    /// the version already there). The project keeps its own file, its unsaved mark and its
+    /// history: the server is one more place to keep it, not a save. False, and the status says
+    /// why, when there is no name, the link refuses or the project cannot be written.
+    pub fn server_save_with(&mut self, store: &mut Store, typed: &str, comment: &str) -> bool {
+        match self.server_save_ask(typed, comment) {
+            Some(ask) => self.server_take(ask_server(store, ask)).0,
+            None => false,
         }
     }
 
@@ -257,27 +478,9 @@ impl Window {
     /// for one). False, and the status says why, when the server has none of that name, the link
     /// refuses or what it holds is not a project of this program.
     pub fn server_open_with(&mut self, store: &mut Store, name: &str) -> bool {
-        let name = name.trim();
-        let bytes = match store.load(name) {
-            Ok(b) => b,
-            Err(e) => return self.server_problem(e.text),
-        };
-        match self.read_project_bytes(&bytes, None) {
-            Ok(()) => {
-                // the password of the file that was open before does not belong to this project
-                self.release_passwords();
-                self.remember_server(store, name, &bytes);
-                self.status = Status::Done(
-                    Msg::ServerLoaded,
-                    vec![name.to_string(), bytes.len().to_string()],
-                );
-                true
-            }
-            Err(status) => {
-                self.status = status;
-                false
-            }
-        }
+        let name = name.trim().to_string();
+        self.server_take(ask_server(store, ServerAsk::Open { name }))
+            .0
     }
 
     /// The project of this window as the station `cad` of the server reads it (unsaved changes
@@ -300,42 +503,9 @@ impl Window {
     /// Asks the station of the server for a `check` or a `report` of the project and tells the
     /// answer in the language of the window (or why there is none). The status says the verdict.
     pub fn server_station_with(&mut self, store: &mut Store, kind: &str, typed: &str) -> String {
-        let Some(name) = self.server_name_for(typed) else {
-            let text = Msg::ServerBadName.tr(self.lang).replace("{0}", "");
-            self.server_problem(text.clone());
-            return text;
-        };
-        let project = match self.station_project_text(&name) {
-            Ok(p) => p,
-            Err(e) => {
-                let text = e.to_string();
-                self.status = Status::Error(e);
-                return text;
-            }
-        };
-        match store.station(kind, &name, &project) {
-            Ok(answer) => {
-                let v = &answer.verdict;
-                let word = if v.pass {
-                    Msg::ServerPass
-                } else {
-                    Msg::ServerFail
-                };
-                self.status = Status::Done(
-                    Msg::ServerCheckHead,
-                    vec![
-                        name.clone(),
-                        word.tr(self.lang).to_string(),
-                        v.errors.to_string(),
-                        v.warnings.to_string(),
-                    ],
-                );
-                crate::server_cli::describe(self.lang, &name, &answer)
-            }
-            Err(e) => {
-                self.server_problem(e.text.clone());
-                e.text
-            }
+        match self.server_station_ask(kind, typed) {
+            Ok(ask) => self.server_take(ask_server(store, ask)).1,
+            Err(text) => text,
         }
     }
 
@@ -379,18 +549,21 @@ impl Window {
     /// window (or the sentence that says why they cannot be listed).
     pub fn server_list_with(&self, store: &mut Store, query: &str) -> String {
         match store.projects(query.trim()) {
-            Ok(list) => list
-                .iter()
-                .map(|p| {
-                    fill(
-                        Msg::ServerProjectLine.tr(self.lang),
-                        &[&p.id, &p.name, &p.files.to_string()],
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
+            Ok(list) => self.server_lines(&list),
             Err(e) => e.text,
         }
+    }
+
+    fn server_lines(&self, list: &[Remote]) -> String {
+        list.iter()
+            .map(|p| {
+                fill(
+                    Msg::ServerProjectLine.tr(self.lang),
+                    &[&p.id, &p.name, &p.files.to_string()],
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -411,6 +584,27 @@ mod tests {
 
     fn fresh(lang: Lang) -> Window {
         Window::new(lang, Settings::defaults(), UiSettings::defaults()).unwrap()
+    }
+
+    #[test]
+    fn a_server_that_does_not_answer_does_not_hold_the_caller() {
+        // the connection is taken and nothing is ever said
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut link = sc::Settings::default();
+        let address = silent.local_addr().unwrap().to_string();
+        link.set("server_address", &address).unwrap();
+        link.set("server_token", TOKEN).unwrap();
+        link.set("server_retries", "0").unwrap();
+        link.set("server_timeout_s", "5").unwrap();
+        let ask = ServerAsk::List {
+            query: String::new(),
+        };
+        let told = ask_in_background(link, Lang::En, 1 << 20, ask, || {});
+        assert!(told.try_recv().is_err(), "the answer came within the call");
+        let answer = told
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(matches!(answer, ServerTold::Refused(_)), "{answer:?}");
     }
 
     fn store_over(mem: &MemoryStore, lang: Lang) -> Store {

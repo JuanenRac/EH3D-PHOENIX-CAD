@@ -62,7 +62,10 @@ fn unit_of(code: i64) -> Option<f64> {
         2 => 304.8e6,
         5 => 1.0e7,
         6 => 1.0e9,
+        9 => 25.4e3,
+        10 => 914.4e6,
         13 => 1.0e3,
+        14 => 1.0e8,
         _ => return None,
     })
 }
@@ -139,10 +142,12 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
         return Err("the file is not a text DXF file: it has no SECTION".to_owned());
     }
     let mut scale = 1.0e6;
+    let mut declared = false;
     if let Some(at) = pairs.iter().position(|p| *p == (9, "$INSUNITS")) {
         if let Some((70, value)) = pairs.get(at + 1) {
             let code = value.parse::<i64>().unwrap_or(0);
             scale = unit_of(code).ok_or_else(|| format!("the drawing unit {code} is not known"))?;
+            declared = code != 0;
         }
     }
     let of_layer = layer_colours(&pairs);
@@ -243,6 +248,9 @@ pub fn read(text: &str, max_triangles: usize) -> Result<(Vec<Body>, Vec<ReadWarn
         return Err("the file has no 3DFACE".to_owned());
     }
     let mut warnings = Vec::new();
+    if !declared {
+        warnings.push(ReadWarning::UnitAssumed);
+    }
     for (kind, n) in ignored {
         warnings.push(ReadWarning::Ignored(format!("{n} entities {kind}")));
     }
@@ -347,7 +355,10 @@ mod tests {
         assert_eq!(of(1), [Some([1, 2, 3]), red, None, None]);
         assert_eq!(
             warnings,
-            vec![ReadWarning::Ignored("colour index of 1 3DFACE".to_owned())]
+            vec![
+                ReadWarning::UnitAssumed,
+                ReadWarning::Ignored("colour index of 1 3DFACE".to_owned())
+            ]
         );
         let (plain, _) = read(&write(&[("t", &tetra(0.0))]), 100).unwrap();
         assert!(crate::interchange::triangle_colours(&plain[0]).is_none());
@@ -383,5 +394,20 @@ mod tests {
             let cut = next() % (bytes.len() + 1);
             let _ = read(&String::from_utf8_lossy(&bytes[..cut]), 100);
         }
+    }
+
+    #[test]
+    fn every_unit_of_the_sketch_reader_is_read_and_an_assumed_one_is_told() {
+        let face =
+            "0\n3DFACE\n8\nQ\n10\n0\n20\n0\n30\n0\n11\n1\n21\n0\n31\n0\n12\n0\n22\n1\n32\n0\n";
+        for (unit, nm) in [(9, 25_400.0), (10, 914.4e6), (14, 1.0e8)] {
+            let text = format!("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{unit}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{face}0\nENDSEC\n0\nEOF\n");
+            let (bodies, warnings) = read(&text, 10).unwrap();
+            assert!(bodies[0].mesh.vertices.contains(&[nm, 0.0, 0.0]), "{unit}");
+            assert!(warnings.is_empty(), "{unit}");
+        }
+        let text = format!("0\nSECTION\n2\nENTITIES\n{face}0\nENDSEC\n0\nEOF\n");
+        let (_, warnings) = read(&text, 10).unwrap();
+        assert_eq!(warnings, vec![ReadWarning::UnitAssumed]);
     }
 }

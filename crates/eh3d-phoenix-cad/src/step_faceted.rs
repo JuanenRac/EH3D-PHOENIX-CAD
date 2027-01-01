@@ -69,7 +69,111 @@ fn text(name: &str) -> String {
     }
 }
 
-/// The STEP file of the bodies, refused when one of them is not a closed surface.
+/// The triangles of a closed mesh by connected piece, each piece with its volume (negative for
+/// the wall of a cavity).
+fn shells(mesh: &Mesh) -> Vec<(Vec<[u32; 3]>, f64)> {
+    fn root(of: &mut [usize], mut i: usize) -> usize {
+        while of[i] != i {
+            of[i] = of[of[i]];
+            i = of[i];
+        }
+        i
+    }
+    let mut of: Vec<usize> = (0..mesh.vertices.len()).collect();
+    for t in &mesh.triangles {
+        let a = root(&mut of, t[0] as usize);
+        for corner in [t[1], t[2]] {
+            let b = root(&mut of, corner as usize);
+            of[b] = a;
+        }
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut out: Vec<Vec<[u32; 3]>> = Vec::new();
+    for t in &mesh.triangles {
+        let r = root(&mut of, t[0] as usize);
+        match order.iter().position(|o| *o == r) {
+            Some(k) => out[k].push(*t),
+            None => {
+                order.push(r);
+                out.push(vec![*t]);
+            }
+        }
+    }
+    out.into_iter()
+        .map(|triangles| {
+            let volume = Mesh {
+                vertices: mesh.vertices.clone(),
+                triangles: triangles.clone(),
+            }
+            .volume_nm3();
+            (triangles, volume)
+        })
+        .collect()
+}
+
+/// Whether a ray from `p` crosses the surface an odd number of times. The ray runs in a direction
+/// that is on no plane of symmetry, so that it does not run along edges of ordinary parts.
+fn encloses(mesh: &Mesh, triangles: &[[u32; 3]], p: [f64; 3]) -> bool {
+    const RAY: [f64; 3] = [0.577_215_664_9, 0.618_033_988_7, 0.534_589_793_2];
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut crossings = 0usize;
+    for t in triangles {
+        let [a, b, c] = mesh.corners(t);
+        let (e1, e2) = (sub(b, a), sub(c, a));
+        let h = cross(RAY, e2);
+        let det = dot(e1, h);
+        if det == 0.0 {
+            continue;
+        }
+        let s = sub(p, a);
+        let u = dot(s, h) / det;
+        let q = cross(s, e1);
+        let v = dot(RAY, q) / det;
+        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && dot(e2, q) / det > 0.0 {
+            crossings += 1;
+        }
+    }
+    crossings % 2 == 1
+}
+
+/// Writes the faces of one shell and the shell itself, whose number is returned. With `turned`
+/// each triangle is written the other way round.
+fn shell_entities(
+    body: &mut String,
+    next: &mut usize,
+    points: &[usize],
+    triangles: &[[u32; 3]],
+    turned: bool,
+) -> usize {
+    let mut faces = Vec::with_capacity(triangles.len());
+    for t in triangles {
+        let (b, c) = if turned { (t[2], t[1]) } else { (t[1], t[2]) };
+        let _ = writeln!(
+            body,
+            "#{}=POLY_LOOP('',(#{},#{},#{}));",
+            *next, points[t[0] as usize], points[b as usize], points[c as usize]
+        );
+        let _ = writeln!(body, "#{}=FACE_OUTER_BOUND('',#{},.T.);", *next + 1, *next);
+        let _ = writeln!(body, "#{}=FACE('',(#{}));", *next + 2, *next + 1);
+        faces.push(format!("#{}", *next + 2));
+        *next += 3;
+    }
+    let shell = *next;
+    let _ = writeln!(body, "#{shell}=CLOSED_SHELL('',({}));", faces.join(","));
+    *next += 1;
+    shell
+}
+
+/// The STEP file of the bodies, refused when one of them is not a closed surface. A body of
+/// several pieces gives one solid for each, and the cavities of a solid are its voids.
 pub fn faceted_step(bodies: &[(&str, &Mesh)], schema: Schema) -> Result<String, String> {
     if bodies.is_empty() || bodies.iter().all(|(_, m)| m.triangles.is_empty()) {
         return Err("there is no solid to write".to_owned());
@@ -136,28 +240,52 @@ pub fn faceted_step(bodies: &[(&str, &Mesh)], schema: Schema) -> Result<String, 
             );
         }
         next += mesh.vertices.len();
-        let mut faces = Vec::with_capacity(mesh.triangles.len());
-        for t in &mesh.triangles {
-            let _ = writeln!(
-                body,
-                "#{}=POLY_LOOP('',(#{},#{},#{}));",
-                next, points[t[0] as usize], points[t[1] as usize], points[t[2] as usize]
-            );
-            let _ = writeln!(body, "#{}=FACE_OUTER_BOUND('',#{},.T.);", next + 1, next);
-            let _ = writeln!(body, "#{}=FACE('',(#{}));", next + 2, next + 1);
-            faces.push(format!("#{}", next + 2));
-            next += 3;
+        let pieces = shells(mesh);
+        let mut outers: Vec<usize> = Vec::new();
+        let mut cavities: Vec<usize> = Vec::new();
+        for (k, (_, volume)) in pieces.iter().enumerate() {
+            if *volume < 0.0 {
+                cavities.push(k);
+            } else {
+                outers.push(k);
+            }
         }
-        let _ = writeln!(body, "#{}=CLOSED_SHELL('',({}));", next, faces.join(","));
-        let _ = writeln!(
-            body,
-            "#{}=FACETED_BREP('{}',#{});",
-            next + 1,
-            text(name),
-            next
-        );
-        solids.push(format!("#{}", next + 1));
-        next += 2;
+        // each cavity goes to the smallest solid around it; one with none is written on its own
+        let mut voids: Vec<Vec<usize>> = vec![Vec::new(); pieces.len()];
+        for k in cavities {
+            let corner = mesh.vertices[pieces[k].0[0][0] as usize];
+            let around = outers
+                .iter()
+                .copied()
+                .filter(|o| encloses(mesh, &pieces[*o].0, corner))
+                .min_by(|a, b| pieces[*a].1.total_cmp(&pieces[*b].1));
+            match around {
+                Some(o) => voids[o].push(k),
+                None => outers.push(k),
+            }
+        }
+        for o in outers {
+            let shell = shell_entities(&mut body, &mut next, &points, &pieces[o].0, false);
+            let mut inner = Vec::with_capacity(voids[o].len());
+            for k in &voids[o] {
+                let turned = shell_entities(&mut body, &mut next, &points, &pieces[*k].0, true);
+                let _ = writeln!(body, "#{next}=ORIENTED_CLOSED_SHELL('',*,#{turned},.F.);");
+                inner.push(format!("#{next}"));
+                next += 1;
+            }
+            if inner.is_empty() {
+                let _ = writeln!(body, "#{next}=FACETED_BREP('{}',#{shell});", text(name));
+            } else {
+                let _ = writeln!(
+                    body,
+                    "#{next}=BREP_WITH_VOIDS('{}',#{shell},({}));",
+                    text(name),
+                    inner.join(",")
+                );
+            }
+            solids.push(format!("#{next}"));
+            next += 1;
+        }
     }
     out.push_str(&body);
     let _ = writeln!(
