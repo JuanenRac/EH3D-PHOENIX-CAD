@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes
+
 - Documentation and comments: the version of the sketch file and of the mechanical domain, the number of requirements, distances and STEP files; the solver counts five equations for a constraint at most
 
 - A 3MF model far beyond the limit of triangles is refused before it is taken apart in memory
