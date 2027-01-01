@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Documentation and comments: the version of the sketch file and of the mechanical domain, the number of requirements, distances and STEP files; the solver counts five equations for a constraint at most
+
 - A 3MF model far beyond the limit of triangles is refused before it is taken apart in memory
 
 - The forms of the tools that name a `.eh3d` file have a password field, so an encrypted project can be used from them

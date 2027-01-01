@@ -31,7 +31,7 @@ use crate::threemf::{attr, tokens, Token};
 /// The most straight lines for one curve or arc.
 const MAX_CHORDS: usize = 1024;
 
-/// The farthest a place may be from the origin, in millimetres (a thousand kilometres).
+/// The farthest a place may be from the origin, in millimetres (a kilometre).
 const FAR_MM: f64 = 1.0e6;
 
 /// A transformation of the plane: `[a, b, c, d, e, f]` as in `matrix(a b c d e f)`.

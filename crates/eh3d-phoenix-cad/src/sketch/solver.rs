@@ -719,7 +719,8 @@ fn engine_settings(s: &SketchSettings) -> EngineSettings {
         damping_max: s.damping_max,
         stall_tolerance: s.stall_tolerance,
         max_unknowns: 2 * s.max_elements + 2 * s.max_constraints + 2,
-        max_rows: 4 * s.max_constraints + s.max_elements + 4,
+        // the symmetry of two ellipses gives five equations, the most of any constraint
+        max_rows: 5 * s.max_constraints + s.max_elements + 4,
     }
 }
 

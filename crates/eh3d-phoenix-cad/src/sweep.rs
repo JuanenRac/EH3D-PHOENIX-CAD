@@ -26,7 +26,7 @@
 //! Refused with `PHOENIX-CAD-036`: a path that branches, has several pieces, or turns back on
 //! itself; an arc that meets its neighbour at a corner (make them tangent); a profile that reaches
 //! the centre of a bend; a path that crosses or runs into itself with this profile; and a piece too short for the mitres next to it with this profile. [`mesh`]
-//! makes the triangles of the solid for an STL, OBJ or 3MF file; there is no STEP file of it.
+//! makes the triangles of the solid for an STL, OBJ or 3MF file; `step::swept` writes it in a STEP file.
 
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
