@@ -145,8 +145,18 @@ pub fn unlock(path: &Path, branch: &str, text: String) -> Result<(), CadError> {
     }
     let mut project = open_project(path)?;
     let password = Password::new(text.as_str().to_owned());
-    let key = project.branch_key(branch, &password).map_err(suite)?;
-    // a wrong password shows when a file is opened
+    let wrong = || {
+        branch_error(
+            PkgCode::EncryptedBranch,
+            &format!("the password does not open the branch {branch}"),
+        )
+    };
+    // a branch with a password check refuses a wrong password here, also when it has no file
+    let key = project.branch_key(branch, &password).map_err(|e| match e {
+        ContainerError::Rejected(v) if v.code == PkgCode::EncryptedBranch => wrong(),
+        other => suite(other),
+    })?;
+    // a branch written without the check: a wrong password shows when a file is opened
     let first = project.branch(branch).and_then(|b| {
         b.files
             .keys()
@@ -155,10 +165,7 @@ pub fn unlock(path: &Path, branch: &str, text: String) -> Result<(), CadError> {
     });
     if let Some(name) = first {
         if project.read_entry_decrypted(&key, &name).is_err() {
-            return Err(branch_error(
-                PkgCode::EncryptedBranch,
-                &format!("the password does not open the branch {branch}"),
-            ));
+            return Err(wrong());
         }
     }
     let file = file_key(path);
@@ -1107,6 +1114,43 @@ pub(crate) mod tests {
         assert!(read_cad_project(&file, 1 << 20).is_err());
         assert!(save_cad_project(&file, b"in clear", &none).is_err());
         assert!(!holds(&fs::read(&file).unwrap(), b"in clear"));
+    }
+
+    #[test]
+    fn an_encrypted_branch_with_no_file_refuses_a_wrong_password_and_takes_the_right_one() {
+        let dir = Scratch::new("empty-encrypted");
+        let file = dir.path("e.eh3d");
+        let none = SaveSettings::default();
+        ensure_project(&file, &none).unwrap();
+        write_branch(&file, BRANCH, BTreeMap::new(), None, &none).unwrap();
+        let secret = "made up words 47";
+        open_project(&file)
+            .unwrap()
+            .encrypt_branch(
+                BRANCH,
+                &Password::new(secret.to_owned()),
+                "cad",
+                &SaveOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(locked_branches(&file).unwrap(), [BRANCH]);
+        let refused = unlock(&file, BRANCH, "another made up words".to_owned()).unwrap_err();
+        assert!(
+            matches!(&refused, CadError::SuiteBranch(why) if why.contains("EH3D-PKG-023")),
+            "{refused}"
+        );
+        assert!(!is_unlocked(&file, BRANCH));
+        unlock(&file, BRANCH, secret.to_owned()).unwrap();
+        // what is written into it is sealed under that password, and only that one opens it again
+        save_cad_project(&file, b"the first words of the box", &none).unwrap();
+        forget_file(&file);
+        assert!(unlock(&file, BRANCH, "another made up words".to_owned()).is_err());
+        unlock(&file, BRANCH, secret.to_owned()).unwrap();
+        assert_eq!(
+            read_cad_project(&file, 1 << 20).unwrap(),
+            b"the first words of the box"
+        );
+        forget_file(&file);
     }
 
     #[test]
