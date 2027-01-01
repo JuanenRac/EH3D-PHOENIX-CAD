@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The window of the title and description keeps what was typed in a language while another one is looked at
+
 - The suite commands use the settings file: `panels` takes the size and gap of the sheet, the import of an original takes the reading limits, and cutting the openings says when the board has changed since it was taken
 
 - A sketch whose constraints can only be met by leaving a line, an arc or an ellipse with no length is reported as not solved
