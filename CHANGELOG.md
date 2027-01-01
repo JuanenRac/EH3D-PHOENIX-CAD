@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The exit code 2 (wrong use) is no longer chosen by words in the name of a file or in a failure of the work that has an error code, and a word that is not an element of a sketch is a wrong use.
+
 - The search for the solution of a sketch stops after 15 seconds (`time_limit_ms`, 0 for no limit) and says that it did not converge, so the window does not stay stopped.
 
 - Two programs that save the same file at once no longer share a temporary file.

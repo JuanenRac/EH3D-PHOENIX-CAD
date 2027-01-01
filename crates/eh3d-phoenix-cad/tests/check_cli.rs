@@ -454,3 +454,9 @@ fn a_wrong_use_ends_with_2_and_a_command_that_cannot_run_with_1() {
         assert_eq!(code, 2, "{args:?}: {err}");
     }
 }
+
+#[test]
+fn the_exit_code_is_not_chosen_by_the_name_of_a_file() {
+    let (code, _, err) = run(&["history-check", "no unknown project that needs.phoenixproj"]);
+    assert_eq!(code, 1, "{err}");
+}
