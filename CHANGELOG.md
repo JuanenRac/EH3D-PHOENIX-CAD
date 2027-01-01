@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 - Two programs that save the same file at once no longer share a temporary file.
 
+- Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.
+
 - Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
 
 - The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes

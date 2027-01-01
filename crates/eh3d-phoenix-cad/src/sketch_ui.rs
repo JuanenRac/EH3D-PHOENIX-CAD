@@ -1430,6 +1430,24 @@ impl SketchEditor {
                         take(c, mm_of(radius));
                     }
                 }
+                Element::Arc { center, start, end } => {
+                    if let (Some(c), Some(s), Some(e)) = (
+                        self.position(center),
+                        self.position(start),
+                        self.position(end),
+                    ) {
+                        for p in arc_points(c, s, e, self.ui.arc_segments) {
+                            take(p, 0.0);
+                        }
+                    }
+                }
+                Element::Ellipse { .. } | Element::Spline { .. } => {
+                    if let Some((points, _)) = self.curve_points(entry.id) {
+                        for p in points {
+                            take(p, 0.0);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -5116,6 +5134,19 @@ mod tests {
         assert_eq!(e.view.center, (20.0, 12.5));
         // 800 by 600 with 40 px of margin: 720 / 40 = 18 and 520 / 25 = 20.8
         assert!((e.view.scale - 18.0).abs() < 1e-9, "{}", e.view.scale);
+    }
+
+    #[test]
+    fn fitting_the_view_takes_in_the_whole_of_a_curve_and_not_only_its_points() {
+        let mut e = editor();
+        e.set_tool(Tool::Ellipse);
+        for (x, y) in [(0.0, 0.0), (20.0, 0.0), (0.0, 10.0)] {
+            click(&mut e, x, y);
+        }
+        e.fit();
+        // the ellipse goes from -20 to 20; its two points are at 0 and 20
+        assert!(e.view.center.0.abs() < 0.5, "{:?}", e.view.center);
+        assert!(e.view.center.1.abs() < 0.5, "{:?}", e.view.center);
     }
 
     #[test]
