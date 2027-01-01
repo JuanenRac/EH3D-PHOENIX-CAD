@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The picture of the viewer of files stays within `model_view.max_buffer_mb` (192 MB): on a large screen it is looked at with fewer points, or drawn smaller, instead of taking hundreds of megabytes.
+
 - The language chosen in the window is kept in the settings folder of the user and the window opens in it the next time; `--lang` still wins.
 
 - **The drawing sheet is drawn in the first angle by default (changes behaviour)**, as the sheet of views of `export` already was, and its isometric view takes the corner that the top and the side leave; `sheet.projection = third` gives the old layout. A sheet that is already saved keeps its own projection.
