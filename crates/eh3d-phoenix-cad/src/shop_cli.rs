@@ -192,6 +192,12 @@ fn split(args: &[String]) -> Result<(String, bool), String> {
     let targets: Vec<PathBuf> = (1..=pieces.len())
         .map(|k| output.with_file_name(format!("{stem}-{k}.{extension}")))
         .collect();
+    if let Some(there) = targets.iter().find(|t| t.is_dir()) {
+        return Err(format!(
+            "{}: a folder has that name (nothing was written)",
+            there.display()
+        ));
+    }
     if !a.has("--overwrite") {
         if let Some(there) = targets.iter().find(|t| t.exists()) {
             return Err(format!(
@@ -200,16 +206,37 @@ fn split(args: &[String]) -> Result<(String, bool), String> {
             ));
         }
     }
-    for ((name, mesh), target) in pieces.into_iter().zip(&targets) {
+    // every piece is written beside its place first, and moved there when all of them are
+    let schema = schema_of(&a)?;
+    let partial: Vec<PathBuf> = (1..=pieces.len())
+        .map(|k| {
+            output.with_file_name(format!(
+                "{stem}-{k}.partial-{}.{extension}",
+                std::process::id()
+            ))
+        })
+        .collect();
+    let discard = |files: &[PathBuf]| {
+        for file in files {
+            // one that was not written or was already moved is not there
+            let _ = std::fs::remove_file(file);
+        }
+    };
+    let mut written = Vec::new();
+    for (((name, mesh), target), beside) in pieces.into_iter().zip(&targets).zip(&partial) {
         let triangles = mesh.triangles.len().to_string();
         let volume = d(mesh.volume_nm3() / 1.0e18, 3);
-        write_out(
-            target,
-            &[Body::new(name.clone(), mesh)],
-            &a,
-            &ui,
-            schema_of(&a)?,
-        )?;
+        if let Err(e) = write_out(beside, &[Body::new(name.clone(), mesh)], &a, &ui, schema) {
+            discard(&partial);
+            return Err(e);
+        }
+        written.push((name, triangles, volume, target));
+    }
+    for ((name, triangles, volume, target), beside) in written.into_iter().zip(&partial) {
+        if let Err(e) = std::fs::rename(beside, target) {
+            discard(&partial);
+            return Err(format!("{}: {e}", target.display()));
+        }
         text.push_str(&line(
             &a,
             Msg::ShopPiece,
@@ -217,6 +244,15 @@ fn split(args: &[String]) -> Result<(String, bool), String> {
         ));
     }
     text.push_str(&line(&a, Msg::ShopPieces, &[&targets.len().to_string()]));
+    // pieces of an earlier run beyond the last one stay: they are told apart from the new ones
+    let earlier: Vec<String> = (targets.len() + 1..=1000)
+        .map(|k| output.with_file_name(format!("{stem}-{k}.{extension}")))
+        .take_while(|p| p.is_file())
+        .map(|p| p.display().to_string())
+        .collect();
+    if !earlier.is_empty() {
+        text.push_str(&line(&a, Msg::ShopPiecesLeft, &[&earlier.join(", ")]));
+    }
     Ok((text, true))
 }
 
@@ -927,5 +963,30 @@ mod tests {
         assert!(text.contains("5.000"), "{text}");
         assert!(run("tap-drill", &args(&["6"])).is_err());
         assert!(run("flat-length", &args(&["50", "90"])).is_err());
+    }
+
+    #[test]
+    fn a_split_writes_all_its_pieces_or_none_and_names_the_ones_of_an_earlier_run() {
+        let dir = folder();
+        let both = stl(
+            &dir,
+            "both.stl",
+            &[cube(), block([20.0, 0.0, 0.0], [25.0, 5.0, 5.0])],
+        );
+        let out = dir.join("part.stl");
+        fs::create_dir(dir.join("part-2.stl")).unwrap();
+        let words = args(&[&s(&both), &s(&out), "--overwrite"]);
+        assert!(run("mesh-split", &words).is_err());
+        assert!(!dir.join("part-1.stl").exists());
+        fs::remove_dir(dir.join("part-2.stl")).unwrap();
+        fs::write(dir.join("part-3.stl"), b"of an earlier run").unwrap();
+        let (text, ok) = run("mesh-split", &words).unwrap();
+        assert!(ok && text.contains("part-3.stl"), "{text}");
+        assert!(dir.join("part-2.stl").is_file());
+        assert!(!fs::read_dir(&*dir).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("partial")));
     }
 }

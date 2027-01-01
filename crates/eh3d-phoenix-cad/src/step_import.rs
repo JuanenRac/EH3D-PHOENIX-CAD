@@ -53,6 +53,10 @@
 //! triangles are limited by the settings (`mesh.step_max_kib`, `mesh.step_max_entities`,
 //! `mesh.step_max_faces` and `mesh.max_triangles`), and a file that goes over a limit is refused
 //! before the rest of it is looked at.
+//!
+//! What is beside the solids and is not read (surface models, tessellated or constructive solids,
+//! further `DATA` sections) and the places of an assembly that are not used are counted in
+//! [`StepNotes`], for the report of the reading to say.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -71,6 +75,8 @@ mod names;
 mod place;
 mod spline;
 mod style;
+#[cfg(test)]
+mod unread_tests;
 
 pub use names::{FaceColour, StepNames};
 pub use place::Affine;
@@ -1094,7 +1100,7 @@ fn add_face(
         Some(n) => {
             let n = if sense { n } else { [-n[0], -n[1], -n[2]] };
             // the plane and the corners must agree on the direction of the face
-            if n[0] * unit[0] + n[1] * unit[1] + n[2] * unit[2] == 0.0 {
+            if (n[0] * unit[0] + n[1] * unit[1] + n[2] * unit[2]).abs() < 0.99 {
                 return Err(format!(
                     "#{id}: the plane of the face is not the plane of its corners"
                 ));
@@ -1794,6 +1800,66 @@ pub struct StepNotes {
     /// on and at least one solid placed), by motions that have only been checked against files
     /// written for the tests.
     pub placed: bool,
+    /// The places of parts that occurrences give and that were not used because
+    /// `StepLimits::place` is off.
+    pub unplaced_places: usize,
+    /// How many copies of parts are therefore missing: the places beyond the first of each part.
+    pub unplaced_repetitions: usize,
+    /// The entities of each kind of [`OTHER_SOLIDS`] that are in the file and are not read.
+    pub unread: [usize; 7],
+    /// The `DATA` sections after the first one, which are not read.
+    pub more_sections: usize,
+}
+
+impl StepNotes {
+    /// The kinds of what was left out of the file, each with its number (`KIND x2`), or nothing.
+    pub fn left_out(&self) -> Option<String> {
+        let mut out: Vec<String> = OTHER_SOLIDS
+            .iter()
+            .zip(self.unread)
+            .filter(|(_, n)| *n > 0)
+            .map(|(name, n)| format!("{name} x{n}"))
+            .collect();
+        if self.more_sections > 0 {
+            out.push(format!("DATA x{}", self.more_sections));
+        }
+        (!out.is_empty()).then(|| out.join(", "))
+    }
+}
+
+/// The `DATA` sections of a file after the first: the statements `DATA` or `DATA(...)` outside
+/// texts and comments.
+fn later_data_sections(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let (mut start, mut in_text, mut in_comment, mut found) = (0usize, false, false, 0usize);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_comment {
+            if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                in_comment = false;
+                i += 1;
+            }
+        } else if in_text {
+            if b == b'\'' {
+                in_text = false;
+            }
+        } else if b == b'\'' {
+            in_text = true;
+        } else if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            in_comment = true;
+            i += 1;
+        } else if b == b';' {
+            let statement = without_comments(&text[start..i]);
+            let statement = statement.trim();
+            if statement == "DATA" || statement.starts_with("DATA(") {
+                found += 1;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    found.saturating_sub(1)
 }
 
 /// The solids of `read_step` and the notes of the reading.
@@ -1882,20 +1948,26 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
     let (mut faces_seen, mut triangles_left) = (0usize, limits.max_triangles);
     let step_names = names::solid_names(&reader, &solids);
     let painted = style::face_colours(&map);
-    let mapped = limits.place.then(|| mapped::Mapped::new(&reader));
+    let mapped = mapped::Mapped::new(&reader);
+    let (mut unplaced_places, mut unplaced_repetitions) = (0usize, 0usize);
     for (id, mut step_names) in solids.iter().copied().zip(step_names) {
         let e = &map[&id];
         *reader.round.borrow_mut() = None;
         // the places of mapped items, for a solid that no occurrence places
-        if let Some(mapped) = mapped
-            .as_ref()
-            .filter(|_| step_names.occurrences.is_empty())
-        {
+        if limits.place && step_names.occurrences.is_empty() {
             for place in mapped.places(id) {
                 step_names.occurrences.push(place.path);
                 step_names.placements.push(place.motion);
                 step_names.placement_colours.push(place.colour);
             }
+        }
+        if !limits.place {
+            let places = match step_names.occurrences.len() {
+                0 => mapped.places(id).len(),
+                n => n,
+            };
+            unplaced_places += places;
+            unplaced_repetitions += places.saturating_sub(1);
         }
         if step_names.occurrences.len() > names::MAX_PATHS {
             if limits.place {
@@ -1965,9 +2037,19 @@ fn read_all(text: &str, limits: &StepLimits) -> Result<(Vec<Solid>, StepNotes), 
             exact,
         ));
     }
+    let mut unread = [0usize; 7];
+    for e in map.values() {
+        if let Some(k) = OTHER_SOLIDS.iter().position(|n| *n == e.name) {
+            unread[k] += 1;
+        }
+    }
     let mut notes = StepNotes {
         swept: reader.swept.get(),
         placed: false,
+        unplaced_places,
+        unplaced_repetitions,
+        unread,
+        more_sections: later_data_sections(text),
     };
     if limits.place {
         let (placed, any) = place::place_solids(bodies, limits.max_triangles)?;
@@ -2506,6 +2588,16 @@ mod tests {
         }
         let refs: Vec<&str> = data.iter().map(String::as_str).collect();
         file(MM, &refs)
+    }
+
+    #[test]
+    fn a_plane_that_stands_nearly_square_to_its_face_is_refused() {
+        let text = sphere_file("dome").replace(
+            "#13=PLANE('',#6);",
+            "#13=PLANE('',#51);\n#50=DIRECTION('',(1.,0.,0.002));\n#51=AXIS2_PLACEMENT_3D('',#2,#50,#52);\n#52=DIRECTION('',(0.,1.,0.));",
+        );
+        let e = read_step(&text, &limits()).unwrap_err();
+        assert!(e.contains("not the plane of its corners"), "{e}");
     }
 
     #[test]

@@ -152,7 +152,11 @@ fn sections(text: &str) -> Result<Vec<Section>, CadError> {
         let Some(first) = record.first() else {
             continue;
         };
-        if let Some(keyword) = first.strip_prefix('.') {
+        // a number such as `.5` starts with a point too
+        let keyword = first
+            .strip_prefix('.')
+            .filter(|k| k.starts_with(|c: char| c.is_ascii_alphabetic()));
+        if let Some(keyword) = keyword {
             let keyword = keyword.to_ascii_uppercase();
             match open.take() {
                 None => {
@@ -989,5 +993,12 @@ mod tests {
             let _ = read(&damaged, Some(LIBRARY), Holes::All, 5_000, &limits());
             let _ = read(&good, Some(&damaged), Holes::All, 5_000, &limits());
         }
+    }
+
+    #[test]
+    fn a_record_that_starts_with_a_decimal_point_is_not_a_section() {
+        let holes = ".DRILLED_HOLES\n.5e3 500 500 NPTH BOARD MTG ECAD\n.END_DRILLED_HOLES\n";
+        let text = format!("{HEAD}{SQUARE}{holes}");
+        assert!(read(&text, None, Holes::Mounting, 5_000, &limits()).is_ok());
     }
 }

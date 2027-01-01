@@ -213,6 +213,21 @@ impl Plan {
     }
 }
 
+/// A text as one field of comma separated values: quoted when it has a comma, a quote or a
+/// line break, and kept from being read as a formula by a spreadsheet.
+pub(crate) fn csv_field(t: &str) -> String {
+    let t = if t.starts_with(['=', '+', '-', '@', '\t']) {
+        format!("'{t}")
+    } else {
+        t.to_string()
+    };
+    if t.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", t.replace('"', "\"\""))
+    } else {
+        t
+    }
+}
+
 /// The bill as comma separated values, safe to open in a spreadsheet: a text that starts with
 /// `=`, `+`, `-`, `@` or a tab gets a quote in front, and a field with a comma or a quote is
 /// quoted.
@@ -223,22 +238,10 @@ pub fn to_csv(lines: &[BomLine]) -> String {
 /// The bill as comma separated values with a column for each key of `columns` after the material
 /// (the values are those of [`BomLine::attrs`], so the keys are those of `sheet.bom.attr_columns`).
 pub fn to_csv_cols(lines: &[BomLine], columns: &[String]) -> String {
-    fn field(t: &str) -> String {
-        let t = if t.starts_with(['=', '+', '-', '@', '\t']) {
-            format!("'{t}")
-        } else {
-            t.to_string()
-        };
-        if t.contains([',', '"', '\n']) {
-            format!("\"{}\"", t.replace('"', "\"\""))
-        } else {
-            t
-        }
-    }
     let mut out = String::from("item,quantity,description,material");
     for k in columns {
         out.push(',');
-        out.push_str(&field(k));
+        out.push_str(&csv_field(k));
     }
     out.push('\n');
     for l in lines {
@@ -246,12 +249,12 @@ pub fn to_csv_cols(lines: &[BomLine], columns: &[String]) -> String {
             "{},{},{},{}",
             l.number,
             l.quantity,
-            field(&l.description),
-            field(&l.material)
+            csv_field(&l.description),
+            csv_field(&l.material)
         ));
         for k in 0..columns.len() {
             out.push(',');
-            out.push_str(&field(l.attrs.get(k).map_or("", String::as_str)));
+            out.push_str(&csv_field(l.attrs.get(k).map_or("", String::as_str)));
         }
         out.push('\n');
     }

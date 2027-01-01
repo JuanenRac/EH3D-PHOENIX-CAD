@@ -499,3 +499,44 @@ fn damaged_settings_never_panic_and_what_is_read_is_in_range_with_a_fixed_seed()
         "{read} read, {refused} refused"
     );
 }
+
+/// A chain of points one apart, the first fixed, and one dimension too many that says the last
+/// is where the chain already puts it.
+struct Chain {
+    points: usize,
+    owners: Vec<Option<usize>>,
+}
+
+impl Problem for Chain {
+    fn unknowns(&self) -> usize {
+        self.points
+    }
+
+    fn residuals(&self, x: &[f64]) -> Vec<f64> {
+        let mut out = vec![x[0]];
+        out.extend(x.windows(2).map(|w| w[1] - w[0] - 1.0));
+        out.push(x[self.points - 1] - (self.points - 1) as f64);
+        out
+    }
+
+    fn owners(&self) -> &[Option<usize>] {
+        &self.owners
+    }
+}
+
+#[test]
+fn what_one_dimension_too_many_clashes_with_is_told_without_stalling() {
+    let points = 300;
+    let chain = Chain {
+        points,
+        owners: (0..=points).map(Some).collect(),
+    };
+    let exact: Vec<f64> = (0..points).map(|i| i as f64).collect();
+    let started = std::time::Instant::now();
+    let found = solve(&chain, &exact, &s()).unwrap();
+    let Verdict::OverConstrained { redundant, .. } = found.verdict else {
+        panic!("{:?}", found.verdict);
+    };
+    assert_eq!(redundant, (0..=points).collect::<Vec<_>>());
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}

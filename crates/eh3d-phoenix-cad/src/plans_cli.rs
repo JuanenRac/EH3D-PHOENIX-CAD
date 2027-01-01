@@ -386,11 +386,11 @@ fn export(args: &[String]) -> Result<(String, bool), String> {
         (only.is_empty() || only.iter().any(|l| l == name)) && !hide.iter().any(|l| l == name)
     });
     let mut out = String::new();
+    for i in &eval.issues {
+        out.push_str(&issue_text(i, a.lang));
+        out.push('\n');
+    }
     if !eval.is_clean() && !a.has("--force") {
-        for i in &eval.issues {
-            out.push_str(&issue_text(i, a.lang));
-            out.push('\n');
-        }
         out.push_str(&fill(
             Msg::PlProblems.tr(a.lang),
             &[&eval.issues.len().to_string()],
@@ -661,8 +661,10 @@ mod tests {
             "{out}"
         );
         assert!(!Path::new(&target).exists());
-        let (_, ok) = run("drawing-export", &s(&[&path, &target, "--force"])).unwrap();
+        let (out, ok) = run("drawing-export", &s(&[&path, &target, "--force"])).unwrap();
         assert!(ok && Path::new(&target).exists());
+        // forced, what is wrong with the sheet is told all the same
+        assert!(out.contains("PHOENIX-CAD-055"), "{out}");
     }
 
     #[test]

@@ -209,9 +209,17 @@ impl<'a, 'm> Index<'a, 'm> {
             definitions: BTreeMap::new(),
             placed: BTreeMap::new(),
         };
+        // pairs of representations that a plain relationship ties together
+        let mut related: Vec<(usize, usize)> = Vec::new();
         for (id, e) in map {
             let name = e.name.as_str();
-            if name.ends_with("SHAPE_REPRESENTATION")
+            if name == "SHAPE_REPRESENTATION_RELATIONSHIP" {
+                if let (Some(first), Some(second)) =
+                    (reference(e.args.get(2)), reference(e.args.get(3)))
+                {
+                    related.push((first, second));
+                }
+            } else if name.ends_with("SHAPE_REPRESENTATION")
                 && name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
             {
                 if let Some(Arg::List(items)) = e.args.get(1) {
@@ -246,6 +254,17 @@ impl<'a, 'm> Index<'a, 'm> {
             ) {
                 if let Some(child) = reference(e.args.get(4)) {
                     index.placed.entry(child).or_default().push(*id);
+                }
+            }
+        }
+        // a representation that no product names takes the product of the one it is tied to
+        let named = index.shapes.clone();
+        for (first, second) in related {
+            for (from, to) in [(first, second), (second, first)] {
+                if let Some(shapes) = named.get(&from) {
+                    if !named.contains_key(&to) {
+                        index.shapes.entry(to).or_default().extend(shapes);
+                    }
                 }
             }
         }
@@ -386,9 +405,7 @@ impl<'a, 'm> Index<'a, 'm> {
                 .map(|(name, _)| name.as_str())
                 .filter(|s| !s.is_empty()),
         );
-        if parts.is_empty() {
-            return;
-        }
+        // a path without a single name is counted all the same, or nothing stops the walk
         let motion = if complete {
             trail
                 .iter()
@@ -483,6 +500,7 @@ pub(super) fn solid_names(reader: &Reader<'_>, solids: &[usize]) -> Vec<StepName
             names.product_id = product_id;
             let mut found: Vec<Step> = Vec::new();
             index.paths(d, &mut Vec::new(), &mut vec![d], &mut found);
+            found.retain(|(path, _)| !path.is_empty());
             (names.occurrences, names.placements) = found.into_iter().unzip();
         }
         names.label = shown(&names);
@@ -849,5 +867,37 @@ pub(super) mod tests {
             let _ = read_step(&text[..end], &limits());
         }
         assert!(read_step_names("ISO-10303-21;\nDATA;\n#1=PRODUCT('a'", &limits()).is_err());
+    }
+
+    #[test]
+    fn an_assembly_without_names_is_not_walked_for_ever() {
+        // thirty levels, each placed twice in the one above, and not one name: 2^30 paths
+        let mut levels = Vec::new();
+        let mut child = 1302;
+        for k in 0..30 {
+            let base = 5000 + 10 * k;
+            levels.push(format!("#{base}=PRODUCT('','','',());"));
+            levels.push(format!(
+                "#{}=PRODUCT_DEFINITION_FORMATION('','',#{base});",
+                base + 1
+            ));
+            levels.push(format!(
+                "#{}=PRODUCT_DEFINITION('design','',#{},$);",
+                base + 2,
+                base + 1
+            ));
+            for n in 3..5 {
+                levels.push(format!(
+                    "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{child},$);",
+                    base + n,
+                    base + 2
+                ));
+            }
+            child = base + 2;
+        }
+        let text = file(&[tetra(1000, "plate"), product(1300, "", "", 1100), levels]);
+        let names = read_step_names(&text, &limits()).unwrap();
+        assert!(names[0].occurrences.is_empty());
+        assert_eq!(names[0].label, "plate");
     }
 }

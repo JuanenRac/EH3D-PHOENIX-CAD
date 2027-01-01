@@ -62,9 +62,15 @@ pub fn warning_text(w: &ReadWarning, lang: crate::lang::Lang) -> String {
         ),
         ReadWarning::NonFinite(n) => fill(Msg::ReadWarnNonFinite.tr(lang), &[&n.to_string()]),
         ReadWarning::BinaryWithSolidHeader => Msg::ReadWarnBinarySolid.tr(lang).to_owned(),
+        ReadWarning::MissingEndSolid => Msg::ReadWarnNoEndSolid.tr(lang).to_owned(),
+        ReadWarning::UnitAssumed => Msg::ReadWarnUnitAssumed.tr(lang).to_owned(),
         ReadWarning::Ignored(what) => fill(Msg::ReadWarnIgnored.tr(lang), &[what]),
         ReadWarning::UnverifiedSweptSurface => Msg::ReadWarnUnverifiedSwept.tr(lang).to_owned(),
         ReadWarning::UnverifiedPlacement => Msg::ReadWarnUnverifiedPlacement.tr(lang).to_owned(),
+        ReadWarning::AssemblyNotPlaced(places, repetitions) => fill(
+            Msg::ReadWarnNotPlaced.tr(lang),
+            &[&places.to_string(), &repetitions.to_string()],
+        ),
     }
 }
 
@@ -83,8 +89,11 @@ pub(crate) fn read_input(
     String,
 > {
     let (settings, ui) = load_settings(config)?;
-    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let limits = ReadLimits::from_settings(&settings.mesh);
+    // the size is looked at before the file is taken into memory
+    let most = limits.max_bytes.max(limits.step.max_bytes) as u64;
+    let bytes = crate::store::load_limited(file, most)
+        .map_err(|e| format!("{}: {}", file.display(), error_text(&e, lang)))?;
     let read = interchange::read_file_checked(&file.to_string_lossy(), &bytes, &limits)
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut text = String::new();
@@ -1174,5 +1183,21 @@ mod tests {
         )
         .is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_refused_before_it_is_read() {
+        let dir = crate::testfolder::TestFolder::new("toolarge");
+        let file = dir.join("big.stl");
+        std::fs::write(&file, vec![b' '; 4096]).unwrap();
+        let config = dir.join("small.cfg");
+        std::fs::write(&config, "[mesh]\nread_max_kib = 1\nstep_max_kib = 1\n").unwrap();
+        let e = read_input(
+            &file,
+            Some(&config.display().to_string()),
+            crate::lang::Lang::En,
+        )
+        .unwrap_err();
+        assert!(e.contains("more than the 1024 allowed"), "{e}");
     }
 }

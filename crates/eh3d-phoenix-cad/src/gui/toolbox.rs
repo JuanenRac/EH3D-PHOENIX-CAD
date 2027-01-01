@@ -189,7 +189,7 @@ const SAVED: Words = [
 ];
 
 /// The commands that write the suite file: they ask first.
-const WRITES_SUITE: [&str; 7] = [
+const WRITES_SUITE: [&str; 11] = [
     "eh3d-save",
     "eh3d-new",
     "eh3d-board",
@@ -197,6 +197,10 @@ const WRITES_SUITE: [&str; 7] = [
     "eh3d-publish",
     "eh3d-import",
     "eh3d-meta",
+    "eh3d-feature",
+    "eh3d-encrypt",
+    "eh3d-decrypt",
+    "eh3d-sign",
 ];
 /// The commands that change the project: not while it is open read-only.
 const WRITES_PROJECT: [&str; 11] = [
@@ -527,6 +531,16 @@ impl App {
                         Kind::Text | Kind::Several => {
                             ui.add(egui::TextEdit::singleline(value).desired_width(box_width));
                         }
+                        Kind::Files => {
+                            ui.add(
+                                egui::TextEdit::multiline(value)
+                                    .desired_rows(3)
+                                    .desired_width(box_width),
+                            );
+                            if ui.button(say(&BROWSE, lang)).clicked() {
+                                browse = Some(i);
+                            }
+                        }
                         Kind::Quantity(unit) => {
                             controls::unit_field(ui, value, unit, 0.5, 140.0);
                         }
@@ -623,7 +637,16 @@ impl App {
         }
         if let Some((i, path)) = picked {
             if let Some(value) = form.values.get_mut(i) {
-                *value = path.display().to_string();
+                let chosen = path.display().to_string();
+                if command.args.get(i).is_some_and(|a| a.kind == Kind::Files) {
+                    // a file that is picked is added to the list, on a line of its own
+                    if !value.is_empty() && !value.ends_with('\n') {
+                        value.push('\n');
+                    }
+                    value.push_str(&chosen);
+                } else {
+                    *value = chosen;
+                }
             }
             form.browse = None;
         }
@@ -871,5 +894,19 @@ mod password_tests {
         }
         let decrypt = toolbox::command("eh3d-decrypt").unwrap();
         assert!(password_repeated(decrypt, &toolbox::blank(decrypt), ""));
+    }
+
+    #[test]
+    fn every_command_that_rewrites_the_file_of_the_suite_asks_first() {
+        for id in [
+            "eh3d-feature",
+            "eh3d-encrypt",
+            "eh3d-decrypt",
+            "eh3d-sign",
+            "eh3d-save",
+        ] {
+            assert!(toolbox::command(id).is_some(), "{id}");
+            assert!(WRITES_SUITE.contains(&id), "{id}");
+        }
     }
 }

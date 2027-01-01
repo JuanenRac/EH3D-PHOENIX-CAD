@@ -24,6 +24,7 @@ use super::out;
 use super::scene::{evaluate, Evaluation};
 use super::settings::SheetSettings;
 use crate::config::Settings;
+use crate::eh3dfile;
 use crate::enclosure::Id;
 use crate::export::write_bytes;
 use crate::featuredag::{FeatureDag, HistorySettings, Kind};
@@ -266,6 +267,26 @@ pub enum DragTarget {
     /// The text of a note.
     Note(Id),
 }
+
+/// A thing of the sheet that the panel can take away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetItem {
+    /// A view (refused while something else on the sheet needs it).
+    View(Id),
+    /// A dimension (refused while a tolerance table adds it up).
+    Dim(Id),
+    /// A balloon.
+    Balloon(Id),
+    /// A note.
+    Note(Id),
+    /// A tolerance table.
+    Stack(Id),
+    /// A line of the table of revisions, by its number.
+    Revision(u32),
+}
+
+/// The most states of the sheet that can be undone.
+const MAX_UNDO: usize = 100;
 
 /// A length typed in millimetres: a bare number is millimetres, a number with a unit is read with it.
 pub fn parse_mm(text: &str) -> Result<i64, CadError> {
@@ -578,6 +599,10 @@ pub struct PlanState {
     pub note: Option<Line>,
     /// What is being dragged.
     pub drag: Option<DragTarget>,
+    /// The sheet as it was before each change, the latest last.
+    undo: Vec<Plan>,
+    /// The sheet as it was when the drag began.
+    dragged_from: Option<Plan>,
     dag: Option<FeatureDag>,
     sketches: Vec<Sketch>,
     /// What the last save wrote into the file and the window has not taken yet.
@@ -611,6 +636,8 @@ impl PlanState {
             dirty: false,
             note: None,
             drag: None,
+            undo: Vec::new(),
+            dragged_from: None,
             dag: None,
             sketches: Vec::new(),
             written: None,
@@ -630,7 +657,7 @@ impl PlanState {
 
     /// Reads the project file named: its history (built again), its sketches and its sheet.
     pub fn load(&mut self, path: &Path, lang: Lang) -> Result<(), CadError> {
-        let bytes = store::load_limited(path, MAX_PROJECT_BYTES as u64)?;
+        let bytes = eh3dfile::load_project_bytes(path, MAX_PROJECT_BYTES as u64)?;
         self.load_bytes(&bytes, Some(path.to_path_buf()), lang)
     }
 
@@ -654,6 +681,7 @@ impl PlanState {
         let doc = Document::from_bytes(bytes, MAX_PROJECT_BYTES)?;
         self.read_model(&doc)?;
         self.plan = doc.plan(&self.sheet)?;
+        self.undo.clear();
         self.path = path;
         self.dirty = false;
         self.note = None;
@@ -666,7 +694,7 @@ impl PlanState {
         let Some(path) = self.path.clone() else {
             return Ok(());
         };
-        let bytes = store::load_limited(&path, MAX_PROJECT_BYTES as u64)?;
+        let bytes = eh3dfile::load_project_bytes(&path, MAX_PROJECT_BYTES as u64)?;
         let doc = Document::from_bytes(&bytes, MAX_PROJECT_BYTES)?;
         self.read_model(&doc)?;
         self.evaluate(lang)
@@ -778,6 +806,7 @@ impl PlanState {
     /// Starts to drag what is under the point, when there is something.
     pub fn begin_drag(&mut self, pointer: (i64, i64)) -> bool {
         self.drag = self.pick(pointer);
+        self.dragged_from = self.drag.and_then(|_| self.plan.clone());
         self.drag.is_some()
     }
 
@@ -845,6 +874,103 @@ impl PlanState {
     /// Ends the dragging.
     pub fn end_drag(&mut self) {
         self.drag = None;
+        let before = self.dragged_from.take();
+        self.remember(before);
+    }
+
+    /// Keeps the sheet as it was before a change, to undo it; nothing when the sheet is the same.
+    pub fn remember(&mut self, before: Option<Plan>) {
+        let Some(before) = before else {
+            return;
+        };
+        // a drag under way is one change, kept when it ends
+        if self.drag.is_some()
+            || self.plan.as_ref() == Some(&before)
+            || self.undo.last() == Some(&before)
+        {
+            return;
+        }
+        self.undo.push(before);
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Whether there is a change to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Puts the sheet back as it was before the last change.
+    pub fn undo(&mut self, lang: Lang) -> Result<(), CadError> {
+        let Some(plan) = self.undo.pop() else {
+            return Ok(());
+        };
+        self.plan = Some(plan);
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// Takes a thing of the sheet away.
+    pub fn remove(&mut self, item: SheetItem, lang: Lang) -> Result<(), CadError> {
+        let before = self.plan.clone();
+        let Some(plan) = self.plan.as_mut() else {
+            return Ok(());
+        };
+        match item {
+            SheetItem::View(id) => plan.remove_view(id, &self.sheet)?,
+            SheetItem::Dim(id) => {
+                if plan
+                    .stacks
+                    .iter()
+                    .any(|t| t.links.iter().any(|l| l.dim == id))
+                {
+                    return Err(CadError::InUse(id.to_string()));
+                }
+                plan.remove_dim(id, &self.sheet)?;
+            }
+            SheetItem::Balloon(id) => plan.remove_balloon(id, &self.sheet)?,
+            SheetItem::Note(id) => plan.remove_note(id, &self.sheet)?,
+            SheetItem::Stack(id) => plan.remove_stack(id)?,
+            SheetItem::Revision(number) => plan.remove_revision(number, &self.sheet)?,
+        }
+        self.remember(before);
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// The things of the sheet that can be taken away, each with what names it.
+    pub fn removable(&self, lang: Lang) -> Vec<(SheetItem, String)> {
+        let Some(plan) = &self.plan else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for v in &plan.views {
+            let name = format!("{}: {}", Msg::PlViewOne.tr(lang), v.name);
+            out.push((SheetItem::View(v.id), name));
+        }
+        for d in &plan.dims {
+            let name = format!("{}: {}", Msg::PlDims.tr(lang), d.name);
+            out.push((SheetItem::Dim(d.id), name));
+        }
+        for b in &plan.balloons {
+            let name = format!("{}: {}", Msg::PlBalloons.tr(lang), b.name);
+            out.push((SheetItem::Balloon(b.id), name));
+        }
+        for n in &plan.notes {
+            let name = format!("{}: {}", Msg::PlNotes.tr(lang), n.text);
+            out.push((SheetItem::Note(n.id), name));
+        }
+        for t in &plan.stacks {
+            let name = format!("{}: {}", Msg::PlStacks.tr(lang), t.name);
+            out.push((SheetItem::Stack(t.id), name));
+        }
+        for r in &plan.revisions {
+            let label = super::model::revision_label(r.number, self.sheet.revisions.numbering);
+            let name = format!("{} {label}: {}", Msg::TbRevision.tr(lang), r.description);
+            out.push((SheetItem::Revision(r.number), name));
+        }
+        out
     }
 
     fn new_id(&mut self) -> Result<Id, CadError> {
@@ -1290,7 +1416,7 @@ impl PlanState {
                 "there is no project file or no sheet".to_string(),
             ));
         };
-        let bytes = store::load_limited(&path, MAX_PROJECT_BYTES as u64)?;
+        let bytes = eh3dfile::load_project_bytes(&path, MAX_PROJECT_BYTES as u64)?;
         let mut doc = Document::from_bytes(&bytes, MAX_PROJECT_BYTES)?;
         let mut plan = plan;
         if let Some(d) = &self.dag {
@@ -1307,7 +1433,17 @@ impl PlanState {
         if let (true, Some(d)) = (moved > 0, &dag) {
             doc.set_history(d)?;
         }
-        store::save_atomic(&path, &doc.to_bytes(), 1)?;
+        if eh3dfile::is_eh3d(&path) {
+            // only the branch `cad` is written, and the file as it was is kept
+            let how = eh3dfile::SaveSettings {
+                keep_backup: true,
+                ..eh3dfile::SaveSettings::default()
+            };
+            eh3dfile::save_cad_project(&path, &doc.to_bytes(), &how)?;
+        } else {
+            store::save_atomic(&path, &doc.to_bytes(), 1)?;
+        }
+        self.undo.clear();
         self.written = Some((plan.clone(), dag.clone().filter(|_| moved > 0)));
         self.plan = Some(plan);
         if moved > 0 {

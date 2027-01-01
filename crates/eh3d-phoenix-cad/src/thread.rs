@@ -152,8 +152,14 @@ pub fn rod(spec: &Spec) -> Result<Rod, String> {
     let mut triangles = Vec::with_capacity(2 * columns * rows + 2 * columns);
     for j in 0..rows {
         for i in 0..columns {
-            triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
-            triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            // the diagonal follows the crest, which climbs the other way on a left hand
+            if spec.left {
+                triangles.push([at(i, j), at(i + 1, j), at(i, j + 1)]);
+                triangles.push([at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+            } else {
+                triangles.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                triangles.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
         }
     }
     for i in 0..columns {
@@ -349,5 +355,19 @@ mod tests {
         let v = nut.mesh.volume_nm3() / 1.0e18;
         let hole = rod_mesh.volume_nm3() / 1.0e18 * (4.0 / 6.0);
         assert!(v < 12.0 * 12.0 * 4.0 && v > 12.0 * 12.0 * 4.0 - 2.0 * hole);
+    }
+
+    #[test]
+    fn the_two_hands_of_a_thread_hold_the_same_volume() {
+        let hand = |left| {
+            let spec = Spec {
+                length_mm: 5.0,
+                left,
+                ..spec(32)
+            };
+            rod(&spec).unwrap().mesh.volume_nm3() / 1.0e18
+        };
+        let (right, left) = (hand(false), hand(true));
+        assert!((right - left).abs() < 1e-6, "{right} {left}");
     }
 }

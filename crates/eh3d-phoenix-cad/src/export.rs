@@ -143,6 +143,15 @@ impl Format {
         }
     }
 
+    /// Whether the format writes the solid, so that it can be written as the model for
+    /// fabrication; a drawing or a report keeps the sizes of the design.
+    pub fn takes_fabrication(self) -> bool {
+        matches!(
+            self,
+            Format::Stl | Format::Obj | Format::ThreeMf | Format::Glb | Format::Step
+        )
+    }
+
     /// The format of a word of the settings file.
     pub fn from_name(name: &str) -> Option<Format> {
         Format::ALL.into_iter().find(|f| f.name() == name)

@@ -49,6 +49,7 @@ use crate::mount::{Lid, Post};
 use crate::parametric::{ParamModel, Parameter};
 use crate::pattern::{Layout, PatternOp, Seed};
 use crate::plans::panel::PlanState;
+use crate::plans::settings::SheetSettings;
 use crate::profile::ProfileLimits;
 use crate::project::{Document, ProjectUnits, MAX_UNIT_DECIMALS};
 use crate::scad::mm_text;
@@ -640,6 +641,11 @@ pub struct Window {
     pub export_format: Format,
     /// Whether the box to write over an existing file is ticked.
     pub export_overwrite: bool,
+    /// Whether the solid is exported as the model for fabrication (holes widened by the printer
+    /// profile). Off unless it is asked for.
+    pub export_fabrication: bool,
+    /// The settings of the drawing sheets.
+    pub sheet_settings: SheetSettings,
     /// The library of parts that is open, when one is.
     pub library: Option<Library>,
     /// The unit and the decimals of the settings, which a project without units of its own follows.
@@ -834,6 +840,8 @@ impl Window {
             measure_tool: MeasureTool::Off,
             export_format: ui.export.format,
             export_overwrite: ui.export.overwrite,
+            export_fabrication: false,
+            sheet_settings: SheetSettings::defaults(),
             library: None,
             catalog_choice: 0,
             measurements: Vec::new(),
@@ -893,6 +901,24 @@ impl Window {
         Ok(())
     }
 
+    /// Reads the settings of the drawing sheets from a settings file.
+    pub fn use_sheet_config(&mut self, path: &Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.sheet_settings = SheetSettings::with_user_config(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    /// A panel of the drawing sheet, on no project yet, with the settings of this window.
+    pub fn plan_state(&self) -> PlanState {
+        PlanState::new(
+            self.sheet_settings.clone(),
+            self.settings.clone(),
+            self.history_settings.clone(),
+            self.sketch_settings.clone(),
+        )
+    }
+
     /// Starts a new project with the box of the settings.
     pub fn new_project(&mut self) {
         self.start_project();
@@ -934,6 +960,7 @@ impl Window {
         self.manual = self.ui.fit;
         self.status = Status::Done(Msg::NewProject, Vec::new());
         self.refresh();
+        self.clear_measurements();
     }
 
     /// The built model.
@@ -4492,7 +4519,10 @@ impl Window {
     /// the project that was open stays as it was.
     pub fn open(&mut self, path: &Path) -> bool {
         let opened = match self.read_project(path) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.clear_measurements();
+                true
+            }
             Err(status) => {
                 self.status = status;
                 false
@@ -4687,6 +4717,12 @@ impl Window {
         // the sheet is added to what the file holds now: when that was already changed outside, the next save of the project still says so
         let file = plans.path.clone();
         let was_changed = file.as_deref().is_some_and(|p| self.changed_outside(p));
+        // a project of the suite that another program saved meanwhile is not written into
+        if let Some(p) = file.as_deref().filter(|p| eh3dfile::is_eh3d(p)) {
+            if !self.is_unchanged(p) {
+                return Ok(());
+            }
+        }
         let saved = plans.save(self.lang);
         // taken whatever the answer: the file can be written and the evaluation after it fail
         if let Some((plan, history)) = plans.take_written() {
@@ -4695,7 +4731,11 @@ impl Window {
                 self.document.set_history(&history)?;
             }
             if let Some(p) = file.filter(|_| !was_changed) {
-                self.wrote_plain(&p);
+                if eh3dfile::is_eh3d(&p) {
+                    self.seen = Self::mark_of(&p);
+                } else {
+                    self.wrote_plain(&p);
+                }
             }
         }
         saved
@@ -5155,14 +5195,17 @@ impl Window {
         let stem = name
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem);
-        export::render_titled(
-            format,
-            &self.built.enclosure,
-            &text,
-            &self.settings,
-            self.lang,
-            stem,
-        )
+        let widened;
+        let solid = if self.export_fabrication && format.takes_fabrication() {
+            widened = self
+                .settings
+                .printer
+                .for_fabrication(&self.built.enclosure)?;
+            &widened
+        } else {
+            &self.built.enclosure
+        };
+        export::render_titled(format, solid, &text, &self.settings, self.lang, stem)
     }
 
     /// The text of a format for the model as it is now; a binary STL file is not text and is
@@ -10827,5 +10870,39 @@ mass: "
         assert!(matches!(v.status, Status::Error(_)));
         assert!(!v.dirty);
         assert_eq!(v.fields[0].text, "100.000 mm");
+    }
+
+    #[test]
+    fn a_new_project_and_an_opened_one_start_without_the_readings_of_the_last() {
+        let dir = crate::testfolder::TestFolder::new("readings");
+        let file = dir.join("job.phoenixproj");
+        let mut w = example();
+        assert!(w.save_to(&file), "{:?}", w.status);
+        let measure = |w: &mut Window| {
+            w.set_measure_tool(MeasureTool::Distance);
+            let usb = drawn(w, ViewKind::Plan, [30.0, 0.0, 17.0]);
+            let vent = drawn(w, ViewKind::Plan, [52.0, 64.0, 17.0]);
+            w.measure_click(ViewKind::Plan, pane(), usb);
+            w.measure_click(ViewKind::Plan, pane(), vent);
+            w.measure_click(ViewKind::Plan, pane(), usb);
+            assert_eq!((w.measurements().len(), w.picked()), (1, 1));
+        };
+        measure(&mut w);
+        w.new_project();
+        assert!(w.measurements().is_empty() && w.picked() == 0);
+        let mut w = example();
+        measure(&mut w);
+        assert!(w.open(&file), "{:?}", w.status);
+        assert!(w.measurements().is_empty() && w.picked() == 0);
+    }
+
+    #[test]
+    fn a_new_pattern_of_parts_keeps_the_decimals_of_the_angle_of_the_settings() {
+        let (mut w, _) = pattern_window();
+        w.ui.new_step.pattern_angle = crate::units::Angle::new(22_500_000_000).unwrap();
+        let mut draft = w.part_pattern_draft_new();
+        assert_eq!(draft.angle, "22.5");
+        draft.kind = "circular".into();
+        assert!(w.part_pattern_layout(&draft).is_ok());
     }
 }

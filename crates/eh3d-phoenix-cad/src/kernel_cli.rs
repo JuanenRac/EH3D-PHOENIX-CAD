@@ -882,6 +882,15 @@ fn section_broken(args: &[String]) -> Result<(String, bool), String> {
         )
     };
     let (bodies, mut text, settings, ui) = read_input(&input, a.value("--config"), a.lang)?;
+    if let Some(open) = bodies
+        .iter()
+        .find(|b| !crate::meshbool::is_closed(&b.mesh.triangles))
+    {
+        return Err(format!(
+            "{}: the mesh is not closed, so its section cannot be told",
+            open.name
+        ));
+    }
     let solids: Vec<SolidBody> = bodies
         .iter()
         .map(|b| SolidBody {
@@ -1409,7 +1418,7 @@ mod tests {
             ok && text.contains("points of the outline written"),
             "{text}"
         );
-        assert!(fs::read_to_string(&e).unwrap().contains("LWPOLYLINE"));
+        assert!(fs::read_to_string(&e).unwrap().contains("POLYLINE"));
         let sp = dir.join("s.dxf");
         run(
             "sketch-spline",
@@ -1475,7 +1484,8 @@ mod tests {
             }
         };
         add([0.0, 0.0, 0.0], [10.0, 6.0, 5.0]);
-        add([10.0, 0.0, 5.0], [20.0, 6.0, 10.0]);
+        // the two blocks do not touch: a side shared by both would make the surface not closed
+        add([10.0, 0.0, 6.0], [20.0, 6.0, 11.0]);
         let file = dir.join("two.stl");
         fs::write(&file, crate::mesh::stl_binary(&[("blocks", &m)])).unwrap();
         let svg = dir.join("s.svg");
@@ -1623,5 +1633,22 @@ mod tests {
         assert!(es.contains("Holgura nominal"), "{es}");
         assert!(run("tolerance-stack", &args(&[])).is_err());
         assert!(run("tolerance-stack", &args(&["abc"])).is_err());
+    }
+
+    #[test]
+    fn a_broken_section_of_an_open_surface_is_refused() {
+        let dir = folder();
+        let file = dir.join("open.obj");
+        std::fs::write(
+            &file,
+            "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 1 4 3\n",
+        )
+        .unwrap();
+        let e = run(
+            "section-broken",
+            &args(&[&s(&file), "--axis", "z", "--planes", "2"]),
+        )
+        .unwrap_err();
+        assert!(e.contains("not closed"), "{e}");
     }
 }

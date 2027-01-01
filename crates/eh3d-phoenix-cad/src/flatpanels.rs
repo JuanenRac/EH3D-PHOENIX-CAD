@@ -172,7 +172,9 @@ fn shapes(placed: &Placed) -> Vec<Shape> {
 /// The layout as a text DXF drawing (R12) in millimetres: one layer per face, the name of the
 /// face being the name of the layer.
 pub fn to_dxf(layout: &Layout) -> String {
-    let mut out = String::from("0\nSECTION\n2\nENTITIES\n");
+    let mut out = String::from(
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+    );
     for placed in &layout.placed {
         let layer = placed.panel.face.name();
         for shape in shapes(placed) {
@@ -382,5 +384,12 @@ mod tests {
         assert_eq!(svg.matches("<g id=").count(), 6);
         assert_eq!(svg, to_svg(&layout));
         assert_eq!(dxf, to_dxf(&layout));
+    }
+
+    #[test]
+    fn the_flat_drawing_says_that_it_is_in_millimetres() {
+        let layout = pack(panels(&with_holes()).unwrap(), mm(400), mm(5)).unwrap();
+        let said = crate::dxf_import::header_unit(&to_dxf(&layout)).unwrap();
+        assert_eq!(said, Some("mm"));
     }
 }

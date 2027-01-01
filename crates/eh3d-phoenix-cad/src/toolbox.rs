@@ -39,6 +39,8 @@ pub enum Kind {
     Text,
     /// Several words, each an argument of its own.
     Several,
+    /// Several files, one to a line, each an argument of its own (a path may hold spaces).
+    Files,
     /// A quantity with a unit.
     Quantity(&'static str),
     /// A whole number between two limits.
@@ -2498,7 +2500,7 @@ pub const COMMANDS: &[Command] = &[
             "ファイルを一つにまとめる"
         ],
         [
-            need("", FILEIN, Kind::Several),
+            need("", FILEIN, Kind::Files),
             need("--out", OUTF, Kind::Out),
             arg("--ascii", ASCIIW, Kind::Flag(false)),
             OVERW
@@ -3349,7 +3351,12 @@ pub fn line(
     out.args
         .extend(command.fixed.iter().map(|s| (*s).to_string()));
     for (i, a) in command.args.iter().enumerate() {
-        let value = values.get(i).map_or("", |v| v.trim());
+        let value = values.get(i).map_or("", String::as_str);
+        // the spaces of a password are part of it
+        let value = match a.kind {
+            Kind::ServerPassword | Kind::KeyPassword => value,
+            _ => value.trim(),
+        };
         if value.is_empty() {
             if a.required {
                 return Err(i);
@@ -3371,6 +3378,13 @@ pub fn line(
             Kind::Several => out
                 .args
                 .extend(value.split_whitespace().map(str::to_string)),
+            Kind::Files => out.args.extend(
+                value
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string),
+            ),
             _ => {
                 if option {
                     out.args.push(a.flag.to_string());
@@ -4037,5 +4051,22 @@ mod run_tests {
         assert!(ran.timed_out);
         assert_eq!(ran.code, None);
         assert!(started.elapsed() < Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_spaces_of_a_password_are_kept() {
+        let (command, at) = COMMANDS
+            .iter()
+            .find_map(|c| {
+                c.args
+                    .iter()
+                    .position(|a| matches!(a.kind, Kind::ServerPassword))
+                    .map(|at| (c, at))
+            })
+            .unwrap();
+        let mut values = vec!["x".to_string(); command.args.len()];
+        values[at] = " a b ".to_string();
+        let filled = line(command, &values, "en", None).unwrap();
+        assert_eq!(filled.server_password.as_deref(), Some(" a b "));
     }
 }

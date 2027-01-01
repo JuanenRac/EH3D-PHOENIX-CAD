@@ -203,11 +203,14 @@ pub fn open_encrypted(
 }
 
 fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answer {
-    let file = args
-        .iter()
-        .map(Path::new)
-        .find(|p| eh3dfile::is_eh3d(p))
-        .filter(|_| command != "eh3d-sign");
+    let mut files = args.iter().map(Path::new).filter(|p| eh3dfile::is_eh3d(p));
+    // `eh3d-save A B` writes its second file; the others write the only one they are given
+    let file = if command == "eh3d-save" {
+        files.next_back()
+    } else {
+        files.next()
+    }
+    .filter(|_| command != "eh3d-sign");
     let signed = file.map(signing::standing).unwrap_or_default();
     let (mut out, ok) = match command {
         "eh3d-sign" => sign(args, password)?,
@@ -1540,5 +1543,23 @@ mod tests {
             passed(&["eh3d-check", &f]);
             passed(&["eh3d-info", &f]);
         }
+    }
+
+    #[test]
+    fn saving_over_a_signed_file_from_another_suite_file_says_the_signature_is_gone() {
+        let dir = Scratch::new("oversigned");
+        let source = text(&dir.path("a.eh3d"));
+        let target = text(&dir.path("b.eh3d"));
+        let key = text(&dir.path("my.key"));
+        let first = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/frame.phoenixproj");
+        let second = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/box.phoenixproj");
+        passed(&["eh3d-save", first, &source]);
+        passed(&["eh3d-save", second, &target]);
+        passed(&["eh3d-keygen", "--out", &key]);
+        passed(&["eh3d-sign", &target, "--key", &key]);
+        let out = passed(&["eh3d-save", &source, &target, "--overwrite", "--lang", "en"]);
+        let mut warning = String::new();
+        line(&mut warning, Msg::SignatureRemoved, Lang::En, &[&target]);
+        assert!(out.contains(&warning), "{out}");
     }
 }

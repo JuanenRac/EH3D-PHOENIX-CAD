@@ -51,6 +51,8 @@ impl Seen {
     pub fn changed(&self, path: &Path) -> bool {
         match (self.files.get(path), mark(path)) {
             (Some(known), Some(now)) => *known != now,
+            // there and not readable (held by another program): it is not known to be the same
+            (Some(_), None) => path.exists(),
             _ => false,
         }
     }
@@ -110,5 +112,19 @@ mod tests {
         std::fs::remove_file(&file).expect("removed");
         assert!(!seen.refuse(&file));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_is_there_and_cannot_be_read_is_not_taken_as_unchanged() {
+        let dir = crate::testfolder::TestFolder::new("unreadable");
+        let file = dir.join("job.phoenixproj");
+        std::fs::write(&file, b"one").unwrap();
+        let mut seen = Seen::default();
+        seen.remember(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert!(!seen.changed(&file));
+        // a folder of that name is there and cannot be read as a file
+        std::fs::create_dir(&file).unwrap();
+        assert!(seen.changed(&file));
     }
 }

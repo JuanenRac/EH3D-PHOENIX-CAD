@@ -11,6 +11,8 @@ use super::*;
 
 /// What is typed in the window of the texts.
 pub(super) struct TextsForm {
+    /// The file the texts were read from.
+    file: Option<std::path::PathBuf>,
     /// The language of the texts shown.
     language: Lang,
     title: String,
@@ -32,6 +34,7 @@ impl TextsForm {
             Err(why) => (String::new(), String::new(), Some((why, false))),
         };
         TextsForm {
+            file: suitewin::current_file(win),
             language,
             title,
             description,
@@ -51,6 +54,10 @@ impl App {
         let Some(form) = &mut self.texts else {
             return;
         };
+        // another project was opened: its own texts are shown
+        if form.file != suitewin::current_file(&self.win) {
+            *form = TextsForm::read(&self.win, form.language);
+        }
         let lang = self.win.lang;
         let editable = !self.win.read_only;
         let mut open = true;
@@ -110,7 +117,14 @@ impl App {
 
     /// Writes the title and the description and says how it went in the window of the texts.
     pub(super) fn write_texts_now(&mut self, language: Lang, title: &str, description: &str) {
-        let said = suitewin::write_texts(&mut self.win, language, title, description);
+        let read_from = self.texts.as_ref().and_then(|form| form.file.clone());
+        let said = suitewin::write_texts_of(
+            &mut self.win,
+            read_from.as_deref(),
+            language,
+            title,
+            description,
+        );
         if let Some(form) = &mut self.texts {
             form.said = Some(match said {
                 Ok(text) => (text, true),

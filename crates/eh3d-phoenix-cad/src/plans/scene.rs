@@ -1917,7 +1917,7 @@ fn write_tolerance(
         m.texts[k] = annotate(
             &m.texts[k],
             tol,
-            m.values[k].abs(),
+            m.values[k],
             table,
             style.tol_style,
             style.tol_decimals,

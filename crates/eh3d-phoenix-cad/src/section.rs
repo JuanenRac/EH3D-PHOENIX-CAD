@@ -134,6 +134,11 @@ fn cut_mesh(mesh: &Mesh, axis: usize, position: f64) -> Vec<Vec<(f64, f64)>> {
                 None => break,
             }
         }
+        // a walk that does not come back to its start is a hole of the surface, not an outline:
+        // closing it would draw a line that is not there
+        if current != *start {
+            continue;
+        }
         points.dedup();
         if points.first() == points.last() && points.len() > 1 {
             points.pop();
@@ -1049,5 +1054,21 @@ mod tests {
         settings.hatch_angles = [0, 90, 45, 135, 60, 120, 30, 150];
         let other = render_titled(&s, &settings, true, &off, "x", Lang::En).unwrap();
         assert_ne!(other, by);
+    }
+
+    #[test]
+    fn a_surface_with_a_face_missing_gives_no_invented_outline() {
+        let mut mesh = Mesh {
+            vertices: vec![
+                [0.0, 0.0, 0.0],
+                [10.0e6, 0.0, 0.0],
+                [0.0, 10.0e6, 0.0],
+                [0.0, 0.0, 10.0e6],
+            ],
+            triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+        };
+        assert_eq!(cut_mesh(&mesh, 2, 5.0e6).len(), 1);
+        mesh.triangles.pop();
+        assert!(cut_mesh(&mesh, 2, 5.0e6).is_empty());
     }
 }
