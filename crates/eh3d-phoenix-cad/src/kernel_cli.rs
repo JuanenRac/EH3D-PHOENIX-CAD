@@ -1484,7 +1484,8 @@ mod tests {
             }
         };
         add([0.0, 0.0, 0.0], [10.0, 6.0, 5.0]);
-        add([10.0, 0.0, 5.0], [20.0, 6.0, 10.0]);
+        // the two blocks do not touch: a side shared by both would make the surface not closed
+        add([10.0, 0.0, 6.0], [20.0, 6.0, 11.0]);
         let file = dir.join("two.stl");
         fs::write(&file, crate::mesh::stl_binary(&[("blocks", &m)])).unwrap();
         let svg = dir.join("s.svg");
