@@ -10,10 +10,10 @@
 //! box, thinnest walls) and `sketch-points` places points typed as text.
 //!
 //! The exit code of `history-check` is the one of every check of the suite: 0 when every node was
-//! built, 2 when the verification did not pass (a node failed or inherits a failure), and 1 when
-//! the command could not run (a file that cannot be read, a history that is not one). The reports
-//! use the language of `--lang` (English without it); the comma separated values never change with
-//! the language.
+//! built, 1 when the verification did not pass (a node failed or inherits a failure) or the
+//! command could not run (a file that cannot be read, a history that is not one), and 2 for a
+//! wrong use. The reports use the language of `--lang` (English without it); the comma separated
+//! values never change with the language.
 
 use std::fs;
 use std::path::Path;

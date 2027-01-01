@@ -16,10 +16,10 @@
 //! * `select`, `params`, `panels`: selectors over the stable names, the table of the parameters
 //!   and the flat templates of the faces (on any project, `.eh3d` included).
 //!
-//! The exit code is the one of every check of the suite: 0 when everything agrees, 2 when the
-//! verification did not pass, 1 when the command could not run. Only `cad`, `docs/cad` and the
-//! metadata of `common` are written; the branch of the board is only read. Times are given with
-//! `--time`: the program does not read the clock into a file.
+//! The exit code is the one of every check of the suite: 0 when everything agrees, 1 when the
+//! verification did not pass or the command could not run, 2 for a wrong use. Only `cad`,
+//! `docs/cad` and the metadata of `common` are written; the branch of the board is only read.
+//! Times are given with `--time`: the program does not read the clock into a file.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
