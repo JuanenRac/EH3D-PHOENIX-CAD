@@ -1408,6 +1408,9 @@ mod tests {
         let stale = failed(&["eh3d-check", &f, "--lang", "en"]);
         assert!(stale.contains("has changed since"), "{stale}");
         assert!(stale.contains("hole H1 moved"), "{stale}");
+        // the openings are cut for the board as the box took it, and that is said
+        let cut = passed(&["eh3d-openings", &f, "--lang", "en"]);
+        assert!(cut.contains("has changed since"), "{cut}");
         let listed = failed(&["eh3d-info", &f]);
         assert!(listed.contains("stale:pcb"), "{listed}");
         assert!(listed.contains("EH3D-PKG-019"), "{listed}");
