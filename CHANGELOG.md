@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- `mesh-split` says which of its pieces is a closed cavity and not a part
+
 - Portuguese messages write "suite" as in Portugal
 
 - The "Not yet" tab no longer lists what the program already does
