@@ -26,7 +26,6 @@ use crate::config::MeshSettings;
 use crate::eh3dfile::{self, BranchLine, SaveSettings, Summary, BRANCH, EXTENSION};
 use crate::interchange::{self, ReadLimits};
 use crate::lang::{fill, Lang, Msg};
-use crate::step_import::StepLimits;
 use crate::suite_cli;
 use crate::window::{error_text, Status, Window};
 use crate::{signing, store, CadError};
@@ -358,10 +357,8 @@ pub fn import_original(
         .unwrap_or("")
         .to_ascii_lowercase();
     let bytes = store::load_limited(foreign, MAX_IMPORT_BYTES).map_err(ImportError::Suite)?;
-    let limits = ReadLimits {
-        step: StepLimits::from_settings(mesh),
-        ..ReadLimits::shipped()
-    };
+    // every format is read with the limits of the settings, not only STEP
+    let limits = ReadLimits::from_settings(mesh);
     let read =
         interchange::read_file_checked(name, &bytes, &limits).map_err(ImportError::Unreadable)?;
     let triangles: usize = read.bodies.iter().map(|b| b.mesh.triangles.len()).sum();
@@ -484,6 +481,21 @@ pub fn write_texts(
         Msg::SuiteMetaSet.tr(lang),
         &[&file.display().to_string()],
     ))
+}
+
+/// [`write_texts`] for a form that was filled from `read_from`: nothing is written when the window
+/// holds another file by now.
+pub fn write_texts_of(
+    win: &mut Window,
+    read_from: Option<&Path>,
+    lang_of_texts: Lang,
+    title: &str,
+    description: &str,
+) -> Result<String, String> {
+    if current_file(win).as_deref() != read_from {
+        return Err(Msg::SuiteTextsOtherFile.tr(win.lang).to_owned());
+    }
+    write_texts(win, lang_of_texts, title, description)
 }
 
 /// The state of a branch in words: current, or out of date with the branches that changed, and
@@ -936,6 +948,27 @@ mod tests {
         for lang in Lang::ALL {
             assert_eq!(report_lines(&report, lang).len(), 3, "{lang:?}");
         }
+    }
+
+    #[test]
+    fn texts_read_from_one_project_are_not_written_into_another() {
+        let dir = crate::eh3dfile::tests::Scratch::new("othertexts");
+        let (first, second) = (dir.path("one.eh3d"), dir.path("two.eh3d"));
+        let mut win = Window::new(
+            Lang::En,
+            crate::config::Settings::defaults(),
+            crate::uiconfig::UiSettings::defaults(),
+        )
+        .unwrap();
+        assert!(win.save_to(&first), "{:?}", win.status);
+        let read_from = current_file(&win);
+        assert!(win.save_to(&second), "{:?}", win.status);
+        let why = write_texts_of(&mut win, read_from.as_deref(), Lang::En, "One", "").unwrap_err();
+        assert_eq!(why, Msg::SuiteTextsOtherFile.tr(Lang::En));
+        assert_eq!(read_texts(&second, Lang::En).unwrap(), Default::default());
+        let read_from = current_file(&win);
+        write_texts_of(&mut win, read_from.as_deref(), Lang::En, "Two", "").unwrap();
+        assert_eq!(read_texts(&second, Lang::En).unwrap().0, "Two");
     }
 
     #[test]

@@ -316,6 +316,15 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
     let mut current: Option<u64> = None;
     let mut triangles = 0usize;
     let mut saw_model = false;
+    // the list of elements is built whole, so a model far beyond the limit of triangles is refused
+    // before it: a triangle is one element and brings at most three vertices
+    let elements = xml.bytes().filter(|b| *b == b'<').count();
+    if elements > max_triangles.saturating_mul(4).saturating_add(100_000) {
+        return Err(format!(
+            "the model has {elements} elements, far more than the {max_triangles} triangles that \
+             the settings allow"
+        ));
+    }
     for token in tokens(xml)? {
         match token {
             Token::Open {
@@ -326,6 +335,16 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
                 match name.as_str() {
                     "model" => {
                         saw_model = true;
+                        // what the model says it cannot be read without
+                        let required = attr(&attributes, "requiredextensions").unwrap_or("");
+                        for prefix in required.split_whitespace() {
+                            let uri = attr(&attributes, prefix).unwrap_or("");
+                            if !uri.contains("/material/") && !uri.contains("/production/") {
+                                return Err(format!(
+                                    "the model requires an extension that is not read: {prefix} {uri}"
+                                ));
+                            }
+                        }
                         let unit = attr(&attributes, "unit").unwrap_or("millimeter");
                         model.scale = unit_nanometres(unit)
                             .ok_or_else(|| format!("the unit {unit} is not known"))?;
@@ -608,7 +627,7 @@ fn material_names(model: &Model, id: u64, depth: usize, out: &mut Vec<String>) {
 }
 
 /// The solids of a 3MF package: one for each item of the build (or for each object when the build
-/// is empty), with the transformation of the item applied and the components put together.
+/// is empty, leaving out those that another object is made of), with the transformation of the item applied and the components put together.
 pub fn read_package(
     bytes: &[u8],
     zip: &ZipLimits,
@@ -624,10 +643,15 @@ pub fn read_package(
         std::str::from_utf8(&model_bytes.1).map_err(|_| "the model is not text".to_owned())?;
     let model = parse_model(xml, max_triangles)?;
     let items: Vec<(u64, Transform)> = if model.build.is_empty() {
+        let parts: std::collections::BTreeSet<u64> = model
+            .objects
+            .values()
+            .flat_map(|o| o.components.iter().map(|c| c.0))
+            .collect();
         model
             .order
             .iter()
-            .filter(|id| !model.objects[*id].skip)
+            .filter(|id| !model.objects[*id].skip && !parts.contains(*id))
             .map(|id| (*id, IDENTITY))
             .collect()
     } else {
@@ -790,6 +814,22 @@ mod tests {
     }
 
     #[test]
+    fn without_a_build_a_component_is_not_also_a_solid_of_its_own() {
+        let assembly = "<object id='9' name='pair'><components><component objectid='1'/></components></object>";
+        let model = wrap("millimeter", &format!("{}{}", tetra(1), assembly), "");
+        let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies[0].name, "pair");
+    }
+
+    #[test]
+    fn a_model_far_beyond_the_limit_is_refused_before_it_is_taken_apart() {
+        let model = wrap("millimeter", &"<x/>".repeat(100_010), "");
+        let refused = read_package(&package(&model), &limits(), 1).unwrap_err();
+        assert!(refused.contains("elements"), "{refused}");
+    }
+
+    #[test]
     fn refusals_say_what_is_wrong() {
         let ok = wrap("millimeter", &tetra(1), "<item objectid='1'/>");
         let read = |m: &str| read_package(&package(m), &limits(), 1000).unwrap_err();
@@ -933,5 +973,16 @@ mod tests {
                 let _ = parse_model(&text, 100);
             }
         }
+    }
+
+    #[test]
+    fn a_model_that_requires_an_extension_that_is_not_read_is_refused() {
+        let model = |required: &str, uri: &str| {
+            format!("<model unit='millimeter' xmlns:b='{uri}' requiredextensions='{required}'><resources></resources><build></build></model>")
+        };
+        let lattice = "http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02";
+        let materials = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
+        assert!(parse_model(&model("b", lattice), 10).is_err());
+        assert!(parse_model(&model("b", materials), 10).is_ok());
     }
 }

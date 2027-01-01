@@ -15,7 +15,7 @@ use super::*;
 use crate::panels::PartPatternDraft;
 use crate::partpattern::{self, PartLayout};
 use crate::section::PreviewLine;
-use crate::units::Angle;
+use crate::units::{format_angle, parse_angle};
 
 fn count_of(text: &str, what: &'static str) -> Result<Count, CadError> {
     let n = text
@@ -60,7 +60,7 @@ impl Window {
                 format!("{} mm", mm_text(d.pattern_radius.get())),
                 format!("{} mm", mm_text(d.pattern_radius.get())),
             ],
-            angle: (d.pattern_angle.get() / 1_000_000_000).to_string(),
+            angle: format_angle(d.pattern_angle),
         }
     }
 
@@ -103,14 +103,11 @@ impl Window {
                 rows: count_of(&draft.rows, "pattern count")?,
             }),
             "circular" => {
-                let degrees = draft
-                    .angle
-                    .trim()
-                    .parse::<i64>()
+                let step = parse_angle(&draft.angle)
                     .map_err(|_| CadError::ValueOutOfRange("pattern angle"))?;
                 Ok(PartLayout::Circular {
                     center: [length(&draft.center[0])?, length(&draft.center[1])?],
-                    step: Angle::from_deg(degrees)?,
+                    step,
                     count: count_of(&draft.count, "pattern count")?,
                 })
             }
@@ -330,7 +327,8 @@ impl Window {
                     Msg::PartPatConflicts.tr(lang),
                     &[&r.conflicts.len().to_string()],
                 )),
-                _ => lines.push(Msg::PartPatClear.tr(lang).to_string()),
+                Some(_) => lines.push(Msg::PartPatClear.tr(lang).to_string()),
+                None => lines.extend(trial.interference_unchecked()),
             },
         }
         lines.join("\n")

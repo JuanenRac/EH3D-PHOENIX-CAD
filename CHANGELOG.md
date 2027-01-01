@@ -12,11 +12,115 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Recovery copies of work that is not saved:** while the project or the sketch has changes that are not saved, the window writes a copy every 5 minutes next to the drawing (`box.phoenixproj.autosave`, and `box.phoenixproj.sketch.autosave` for a sketch edited inside a project), never over the drawing itself and written whole or not at all. The new setting `autosave.minutes` of the window settings changes the time; 0 writes none. Opening a drawing that has a copy newer than itself offers to recover it or to delete it (in the eight languages), and saving or discarding removes it. A drawing that has no file yet is copied into `recovery-phoenix-cad` in the settings folder of the user and offered at the next start. The copy of a `.eh3d` file whose branch is encrypted is encrypted with the same password, and when that cannot be done no copy is written. Work that came from an encrypted branch is never copied in clear, also after another project is opened, a new one is started or it is saved under a plain name. Tried only by the tests, never on a screen.
+
+- **The panel of the drawing sheet fills what had no button:** the fields of the title block, the material and name of a part, balloons and the tolerance of a dimension.
+
+- **The model for fabrication can be exported:** in the export window with a tick box, and with `--fabrication` in `export` (STL, OBJ, 3MF, GLB and STEP), the holes are written with the compensation of `[printer] hole_compensation`. It is not the default, and another format refuses the option.
+
+- **The panel of the drawing sheet can take back:** what was added to a sheet can be removed one by one and the last changes undone; a view that a section, a detail or a note points at is not removed.
+
 - **Extrusions and pockets with a draft angle:** the sides of a shape lean inwards from 0 to 60 degrees on the way up from a face or down into it, in the field «Draft angle (degrees)» of the step in the window (in the eight languages) and in `eh3d-feature --taper DEGREES`, whose `--list` has a last column `draft`. Another sketch can be drawn on the narrower end. The volume, the mesh, the STEP file, the OpenSCAD script, the views and the model for fabrication (when `printer.sketch_outlines` is 1) hold the leaning sides; arcs and circles of a drafted shape are written as flat sides. A pocket through the face has no draft angle, and an angle that would make a side of an outline vanish is refused. A recipe with a draft angle is version 9 of the mechanical domain, which older versions open read-only. Tried only by the tests; no CAD program has opened such a file.
 
 - **The radius of the tool compensated in the drawing of a sketch:** in the window (panel «Sketch as a drawing», in the eight languages) and in `sketch-export` with `--tool-diameter LENGTH --tool-side inside|outside`, the DXF or SVG file holds the path of the centre of a round tool, with exact circles and arcs where the path has them. It is off unless both the diameter and the side are given. Every corner the tool leaves rounded, every narrow place it does not fit and every outline that gets no path is warned with its position; a tool that fits nowhere writes nothing. The new setting `drawing.tool_tolerance` (0.02 mm) is how far the result may be from the outline without a warning. The offset is the one of `eh3d-geometry` (EH3D-CORE-LIBS 0.2.5), now a sibling repository the program is built against.
 
 ### Fixed
+
+- Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
+
+- The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes
+
+- Documentation and comments: the version of the sketch file and of the mechanical domain, the number of requirements, distances and STEP files; the solver counts five equations for a constraint at most
+
+- A 3MF model far beyond the limit of triangles is refused before it is taken apart in memory
+
+- The forms of the tools that name a `.eh3d` file have a password field, so an encrypted project can be used from them
+
+- `mesh-split` says which of its pieces is a closed cavity and not a part
+
+- Portuguese messages write "suite" as in Portugal
+
+- The "Not yet" tab no longer lists what the program already does
+
+- Documentation: the kinds of mate, the versions of the mechanical domain, what the STEP file holds, where the history uses the triangle booleans and what is no longer missing
+
+- The outline of an ellipse or of a spline can be named to be extruded, like that of a circle or a line
+
+- A number field of the tool forms shows what is sent: a required one holds its least value, an optional one left alone shows a dash and sends nothing
+
+- A long value of the title block is written with smaller letters so that it stays inside its cell
+
+- An occurrence of a STEP assembly that has no name places its part like a named one
+
+- A 3MF file with no build list gives each part once: an object that another one is made of is not also a solid of its own
+
+- The window of the title and description keeps what was typed in a language while another one is looked at
+
+- The suite commands use the settings file: `panels` takes the size and gap of the sheet, the import of an original takes the reading limits, and cutting the openings says when the board has changed since it was taken
+
+- A sketch whose constraints can only be met by leaving a line, an arc or an ellipse with no length is reported as not solved
+
+- A piece turned a quarter turn stays on its line of the bill of materials and of the cutting list instead of making a second line
+
+- The clearance check names the pairs of parts whose boxes overlap without sharing volume, whose distance it cannot measure, instead of leaving them out
+
+- The bill of the window says why its list by sets cannot be made instead of leaving it out
+
+- Rounding a corner with a line that has no length is refused instead of adding an arc at the origin
+
+- A history whose result is a solid of triangles (turned by an angle or threaded) is no longer reported as having no result when it is measured or put on a drawing sheet
+
+- A part used many times through copies and unions is counted by visiting each feature once, so a bill that doubled a part over and over no longer stops the whole drawing sheet
+
+- **The window goes on drawing while the server answers:** saving, opening, listing, comparing and the checks of the station are made on a thread of their own, with a waiting sign; a project that arrives after the work changed is not opened over it.
+
+- **On Windows the program starts in the language of the person:** with no locale variables set, the language of the menus of Windows, or else the region, is asked for.
+
+- **An SVG path of very many commands is read in proportion to its length,** not to its square.
+
+- **The sheet can be exported from its panel again:** a file that is there is replaced when the export is ordered a second time.
+
+- **The centre lines of a DXF drawing have their line type:** long and short strokes, as the SVG and PDF drawings already had.
+
+- **A misspelled setting is no longer ignored in silence:** a key that is one or two letters away from a setting of its section is named at start with the setting meant.
+
+- **The OpenSCAD export says what it leaves out:** when the model has turned or swept bodies, which the script does not draw, the window and the command say how many.
+
+- **A save on the server says what it saved:** `project.json` is made before anything is written, and when only its write fails the message says that the project itself was saved.
+
+- **A half section that fails leaves the sheet as it was,** two stacks of tolerances cannot share an identity, and `drawing-export --view` refuses a name that two views have.
+
+- **`idf-import` says what it does not use of a library:** extra outlines of a component and components listed twice are counted.
+
+- **A check that could not be made is not told as clear:** when the parts cannot be checked for shared volume, the report and the previews of a mate and of a pattern of parts say so and why.
+
+- **Geometry that is read or written keeps its shape:** concave faces of OBJ and PLY files are cut inside their outline; `section-broken` refuses an open mesh instead of closing its outline with a line that is not there; a STEP plane that stands far from its face is refused; a left hand thread has the same volume as a right hand one; a line that is its own mirror image is not drawn a second time.
+
+- **Drawings keep their size and their entities:** an SVG page without a width takes its height and keeps the proportions; a mirrored circle stays a circle; DXF faces in mils, yards and decimetres are read and an assumed unit is told; the DXF outlines written use the `POLYLINE` of the declared version and texts that other programs read as orders are written as codes.
+
+- **A 3MF model that requires an extension that is not read is refused.**
+
+- **Work is not lost or mixed up:** the texts of one project are not written into another; `eh3d-feature`, `eh3d-encrypt`, `eh3d-decrypt` and `eh3d-sign` ask before they rewrite the file of the suite; `eh3d-save` warns about the signature of the file it writes; undo calculates the dimensions again with the variables of today; a project file that cannot be read is not taken as unchanged.
+
+- **All the files or none:** `mesh-split`, `idf-import` and the export of the variants do not leave a part of their files behind, and `mesh-split` names the pieces of an earlier run.
+
+- **Large and odd files:** the mesh commands look at the size of a file before reading it, and a STEP assembly without names no longer walks for ever.
+
+- **Reports and panels:** a new or opened project starts without the measurements of the last one; a pattern of parts keeps the decimals of its angle; `drawing-export --force` still tells what is wrong with the sheet; the information of a sketch names its ellipses and spans of splines.
+
+- **A STEP import says what it leaves out:** with `mesh.step_place_occurrences` off (the default) the warning `assembly_not_placed` gives the places that were not used and the repetitions that are missing; faces, curves and points that stand beside a solid and further `DATA` sections are named; a part behind a plain relationship between representations is placed.
+
+- **Faceted STEP files of hollow and split solids:** a cavity is written as the void of its solid and separate pieces as separate solids.
+
+- **Sweeps that run into themselves are refused** with `PHOENIX-CAD-036`.
+
+- **Settings and project files:** the reports and `export` read the `[sketch]` and `[history]` settings as `check` does; the panel of the drawing sheet uses the settings of the window and reads and keeps projects of the suite (`.eh3d`); keeping the sheet no longer writes over a project that another program saved meanwhile.
+
+- **Exported files:** an arc of a full turn of a DXF file is read as a circle; the flat DXF of the panels says it is in millimetres; names with commas or quotes stay in their column in the CSV tables; a line break in a name stays inside its comment in SCAD; limits below a micrometre and limits of negative ordinates are written as they are.
+
+- **Readers and forms:** the triangle limit applies to OBJ files; an IDF number such as `.5` is not taken for a section; a text STL file that stops without `endsolid` is warned about; a single negative deviation of a tolerance link is refused; the spaces of a password are kept; a list of files is given one per line, so paths with spaces stay whole.
+
+- **Faster answer to a dimension too many** in large sketches.
 
 - **Bills and lists count what is really there:** bodies of one name and box that weigh differently are separate lines of the bill of a list of parts; profiles and parts of one name and material but other sizes are billed and cut apart, with the sizes in the name; and the table of holes lists the holes of the screws of the lid.
 
@@ -51,6 +155,8 @@ All notable changes to this project are documented here.
 ### Changed
 
 - **Pictures of the README:** taken again with the current window of the program.
+
+- **A wrong use ends with exit code 2 (changes behaviour):** options that do not go together and values that a command does not accept ended with 1 in many commands; they now end with 2, as the other wrong uses already did. A check that does not pass, and a command that cannot run, still end with 1. The help and the documents that said 2 for a check that does not pass are corrected.
 
 ## [0.2.7] - CAD: sketches on faces, shortcuts, outside-change warnings and version notice
 

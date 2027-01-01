@@ -929,6 +929,33 @@ fn parts_history() -> FeatureDag {
 }
 
 #[test]
+fn a_part_doubled_many_times_is_counted_without_walking_every_copy() {
+    let c = cfg();
+    let mut d = FeatureDag::new(HistorySettings::defaults());
+    let seed = [
+        ("x", "0 mm"),
+        ("y", "0 mm"),
+        ("z", "0 mm"),
+        ("sx", "10 mm"),
+        ("sy", "10 mm"),
+        ("sz", "10 mm"),
+    ];
+    d.add_feature(id(2), "seed", Op::Box, &[], &seed, &c)
+        .unwrap();
+    let mut last = id(2);
+    for k in 0..20 {
+        let (moved, both) = (id(100 + 2 * k), id(101 + 2 * k));
+        let by = [("dx", "0 mm"), ("dy", "0 mm"), ("dz", "0 mm")];
+        d.add_feature(moved, &format!("m{k}"), Op::Move, &[last], &by, &c)
+            .unwrap();
+        d.add_feature(both, &format!("u{k}"), Op::Union, &[last, moved], &[], &c)
+            .unwrap();
+        last = both;
+    }
+    assert_eq!(part_nodes(&d, &c, 100).unwrap(), vec![(id(2), 1 << 20)]);
+}
+
+#[test]
 fn bom_numbers() {
     let c = cfg();
     let s = sheet();
@@ -1580,6 +1607,13 @@ fn panel_save() {
         "PHOENIX-CAD-040"
     );
     again.export_svg(&svg, true, Lang::En).unwrap();
+    // from the window a file that is there is replaced by the same order given again
+    std::fs::write(&svg, "mine").unwrap();
+    again.export_svg_asking(&svg, Lang::En).unwrap();
+    assert_eq!(std::fs::read_to_string(&svg).unwrap(), "mine");
+    assert!(again.note.as_ref().unwrap().text.contains("already exists"));
+    again.export_svg_asking(&svg, Lang::En).unwrap();
+    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
     // the sheet is worked out again when the model changes in the file
     let mut grown = hollow("40 mm");
     grown.set_expression(id(1), None, "70 mm", &cfg()).unwrap();

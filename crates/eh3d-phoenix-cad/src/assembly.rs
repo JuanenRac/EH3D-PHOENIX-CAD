@@ -9,7 +9,7 @@
 //!
 //! A [`Mate`] places one part (`b`) relative to another (`a`) along **one** axis, so it takes away
 //! one of the three coordinates of `b` and leaves the other two as they were placed. There are
-//! nine kinds (the last six are the newer ones, see [`MateKind::is_newer`]):
+//! eleven kinds (the last eight are the newer ones, see [`MateKind::is_newer`]):
 //!
 //! * `gap <direction> <distance>`: `b` lies on the side of `a` that the direction names (`+x`
 //!   to `-z`), `distance` away from its face (0 touches it);
@@ -30,7 +30,8 @@
 //!   size of `a` along the axis, counted from its lower face (refused when the result is not a
 //!   whole number of nanometres);
 //! * `overlap <direction> <distance>`: `b` lies on the side of `a` that the direction names, with
-//!   its near face `distance` inside the face of `a` (a lap: 0 only touches it).
+//!   its near face `distance` inside the face of `a` (a lap: 0 only touches it);
+//! * `tangent` and `angle`: the two other newer kinds, see [`MateKind`].
 //!
 //! The mates are constraints, not moves: the position typed for a part stays in the model and
 //! [`place`] gives every part its position with the mates applied, so taking a mate away puts the
@@ -1239,6 +1240,9 @@ pub struct Report {
     pub passes: usize,
     /// How many of those are not in conflict although the boxes overlap (the shapes are clear).
     pub clear: usize,
+    /// The pairs counted by `clear`, the smaller id first: the gap between their shapes is not
+    /// measured by anything, so the check of the clearance lists them as not measured.
+    pub clear_pairs: Vec<(Id, Id)>,
     /// How many pairs of boxes overlap by no more than the tolerance of the settings and are
     /// left out of the other counts.
     pub tolerated: usize,
@@ -1342,10 +1346,14 @@ pub fn interference(
                 report.passes += 1;
             } else {
                 report.clear += 1;
+                report
+                    .clear_pairs
+                    .push(if ia < ib { (*ia, *ib) } else { (*ib, *ia) });
             }
         }
     }
     report.conflicts.sort_by_key(|c| (c.a, c.b));
+    report.clear_pairs.sort_unstable();
     Ok(report)
 }
 

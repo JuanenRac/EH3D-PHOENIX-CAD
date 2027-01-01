@@ -25,8 +25,8 @@
 //!
 //! Refused with `PHOENIX-CAD-036`: a path that branches, has several pieces, or turns back on
 //! itself; an arc that meets its neighbour at a corner (make them tangent); a profile that reaches
-//! the centre of a bend; and a piece too short for the mitres next to it with this profile. [`mesh`]
-//! makes the triangles of the solid for an STL, OBJ or 3MF file; there is no STEP file of it.
+//! the centre of a bend; a path that crosses or runs into itself with this profile; and a piece too short for the mitres next to it with this profile. [`mesh`]
+//! makes the triangles of the solid for an STL, OBJ or 3MF file; `step::swept` writes it in a STEP file.
 
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -314,6 +314,84 @@ fn leg_of(piece: &Piece) -> Leg {
     }
 }
 
+/// The most points along a path that are compared with each other to find it running into itself.
+const CROSSING_SAMPLES: f64 = 2000.0;
+
+/// A sample of a path: the piece, the distance along the path, the point and the direction there.
+type Sample = (usize, f64, (f64, f64), (f64, f64));
+
+/// Whether two parts of the path that are not next to each other come closer than the profile
+/// reaches towards one another, after the path has gone away and come back (the distance along it
+/// is more than twice the straight one). Such a solid would pass through itself.
+fn runs_into_itself(path: &Path, reach_left: f64, reach_right: f64) -> bool {
+    let width = reach_left + reach_right;
+    let total: f64 = path.pieces.iter().map(|p| leg_of(p).len).sum();
+    if width <= 0.0 || total <= 0.0 {
+        return false;
+    }
+    let spacing = (width / 4.0).max(total / CROSSING_SAMPLES);
+    let mut samples: Vec<Sample> = Vec::new();
+    let mut before = 0.0;
+    for (i, piece) in path.pieces.iter().enumerate() {
+        let len = leg_of(piece).len;
+        let steps = ((len / spacing).ceil() as usize).max(1);
+        for k in 0..=steps {
+            let part = k as f64 / steps as f64;
+            let (at, way) = match *piece {
+                Piece::Line { from, to } => {
+                    let (dx, dy) = ((to.0 - from.0) as f64, (to.1 - from.1) as f64);
+                    (
+                        (from.0 as f64 + dx * part, from.1 as f64 + dy * part),
+                        directions(piece).0,
+                    )
+                }
+                Piece::Arc {
+                    center,
+                    from,
+                    to,
+                    ccw,
+                } => {
+                    let (r, theta, a0) = arc_figures(center, from, to, ccw);
+                    let sign = if ccw { 1.0 } else { -1.0 };
+                    let (sin, cos) = sin_cos(a0 + sign * theta * part);
+                    (
+                        (center.0 as f64 + r * cos, center.1 as f64 + r * sin),
+                        (-sign * sin, sign * cos),
+                    )
+                }
+            };
+            samples.push((i, before + len * part, at, way));
+        }
+        before += len;
+    }
+    let pieces = path.pieces.len();
+    let next_to = |i: usize, j: usize| {
+        let apart = i.abs_diff(j);
+        apart <= 1 || (path.closed && apart + 1 == pieces)
+    };
+    let reach = |way: (f64, f64), dx: f64, dy: f64| {
+        if way.0 * dy - way.1 * dx >= 0.0 {
+            reach_left
+        } else {
+            reach_right
+        }
+    };
+    samples.iter().enumerate().any(|(k, &(i, s, p, way_p))| {
+        samples.iter().skip(k + 1).any(|&(j, t, q, way_q)| {
+            if next_to(i, j) {
+                return false;
+            }
+            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+            let apart = dx.hypot(dy);
+            let mut along = (t - s).abs();
+            if path.closed {
+                along = along.min(total - along);
+            }
+            apart < reach(way_p, dx, dy) + reach(way_q, -dx, -dy) && along > 2.0 * apart + 1.0
+        })
+    })
+}
+
 /// An angle brought into the range above minus a half turn up to a half turn.
 pub(crate) fn wrap(a: f64) -> f64 {
     let r = a.rem_euclid(TAU);
@@ -424,6 +502,12 @@ pub fn sweep(profile: &Profile, path: &Path) -> Result<Swept, CadError> {
                 "a piece of the path is too short for the corners next to it with this profile",
             ));
         }
+    }
+
+    if path.circle.is_none() && runs_into_itself(path, reach_left, reach_right) {
+        return Err(bad(
+            "the path crosses or runs into itself with this profile",
+        ));
     }
 
     let length: f64 = legs.iter().map(|l| l.len).sum();

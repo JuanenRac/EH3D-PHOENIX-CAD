@@ -17,13 +17,15 @@ use eh3d_container::IdGenerator;
 use super::drag::{pick_balloon, pick_note, snap, BalloonPart};
 use super::measure::{view_axes, Issue, Model};
 use super::model::{
-    next_label, revision_label, BreakCut, CutStep, Dim, DimKind, Note, NoteAnchor, Plan, Ref,
-    SectionCut, SheetSymbol, Side, Source, StackLink, StackRec, View, ViewKind,
+    next_label, revision_label, Balloon, BreakCut, CutStep, Dim, DimKind, Note, NoteAnchor, Plan,
+    Ref, SectionCut, SheetSymbol, Side, Source, StackLink, StackRec, View, ViewKind,
 };
 use super::out;
 use super::scene::{evaluate, Evaluation};
 use super::settings::SheetSettings;
+use super::tol::Tol;
 use crate::config::Settings;
+use crate::eh3dfile;
 use crate::enclosure::Id;
 use crate::export::write_bytes;
 use crate::featuredag::{FeatureDag, HistorySettings, Kind};
@@ -267,6 +269,26 @@ pub enum DragTarget {
     Note(Id),
 }
 
+/// A thing of the sheet that the panel can take away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetItem {
+    /// A view (refused while something else on the sheet needs it).
+    View(Id),
+    /// A dimension (refused while a tolerance table adds it up).
+    Dim(Id),
+    /// A balloon.
+    Balloon(Id),
+    /// A note.
+    Note(Id),
+    /// A tolerance table.
+    Stack(Id),
+    /// A line of the table of revisions, by its number.
+    Revision(u32),
+}
+
+/// The most states of the sheet that can be undone.
+const MAX_UNDO: usize = 100;
+
 /// A length typed in millimetres: a bare number is millimetres, a number with a unit is read with it.
 pub fn parse_mm(text: &str) -> Result<i64, CadError> {
     let t = text.trim();
@@ -343,6 +365,15 @@ pub enum FormAction {
     Break,
     /// Make the chosen view whole again.
     Unbreak,
+    /// Fill a field of the title block (the text is `field=value`; no value takes it away).
+    Field,
+    /// Say what a part is made of and called (the text is `part: material; description`).
+    Part,
+    /// Put a balloon for a part (the text is its name) on the chosen view.
+    Balloon,
+    /// Give a dimension its tolerance (the text is `dimension: tolerance`, see
+    /// [`PlanState::set_tolerance_text`]).
+    Tolerance,
 }
 
 /// The texts and choices of the form of the panel, with no window in it: the window shows these
@@ -524,9 +555,62 @@ impl PlanForm {
                 st.remove_break(view, lang)?;
                 done(Msg::PlViewOne.tr(lang).to_string())
             }
+            FormAction::Field => {
+                st.set_field_text(&self.text, lang)?;
+                self.text.clear();
+                done(Msg::PlSetField.tr(lang).to_string())
+            }
+            FormAction::Part => {
+                st.set_part_text(&self.text, lang)?;
+                self.text.clear();
+                done(Msg::PlSetPart.tr(lang).to_string())
+            }
+            FormAction::Balloon => {
+                st.add_balloon_for(&self.text, view, lang)?;
+                self.text.clear();
+                done(Msg::PlAddBalloon.tr(lang).to_string())
+            }
+            FormAction::Tolerance => {
+                st.set_tolerance_text(&self.text, lang)?;
+                self.text.clear();
+                done(Msg::PlSetTol.tr(lang).to_string())
+            }
         };
         Ok(out)
     }
+}
+
+/// The tolerance a person typed (see [`PlanState::set_tolerance_text`]).
+fn typed_tolerance(text: &str) -> Result<Option<Tol>, CadError> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let size = |word: &str| -> Result<i64, CadError> {
+        word.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && v.abs() < 1.0e6)
+            .map(|v| (v * 1.0e6).round() as i64)
+            .ok_or_else(|| CadError::Plan("a deviation is a number of millimetres".to_string()))
+    };
+    let number = |word: &str| word.parse::<f64>().is_ok();
+    Ok(match words.as_slice() {
+        [] => None,
+        [one] if number(one) => {
+            let both = size(one)?.abs();
+            Some(Tol::Dev {
+                upper_nm: both,
+                lower_nm: -both,
+            })
+        }
+        [class] => Some(Tol::Class((*class).to_string())),
+        [upper, lower] => Some(Tol::Dev {
+            upper_nm: size(upper)?,
+            lower_nm: size(lower)?,
+        }),
+        _ => {
+            return Err(CadError::Plan(
+                "a tolerance is a class, one deviation or two".to_string(),
+            ))
+        }
+    })
 }
 
 /// The text of a note that gives the result of a chain of tolerances: the links are typed as for
@@ -578,6 +662,12 @@ pub struct PlanState {
     pub note: Option<Line>,
     /// What is being dragged.
     pub drag: Option<DragTarget>,
+    /// The sheet as it was before each change, the latest last.
+    undo: Vec<Plan>,
+    /// The file the window was told it would replace, waiting for a second order.
+    replace_asked: Option<PathBuf>,
+    /// The sheet as it was when the drag began.
+    dragged_from: Option<Plan>,
     dag: Option<FeatureDag>,
     sketches: Vec<Sketch>,
     /// What the last save wrote into the file and the window has not taken yet.
@@ -611,6 +701,9 @@ impl PlanState {
             dirty: false,
             note: None,
             drag: None,
+            undo: Vec::new(),
+            replace_asked: None,
+            dragged_from: None,
             dag: None,
             sketches: Vec::new(),
             written: None,
@@ -630,7 +723,7 @@ impl PlanState {
 
     /// Reads the project file named: its history (built again), its sketches and its sheet.
     pub fn load(&mut self, path: &Path, lang: Lang) -> Result<(), CadError> {
-        let bytes = store::load_limited(path, MAX_PROJECT_BYTES as u64)?;
+        let bytes = eh3dfile::load_project_bytes(path, MAX_PROJECT_BYTES as u64)?;
         self.load_bytes(&bytes, Some(path.to_path_buf()), lang)
     }
 
@@ -654,6 +747,7 @@ impl PlanState {
         let doc = Document::from_bytes(bytes, MAX_PROJECT_BYTES)?;
         self.read_model(&doc)?;
         self.plan = doc.plan(&self.sheet)?;
+        self.undo.clear();
         self.path = path;
         self.dirty = false;
         self.note = None;
@@ -666,7 +760,7 @@ impl PlanState {
         let Some(path) = self.path.clone() else {
             return Ok(());
         };
-        let bytes = store::load_limited(&path, MAX_PROJECT_BYTES as u64)?;
+        let bytes = eh3dfile::load_project_bytes(&path, MAX_PROJECT_BYTES as u64)?;
         let doc = Document::from_bytes(&bytes, MAX_PROJECT_BYTES)?;
         self.read_model(&doc)?;
         self.evaluate(lang)
@@ -778,6 +872,7 @@ impl PlanState {
     /// Starts to drag what is under the point, when there is something.
     pub fn begin_drag(&mut self, pointer: (i64, i64)) -> bool {
         self.drag = self.pick(pointer);
+        self.dragged_from = self.drag.and_then(|_| self.plan.clone());
         self.drag.is_some()
     }
 
@@ -845,6 +940,103 @@ impl PlanState {
     /// Ends the dragging.
     pub fn end_drag(&mut self) {
         self.drag = None;
+        let before = self.dragged_from.take();
+        self.remember(before);
+    }
+
+    /// Keeps the sheet as it was before a change, to undo it; nothing when the sheet is the same.
+    pub fn remember(&mut self, before: Option<Plan>) {
+        let Some(before) = before else {
+            return;
+        };
+        // a drag under way is one change, kept when it ends
+        if self.drag.is_some()
+            || self.plan.as_ref() == Some(&before)
+            || self.undo.last() == Some(&before)
+        {
+            return;
+        }
+        self.undo.push(before);
+        if self.undo.len() > MAX_UNDO {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Whether there is a change to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    /// Puts the sheet back as it was before the last change.
+    pub fn undo(&mut self, lang: Lang) -> Result<(), CadError> {
+        let Some(plan) = self.undo.pop() else {
+            return Ok(());
+        };
+        self.plan = Some(plan);
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// Takes a thing of the sheet away.
+    pub fn remove(&mut self, item: SheetItem, lang: Lang) -> Result<(), CadError> {
+        let before = self.plan.clone();
+        let Some(plan) = self.plan.as_mut() else {
+            return Ok(());
+        };
+        match item {
+            SheetItem::View(id) => plan.remove_view(id, &self.sheet)?,
+            SheetItem::Dim(id) => {
+                if plan
+                    .stacks
+                    .iter()
+                    .any(|t| t.links.iter().any(|l| l.dim == id))
+                {
+                    return Err(CadError::InUse(id.to_string()));
+                }
+                plan.remove_dim(id, &self.sheet)?;
+            }
+            SheetItem::Balloon(id) => plan.remove_balloon(id, &self.sheet)?,
+            SheetItem::Note(id) => plan.remove_note(id, &self.sheet)?,
+            SheetItem::Stack(id) => plan.remove_stack(id)?,
+            SheetItem::Revision(number) => plan.remove_revision(number, &self.sheet)?,
+        }
+        self.remember(before);
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// The things of the sheet that can be taken away, each with what names it.
+    pub fn removable(&self, lang: Lang) -> Vec<(SheetItem, String)> {
+        let Some(plan) = &self.plan else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for v in &plan.views {
+            let name = format!("{}: {}", Msg::PlViewOne.tr(lang), v.name);
+            out.push((SheetItem::View(v.id), name));
+        }
+        for d in &plan.dims {
+            let name = format!("{}: {}", Msg::PlDims.tr(lang), d.name);
+            out.push((SheetItem::Dim(d.id), name));
+        }
+        for b in &plan.balloons {
+            let name = format!("{}: {}", Msg::PlBalloons.tr(lang), b.name);
+            out.push((SheetItem::Balloon(b.id), name));
+        }
+        for n in &plan.notes {
+            let name = format!("{}: {}", Msg::PlNotes.tr(lang), n.text);
+            out.push((SheetItem::Note(n.id), name));
+        }
+        for t in &plan.stacks {
+            let name = format!("{}: {}", Msg::PlStacks.tr(lang), t.name);
+            out.push((SheetItem::Stack(t.id), name));
+        }
+        for r in &plan.revisions {
+            let label = super::model::revision_label(r.number, self.sheet.revisions.numbering);
+            let name = format!("{} {label}: {}", Msg::TbRevision.tr(lang), r.description);
+            out.push((SheetItem::Revision(r.number), name));
+        }
+        out
     }
 
     fn new_id(&mut self) -> Result<Id, CadError> {
@@ -1006,6 +1198,26 @@ impl PlanState {
             "" => None,
             t => Some(parse_mm(t)?),
         };
+        // a half section that cannot be made leaves the sheet as it was, with no whole section
+        let before = self.plan.clone();
+        let dirty = self.dirty;
+        let added = self.add_halved(parent, kind, position, split_nm, lang);
+        if added.is_err() {
+            self.plan = before;
+            self.dirty = dirty;
+            self.evaluate(lang)?;
+        }
+        added
+    }
+
+    fn add_halved(
+        &mut self,
+        parent: Id,
+        kind: ViewKind,
+        position: &str,
+        split_nm: Option<i64>,
+        lang: Lang,
+    ) -> Result<String, CadError> {
         let label = self.add_cut(parent, kind, position, Vec::new(), lang)?;
         let middle = self.eval.as_ref().and_then(|e| {
             let plan = self.plan.as_ref()?;
@@ -1258,6 +1470,100 @@ impl PlanState {
         Ok(n)
     }
 
+    /// Fills a field of the title block from `field=value`; with no value the field is taken
+    /// away.
+    pub fn set_field_text(&mut self, text: &str, lang: Lang) -> Result<(), CadError> {
+        let (key, value) = text
+            .split_once('=')
+            .ok_or_else(|| CadError::Plan("a field is written name=value".to_string()))?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        plan.set_field(key.trim(), value.trim(), &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// The node of the history of a name.
+    fn part_named(&self, name: &str) -> Result<Id, CadError> {
+        self.dag
+            .as_ref()
+            .and_then(|d| d.id_of(name.trim()))
+            .ok_or_else(|| CadError::UnknownName(name.trim().to_string()))
+    }
+
+    /// Says what a part is made of and what it is called, from `part: material; description`;
+    /// an empty one leaves that to the defaults.
+    pub fn set_part_text(&mut self, text: &str, lang: Lang) -> Result<(), CadError> {
+        let (name, rest) = text.split_once(':').ok_or_else(|| {
+            CadError::Plan("a part is written name: material; description".to_string())
+        })?;
+        let (material, description) = rest.split_once(';').unwrap_or((rest, ""));
+        let node = self.part_named(name)?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        plan.set_part(node, material.trim(), description.trim(), &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
+    /// Puts a balloon for the part of a name beside the chosen view, its leader on the middle of
+    /// the picture; it is moved afterwards with the pointer.
+    pub fn add_balloon_for(&mut self, name: &str, view: Id, lang: Lang) -> Result<Id, CadError> {
+        let part = self.part_named(name)?;
+        let (origin, size) = self
+            .eval
+            .as_ref()
+            .and_then(|e| e.views.iter().find(|r| r.id == view))
+            .map(|r| (r.origin, r.size))
+            .ok_or_else(|| CadError::Plan("the view has no picture".to_string()))?;
+        let id = self.new_id()?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        let mut number = plan.balloons.len() + 1;
+        while plan.balloons.iter().any(|b| b.name == format!("b{number}")) {
+            number += 1;
+        }
+        plan.add_balloon(
+            Balloon {
+                id,
+                name: format!("b{number}"),
+                part,
+                at: (origin.0 + size.0 + 8_000, origin.1 + size.1 + 8_000),
+                to: (origin.0 + size.0 / 2, origin.1 + size.1 / 2),
+                extra: Vec::new(),
+            },
+            &self.sheet,
+        )?;
+        self.dirty = true;
+        self.evaluate(lang)?;
+        Ok(id)
+    }
+
+    /// Gives a dimension its tolerance from `dimension: tolerance`: a class of ISO 286 (`H7`,
+    /// `H7/g6`), one deviation in millimetres for both sides (`0.1`), the upper and the lower one
+    /// (`+0.1 -0.05`), or nothing to take the tolerance away.
+    pub fn set_tolerance_text(&mut self, text: &str, lang: Lang) -> Result<(), CadError> {
+        let (name, typed) = text.split_once(':').ok_or_else(|| {
+            CadError::Plan("a tolerance is written dimension: tolerance".to_string())
+        })?;
+        let tol = typed_tolerance(typed)?;
+        let Some(plan) = self.plan.as_mut() else {
+            return Err(CadError::Plan("there is no sheet".to_string()));
+        };
+        let id = plan
+            .dims
+            .iter()
+            .find(|d| d.name == name.trim())
+            .map(|d| d.id)
+            .ok_or_else(|| CadError::UnknownName(name.trim().to_string()))?;
+        plan.set_dim_tol(id, tol, &self.sheet)?;
+        self.dirty = true;
+        self.evaluate(lang)
+    }
+
     /// Shows or hides a layer.
     pub fn toggle_visible(&mut self, name: &str, lang: Lang) -> Result<(), CadError> {
         let Some(plan) = self.plan.as_mut() else {
@@ -1290,7 +1596,7 @@ impl PlanState {
                 "there is no project file or no sheet".to_string(),
             ));
         };
-        let bytes = store::load_limited(&path, MAX_PROJECT_BYTES as u64)?;
+        let bytes = eh3dfile::load_project_bytes(&path, MAX_PROJECT_BYTES as u64)?;
         let mut doc = Document::from_bytes(&bytes, MAX_PROJECT_BYTES)?;
         let mut plan = plan;
         if let Some(d) = &self.dag {
@@ -1307,7 +1613,17 @@ impl PlanState {
         if let (true, Some(d)) = (moved > 0, &dag) {
             doc.set_history(d)?;
         }
-        store::save_atomic(&path, &doc.to_bytes(), 1)?;
+        if eh3dfile::is_eh3d(&path) {
+            // only the branch `cad` is written, and the file as it was is kept
+            let how = eh3dfile::SaveSettings {
+                keep_backup: true,
+                ..eh3dfile::SaveSettings::default()
+            };
+            eh3dfile::save_cad_project(&path, &doc.to_bytes(), &how)?;
+        } else {
+            store::save_atomic(&path, &doc.to_bytes(), 1)?;
+        }
+        self.undo.clear();
         self.written = Some((plan.clone(), dag.clone().filter(|_| moved > 0)));
         self.plan = Some(plan);
         if moved > 0 {
@@ -1319,6 +1635,23 @@ impl PlanState {
             Tone::Good,
         ));
         self.evaluate(lang)
+    }
+
+    /// Puts the sheet of the panel, as [`PlanState::save`] would, into a document held in memory.
+    pub(crate) fn put_into(&self, doc: &mut Document) -> Result<(), CadError> {
+        let Some(mut plan) = self.plan.clone() else {
+            return Ok(());
+        };
+        let mut dag = self.dag.clone();
+        let mut moved = 0;
+        if let Some(d) = dag.as_mut() {
+            moved = plan.hand_attrs_over(d, &self.sheet)?.moved;
+        }
+        doc.set_plan(&plan)?;
+        if let (true, Some(d)) = (moved > 0, &dag) {
+            doc.set_history(d)?;
+        }
+        Ok(())
     }
 
     /// What the last save wrote, once.
@@ -1362,6 +1695,19 @@ impl PlanState {
             Tone::Good,
         ));
         Ok(())
+    }
+
+    /// [`PlanState::export_svg`] as the window asks for it: a file that is there is replaced only
+    /// when the same order is given a second time.
+    pub fn export_svg_asking(&mut self, target: &Path, lang: Lang) -> Result<(), CadError> {
+        let again = self.replace_asked.take().is_some_and(|p| p == target);
+        if !again && target.exists() {
+            self.replace_asked = Some(target.to_path_buf());
+            let name = target.display().to_string();
+            self.note = Some(line(fill(Msg::PlReplaceAsk.tr(lang), &[&name]), Tone::Bad));
+            return Ok(());
+        }
+        self.export_svg(target, again, lang)
     }
 
     /// What the panel shows now.

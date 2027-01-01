@@ -31,7 +31,7 @@ pub(super) enum Answer {
 
 impl App {
     /// Whether the drawing sheet of the project that is open has changes that are not saved.
-    fn sheet_unsaved(&self) -> bool {
+    pub(super) fn sheet_unsaved(&self) -> bool {
         self.plans.dirty && self.plans_seen == self.win.path
     }
 
@@ -106,9 +106,8 @@ impl App {
                 self.refresh_branches();
             }
             Leave::Server(name) => {
-                if self.win.server_open_now(&name) {
-                    self.drop_sheet();
-                }
+                let name = name.trim().to_string();
+                self.server_start(crate::window::ServerAsk::Open { name }, ctx);
             }
             Leave::Quit => {
                 self.quit_agreed = true;
@@ -118,7 +117,7 @@ impl App {
     }
 
     /// Forgets the drawing sheet: the panel reads the one of the project again.
-    fn drop_sheet(&mut self) {
+    pub(super) fn drop_sheet(&mut self) {
         self.plans = PlanState::with_defaults();
         self.plans_seen = None;
     }
@@ -169,7 +168,16 @@ impl App {
                     self.perform(what, ctx);
                 }
             }
-            Answer::Discard => self.perform(what, ctx),
+            Answer::Discard => {
+                // the other answers drop work as the window changes; closing it changes nothing
+                // first, so the copies of what is thrown away are removed here
+                if matches!(what, Leave::Quit) {
+                    let (sketch, project) = self.replaced_by(&what);
+                    self.drop_copies(sketch, project);
+                    self.autosave = None;
+                }
+                self.perform(what, ctx)
+            }
             Answer::Cancel => {}
         }
     }

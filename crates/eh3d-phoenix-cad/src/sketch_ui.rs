@@ -1027,6 +1027,8 @@ pub struct SketchEditor {
     outside: crate::outside::Seen,
     /// True when the sketch has changes that are not saved.
     pub dirty: bool,
+    /// True when the sketch came from an encrypted branch of a file of the suite.
+    pub from_encrypted: bool,
     /// What the solver said about the sketch.
     pub report: Report,
     /// What a click would snap to, where the pointer is.
@@ -1080,6 +1082,7 @@ impl SketchEditor {
             path: None,
             outside: crate::outside::Seen::default(),
             dirty: false,
+            from_encrypted: false,
             report: Report {
                 health: Health::Empty,
                 dof: Some(0),
@@ -1123,6 +1126,7 @@ impl SketchEditor {
         self.name_input = self.sketch.name().to_string();
         self.reset_session();
         self.path = None;
+        self.from_encrypted = false;
         self.status = Status::Done(Msg::SketchNew, Vec::new());
         self.evaluate(false);
     }
@@ -3272,6 +3276,15 @@ impl SketchEditor {
             .constraints
             .retain(|id| self.sketch.constraint(*id).is_some());
         self.status = Status::Done(message, vec![name]);
+        // the sketch that comes back may hold values from before a variable changed
+        let restored = self.sketch.clone();
+        if let Err(e) = self
+            .sketch
+            .resolve_dimensions(&self.variables, &self.library)
+        {
+            self.sketch = restored;
+            self.status = Status::Error(e);
+        }
         self.evaluate(false);
     }
 
@@ -3288,6 +3301,7 @@ impl SketchEditor {
                 self.name_input = self.sketch.name().to_string();
                 self.reset_session();
                 self.path = Some(path.to_path_buf());
+                self.from_encrypted = false;
                 self.outside.remember(path);
                 self.evaluate(false);
                 self.fit();
@@ -3307,9 +3321,41 @@ impl SketchEditor {
         self.name_input = self.sketch.name().to_string();
         self.reset_session();
         self.path = None;
+        // the caller says where it came from
+        self.from_encrypted = false;
         self.evaluate(false);
         self.fit();
         self.status = Status::Ready;
+    }
+
+    /// The text a save of the sketch would write now: what a recovery copy holds.
+    pub fn recovery_text(&self) -> String {
+        file::to_text(&self.sketch)
+    }
+
+    /// Takes the work of a recovery copy of the sketch of `path` (none: one without a file of its
+    /// own). It is not saved: the file stays as it is until the person saves. False, and the
+    /// status says why, when the copy cannot be read; the sketch stays as it was.
+    pub fn recover(&mut self, bytes: &[u8], path: Option<&Path>) -> bool {
+        let read = std::str::from_utf8(bytes)
+            .map_err(|_| CadError::SketchFile("the file is not text".into()))
+            .and_then(file::from_text)
+            .and_then(|sketch| sketch.check_limits(&self.solver).map(|()| sketch));
+        match read {
+            Ok(sketch) => {
+                self.load_from_project(sketch);
+                if let Some(path) = path {
+                    self.outside.remember(path);
+                    self.path = Some(path.to_path_buf());
+                }
+                self.dirty = true;
+                true
+            }
+            Err(e) => {
+                self.status = Status::Error(e);
+                false
+            }
+        }
     }
 
     /// The sketch to keep in the project, under the name typed for it. The answer is `None`
@@ -6238,5 +6284,27 @@ mod tests {
             }
             assert_eq!(all_points(&e), want, "case {case}");
         }
+    }
+
+    #[test]
+    fn undoing_after_a_variable_changed_keeps_the_dimension_with_the_variable() {
+        let mut e = editor();
+        rectangle(&mut e);
+        pick(&mut e, &[1]);
+        e.add_constraint(ConstraintTool::Fixed);
+        pick(&mut e, &[5]);
+        e.add_dimension(DimTool::Length);
+        let id = e.constraint_rows().pop().unwrap().id;
+        let mut vars = Variables::new();
+        vars.set("width", mm(30.0)).unwrap();
+        e.set_variables(&vars);
+        e.edit_dimension(id, "width / 2 + 5 mm");
+        e.edit_dimension(id, "width / 2 + 6 mm");
+        vars.set("width", mm(60.0)).unwrap();
+        e.set_variables(&vars);
+        e.undo();
+        let row = e.constraint_rows().pop().unwrap();
+        assert_eq!(row.edit.as_deref(), Some("width / 2 + 5 mm"));
+        assert_eq!(row.value.as_deref(), Some("35"));
     }
 }

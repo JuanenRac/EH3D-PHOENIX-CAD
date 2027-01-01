@@ -118,13 +118,14 @@ pub fn table(parts: &BTreeMap<Id, PartInstance>) -> Result<Table, CadError> {
 /// The table as comma separated values: for each part its name, the part, the corner and the size
 /// in millimetres and the turn; and a last line `total` with the box of the assembly.
 pub fn table_csv(t: &Table) -> String {
+    use crate::plans::bom::csv_field;
     let mut out = String::from("name,part,x_mm,y_mm,z_mm,size_x_mm,size_y_mm,size_z_mm,turn\n");
     for r in &t.rows {
         let _ = writeln!(
             out,
             "{},{},{},{},{},{},{},{},{}",
-            r.name,
-            r.part,
+            csv_field(&r.name),
+            csv_field(&r.part),
             mm_text(r.min[0]),
             mm_text(r.min[1]),
             mm_text(r.min[2]),

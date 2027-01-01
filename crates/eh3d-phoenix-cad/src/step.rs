@@ -17,10 +17,10 @@
 //! The extrusions and pockets of sketches and the cooling fins are part of the same solid: their
 //! straight sides are flat faces and their arcs and circles exact cylinders. An island of a pocket
 //! that goes through its face is held by nothing, so it is a solid of its own. The placed parts and
-//! the turned and swept bodies are further solids of the file: a placed part and a turned body of
-//! a full turn with their exact faces (`parts` and `turned`), the others one flat face for each
-//! triangle of the surface that [`crate::solid`] makes of them (their round faces are the sides
-//! of the circle table, not cylinders).
+//! the turned and swept bodies are further solids of the file: placed parts and turned and
+//! swept bodies with their exact faces (`parts`, `turned` and `swept`), or, with
+//! `mesh.step_exact_turned = 0`, with one flat face for each triangle of the surface that
+//! [`crate::solid`] makes of them.
 //!
 //! The text is a pure function of the model: no date, no host, no program version. Lengths are in
 //! millimetres with the digits they have (at most six decimals, and seven for a radius of an odd

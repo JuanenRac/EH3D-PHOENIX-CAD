@@ -39,6 +39,8 @@ pub enum Kind {
     Text,
     /// Several words, each an argument of its own.
     Several,
+    /// Several files, one to a line, each an argument of its own (a path may hold spaces).
+    Files,
     /// A quantity with a unit.
     Quantity(&'static str),
     /// A whole number between two limits.
@@ -2498,7 +2500,7 @@ pub const COMMANDS: &[Command] = &[
             "ファイルを一つにまとめる"
         ],
         [
-            need("", FILEIN, Kind::Several),
+            need("", FILEIN, Kind::Files),
             need("--out", OUTF, Kind::Out),
             arg("--ascii", ASCIIW, Kind::Flag(false)),
             OVERW
@@ -3349,7 +3351,12 @@ pub fn line(
     out.args
         .extend(command.fixed.iter().map(|s| (*s).to_string()));
     for (i, a) in command.args.iter().enumerate() {
-        let value = values.get(i).map_or("", |v| v.trim());
+        let value = values.get(i).map_or("", String::as_str);
+        // the spaces of a password are part of it
+        let value = match a.kind {
+            Kind::ServerPassword | Kind::KeyPassword => value,
+            _ => value.trim(),
+        };
         if value.is_empty() {
             if a.required {
                 return Err(i);
@@ -3371,6 +3378,13 @@ pub fn line(
             Kind::Several => out
                 .args
                 .extend(value.split_whitespace().map(str::to_string)),
+            Kind::Files => out.args.extend(
+                value
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string),
+            ),
             _ => {
                 if option {
                     out.args.push(a.flag.to_string());
@@ -3386,6 +3400,32 @@ pub fn line(
         out.args.extend(["--config".to_string(), path.to_string()]);
     }
     Ok(out)
+}
+
+/// Whether the form of a command needs a field of its own for the password of an encrypted branch:
+/// it names a file of the suite, has no password field among its own and is not one of the server,
+/// which do not take it.
+pub fn takes_branch_password(command: &Command, values: &[String]) -> bool {
+    command.group != Group::Server
+        && command.args.iter().all(|a| a.kind != Kind::KeyPassword)
+        && values
+            .iter()
+            .flat_map(|v| v.lines())
+            .any(|v| v.trim().to_ascii_lowercase().ends_with(".eh3d"))
+}
+
+/// The line with the password of an encrypted branch, when one was typed.
+pub fn with_branch_password(mut line: Line, password: &str) -> Line {
+    if !password.is_empty() {
+        line.args.push("--password-stdin".to_string());
+        line.key_password = Some(password.to_string());
+    }
+    line
+}
+
+/// What the field of a password is called.
+pub fn password_label() -> &'static Words {
+    PASSWORD
 }
 
 /// The functions that do not exist yet, in the order of `docs/NOT_YET.md`: they are shown off in the window.
@@ -3421,26 +3461,6 @@ pub const NOT_YET: &[Words] = &[
         "スクリプトでのデータ繰り返しと関数",
     ],
     [
-        "glTF with colours and materials",
-        "glTF con colores y materiales",
-        "glTF con colori e materiali",
-        "glTF mit Farben und Materialien",
-        "glTF avec couleurs et matériaux",
-        "glTF com cores e materiais",
-        "带颜色材质的 glTF",
-        "色と材質付き glTF",
-    ],
-    [
-        "Broken sections, welding and roughness symbols on the project sheets",
-        "Secciones quebradas, soldadura y rugosidad en los planos del proyecto",
-        "Sezioni spezzate, saldature e rugosità nei fogli del progetto",
-        "Stufenschnitte, Schweiß- und Rauheitszeichen in den Projektblättern",
-        "Coupes brisées, soudures et rugosité dans les plans du projet",
-        "Cortes quebrados, soldadura e rugosidade nas folhas do projeto",
-        "项目图纸中的转折剖面、焊接与粗糙度符号",
-        "プロジェクト図面の折れ断面・溶接・粗さ記号",
-    ],
-    [
         "Finite elements and fluid flow",
         "Elementos finitos y fluidos",
         "Elementi finiti e fluidodinamica",
@@ -3469,16 +3489,6 @@ pub const NOT_YET: &[Words] = &[
         "Nervuras e outros apoios",
         "加强筋与其他支撑",
         "リブと支持形状",
-    ],
-    [
-        "Posts that follow the board",
-        "Postes que siguen a la placa",
-        "Colonnine che seguono la scheda",
-        "Dome folgen der Platine",
-        "Plots qui suivent la carte",
-        "Pilares que seguem a placa",
-        "随板移动的支柱",
-        "基板に追従するボス",
     ],
     [
         "Snaps and tabs for the lid",
@@ -3601,16 +3611,6 @@ pub const NOT_YET: &[Words] = &[
         "正確な干渉体積と頭形状",
     ],
     [
-        "Curved faces of placed parts in STEP",
-        "Caras curvas de piezas en STEP",
-        "Facce curve delle parti in STEP",
-        "Gekrümmte Teileflächen im STEP",
-        "Faces courbes des pièces en STEP",
-        "Faces curvas das peças em STEP",
-        "STEP 中零件曲面",
-        "STEP の部品曲面",
-    ],
-    [
         "Library inside the project and library editor",
         "Biblioteca en el proyecto y su editor",
         "Libreria nel progetto ed editor",
@@ -3639,16 +3639,6 @@ pub const NOT_YET: &[Words] = &[
         "Teste de autointerseção e união exata",
         "自相交检查与精确并集",
         "自己交差検査と正確な和",
-    ],
-    [
-        "Section in a view and PDF in the drawings",
-        "Sección en vista y PDF en planos",
-        "Sezione in vista e PDF nei disegni",
-        "Schnitt in Ansicht und PDF",
-        "Coupe dans une vue et PDF",
-        "Corte numa vista e PDF",
-        "视图剖面与 PDF 图纸",
-        "ビュー内断面と PDF",
     ],
     [
         "3D sweep paths and arcs at corners",
@@ -3709,16 +3699,6 @@ pub const NOT_YET: &[Words] = &[
         "Bloqueio de edição e janela de entrada",
         "服务器编辑锁与登录窗口",
         "編集ロックとログイン画面",
-    ],
-    [
-        "Union and difference of two meshes",
-        "Unión y diferencia de dos mallas",
-        "Unione e differenza di due mesh",
-        "Vereinigung und Differenz zweier Netze",
-        "Union et différence de deux maillages",
-        "União e diferença de duas malhas",
-        "两网格并差运算",
-        "2メッシュの和・差",
     ],
     [
         "All ISO limits and sizes over 500 mm",
@@ -3801,16 +3781,6 @@ pub const NOT_YET: &[Words] = &[
         "部品の実形状",
     ],
     [
-        "Encryption of a branch",
-        "Cifrado de una rama",
-        "Cifratura di un ramo",
-        "Verschlüsselung eines Zweigs",
-        "Chiffrement d'une branche",
-        "Cifra de um ramo",
-        "分支加密",
-        "ブランチの暗号化",
-    ],
-    [
         "Grid of variants edited in the window",
         "Rejilla de variantes editable",
         "Griglia di varianti modificabile",
@@ -3825,6 +3795,30 @@ pub const NOT_YET: &[Words] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_form_that_names_a_file_of_the_suite_takes_its_password() {
+        let (command, place) = COMMANDS
+            .iter()
+            .filter(|c| c.group != Group::Server)
+            .filter(|c| c.args.iter().all(|a| a.kind != Kind::KeyPassword))
+            .find_map(|c| {
+                let place = c
+                    .args
+                    .iter()
+                    .position(|a| matches!(a.kind, Kind::File(_)))?;
+                Some((c, place))
+            })
+            .unwrap();
+        let mut values = blank(command);
+        assert!(!takes_branch_password(command, &values));
+        values[place] = "box.eh3d".to_owned();
+        assert!(takes_branch_password(command, &values));
+        let line = with_branch_password(Line::default(), "a password of twelve");
+        assert_eq!(line.args, ["--password-stdin"]);
+        assert_eq!(line.key_password.as_deref(), Some("a password of twelve"));
+        assert_eq!(with_branch_password(Line::default(), ""), Line::default());
+    }
 
     #[test]
     fn every_command_of_the_help_has_its_form_and_no_form_is_of_a_command_that_is_not_there() {
@@ -3855,6 +3849,18 @@ mod tests {
             assert!(c.title.iter().all(|w| !w.is_empty()), "{}", c.id);
         }
         assert!(NOT_YET.iter().all(|w| w.iter().all(|s| !s.is_empty())));
+        // what exists is not shown as missing
+        for done in [
+            "glTF with colours and materials",
+            "Broken sections, welding and roughness symbols on the project sheets",
+            "Posts that follow the board",
+            "Curved faces of placed parts in STEP",
+            "Section in a view and PDF in the drawings",
+            "Union and difference of two meshes",
+            "Encryption of a branch",
+        ] {
+            assert!(NOT_YET.iter().all(|w| w[0] != done), "{done}");
+        }
     }
 
     #[test]
@@ -4037,5 +4043,22 @@ mod run_tests {
         assert!(ran.timed_out);
         assert_eq!(ran.code, None);
         assert!(started.elapsed() < Duration::from_secs(60));
+    }
+
+    #[test]
+    fn the_spaces_of_a_password_are_kept() {
+        let (command, at) = COMMANDS
+            .iter()
+            .find_map(|c| {
+                c.args
+                    .iter()
+                    .position(|a| matches!(a.kind, Kind::ServerPassword))
+                    .map(|at| (c, at))
+            })
+            .unwrap();
+        let mut values = vec!["x".to_string(); command.args.len()];
+        values[at] = " a b ".to_string();
+        let filled = line(command, &values, "en", None).unwrap();
+        assert_eq!(filled.server_password.as_deref(), Some(" a b "));
     }
 }

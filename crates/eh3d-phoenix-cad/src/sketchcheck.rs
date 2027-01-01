@@ -11,8 +11,8 @@
 //!
 //! The sketch is never changed: the solver works on a copy. The distance and the angle that count
 //! as "almost" are `check_near` and `check_angle` of the settings of the sketch. The exit code is
-//! the one of every check of the suite: 0 when there is nothing to report, 2 when there is, 1 when
-//! the command could not run.
+//! the one of every check of the suite: 0 when there is nothing to report, 1 when there is or the
+//! command could not run, 2 for a wrong use.
 
 use std::path::{Path, PathBuf};
 

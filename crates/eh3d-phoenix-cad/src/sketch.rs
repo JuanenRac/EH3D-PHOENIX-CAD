@@ -1165,6 +1165,11 @@ impl Sketch {
         }
         let mut image: BTreeMap<ElementId, ElementId> = BTreeMap::new();
         let mut moved: Vec<(ElementId, ElementId)> = Vec::new();
+        // where the points of the items are: an image that falls on one of them is that point
+        let places: Vec<(ElementId, (Length, Length))> = needed
+            .iter()
+            .filter_map(|id| self.point(*id).ok().map(|place| (*id, place)))
+            .collect();
         for id in needed {
             let here = self.point(id)?;
             let (x, y) = reflect(at(self, id)?);
@@ -1174,6 +1179,8 @@ impl Sketch {
             );
             if there == here {
                 image.insert(id, id);
+            } else if let Some((other, _)) = places.iter().find(|(_, place)| *place == there) {
+                image.insert(id, *other);
             } else {
                 let new = self.add_point(there.0, there.1)?;
                 image.insert(id, new);
@@ -1186,7 +1193,10 @@ impl Sketch {
                 continue;
             };
             let new = match entry.element {
-                Element::Point { .. } => (image[id] != *id).then_some(image[id]),
+                Element::Point { .. } => {
+                    let there = image[id];
+                    (!places.iter().any(|(point, _)| *point == there)).then_some(there)
+                }
                 Element::Line { a, b } => {
                     let (ia, ib) = (image[&a], image[&b]);
                     if (ia, ib) == (a, b) || (ia, ib) == (b, a) {
@@ -1207,7 +1217,12 @@ impl Sketch {
                     }
                 }
                 Element::Arc { center, start, end } => {
-                    Some(self.add_arc(image[&center], image[&end], image[&start])?)
+                    let (ic, from, to) = (image[&center], image[&end], image[&start]);
+                    if (ic, from, to) == (center, start, end) {
+                        None
+                    } else {
+                        Some(self.add_arc(ic, from, to)?)
+                    }
                 }
                 Element::Ellipse {
                     center,
@@ -1227,7 +1242,9 @@ impl Sketch {
                 }
                 Element::Spline { controls } => {
                     let moved = controls.map(|c| image[&c]);
-                    if moved == controls {
+                    let mut reversed = controls;
+                    reversed.reverse();
+                    if moved == controls || moved == reversed {
                         None
                     } else {
                         Some(self.add_spline(moved)?)
@@ -1334,6 +1351,11 @@ impl Sketch {
         let (p, pa, pb) = (at(corner)?, at(far_a)?, at(far_b)?);
         let (da, db) = ((pa.0 - p.0, pa.1 - p.1), (pb.0 - p.0, pb.1 - p.1));
         let (la, lb) = (da.0.hypot(da.1), db.0.hypot(db.1));
+        // a line with both ends in one place has no direction: every comparison below would be
+        // false and the arc would land on the origin
+        if la < 1.0 || lb < 1.0 {
+            return Err(bad_element("a line with no length has no corner to round"));
+        }
         let (u, v) = ((da.0 / la, da.1 / la), (db.0 / lb, db.1 / lb));
         let cross = u.0 * v.1 - u.1 * v.0;
         if cross.abs() < 1e-9 {
@@ -2710,6 +2732,20 @@ mod tests {
     }
 
     #[test]
+    fn a_corner_with_a_line_of_no_length_is_refused() {
+        let mut s = sketch();
+        let p = s.add_point(mm(5), mm(5)).unwrap();
+        let same = s.add_point(mm(5), mm(5)).unwrap();
+        let pb = s.add_point(mm(5), mm(15)).unwrap();
+        let a = s.add_line(p, same).unwrap();
+        let b = s.add_line(p, pb).unwrap();
+        let before = s.clone();
+        assert!(s.round_corner(a, b, mm(2)).is_err());
+        assert!(s.round_corner(b, a, mm(2)).is_err());
+        assert_eq!(s, before);
+    }
+
+    #[test]
     fn a_corner_that_cannot_be_rounded_leaves_the_sketch_as_it_was() {
         let mut s = sketch();
         let p = s.add_point(mm(0), mm(0)).unwrap();
@@ -3332,5 +3368,19 @@ mod tests {
             other => panic!("{other:?}"),
         }
         s.validate().unwrap();
+    }
+
+    #[test]
+    fn a_line_that_is_its_own_mirror_image_is_not_drawn_twice() {
+        let mut s = sketch();
+        let o = s.add_point(mm(0), mm(0)).unwrap();
+        let top = s.add_point(mm(0), mm(10)).unwrap();
+        let axis = s.add_line(o, top).unwrap();
+        let p = s.add_point(mm(-10), mm(5)).unwrap();
+        let q = s.add_point(mm(10), mm(5)).unwrap();
+        let line = s.add_line(p, q).unwrap();
+        let before = s.clone();
+        assert!(s.mirror(&[line], axis, true).unwrap().is_empty());
+        assert_eq!(s, before);
     }
 }

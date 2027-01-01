@@ -378,7 +378,8 @@ impl Window {
                             ));
                         }
                     }
-                    _ => lines.push(Msg::MatesDraftClear.tr(lang).to_string()),
+                    Some(_) => lines.push(Msg::MatesDraftClear.tr(lang).to_string()),
+                    None => lines.extend(trial.interference_unchecked()),
                 }
             }
         }

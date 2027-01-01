@@ -16,10 +16,10 @@
 //! * `select`, `params`, `panels`: selectors over the stable names, the table of the parameters
 //!   and the flat templates of the faces (on any project, `.eh3d` included).
 //!
-//! The exit code is the one of every check of the suite: 0 when everything agrees, 2 when the
-//! verification did not pass, 1 when the command could not run. Only `cad`, `docs/cad` and the
-//! metadata of `common` are written; the branch of the board is only read. Times are given with
-//! `--time`: the program does not read the clock into a file.
+//! The exit code is the one of every check of the suite: 0 when everything agrees, 1 when the
+//! verification did not pass or the command could not run, 2 for a wrong use. Only `cad`,
+//! `docs/cad` and the metadata of `common` are written; the branch of the board is only read.
+//! Times are given with `--time`: the program does not read the clock into a file.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
@@ -203,11 +203,14 @@ pub fn open_encrypted(
 }
 
 fn run_with(command: &str, args: &[String], password: Option<&Password>) -> Answer {
-    let file = args
-        .iter()
-        .map(Path::new)
-        .find(|p| eh3dfile::is_eh3d(p))
-        .filter(|_| command != "eh3d-sign");
+    let mut files = args.iter().map(Path::new).filter(|p| eh3dfile::is_eh3d(p));
+    // `eh3d-save A B` writes its second file; the others write the only one they are given
+    let file = if command == "eh3d-save" {
+        files.next_back()
+    } else {
+        files.next()
+    }
+    .filter(|_| command != "eh3d-sign");
     let signed = file.map(signing::standing).unwrap_or_default();
     let (mut out, ok) = match command {
         "eh3d-sign" => sign(args, password)?,
@@ -961,6 +964,14 @@ pub(crate) fn cut_openings(
         return Ok((out, false));
     };
     taken.board.placement = mech.board.as_ref().and_then(|b| b.placement);
+    // the openings are cut for the board as it was taken: when pcb has moved on, that is said
+    let moved_on = board_now(&mut project, &s.lib).is_ok_and(|(mut now, _)| {
+        now.board.placement = taken.board.placement;
+        !boardart::changes(&taken, &now).is_empty()
+    });
+    if moved_on {
+        line(&mut out, Msg::SuiteBoardStale, lang, &[]);
+    }
     let done = boardfit::apply_openings(&s.lib, &mut mech, &taken, clearance).map_err(say(lang))?;
     let mut ok = true;
     for (name, outcome) in &done {
@@ -1217,8 +1228,15 @@ fn panels(args: &[String]) -> Answer {
     )?;
     let (project, target) = two_words(&a, "a project and the drawing to write (.dxf or .svg)")?;
     let s = settings(a.value("--config"))?;
-    let width = length(&a, "--sheet-width", "600 mm")?;
-    let gap = length(&a, "--gap", "5 mm")?;
+    // the sheet of the settings, as `eh3d-publish` lays the same faces out
+    let mut width = s.ui.suite.sheet_width;
+    if a.value("--sheet-width").is_some() {
+        width = length(&a, "--sheet-width", "0 mm")?;
+    }
+    let mut gap = s.ui.suite.sheet_gap;
+    if a.value("--gap").is_some() {
+        gap = length(&a, "--gap", "0 mm")?;
+    }
     let lower = target.to_ascii_lowercase();
     let dxf = if lower.ends_with(".dxf") {
         true
@@ -1460,6 +1478,11 @@ mod tests {
             .contains("<g id=\"top\">"));
         assert!(call(&["panels", &f, &text(&drawing)]).is_err());
         assert!(call(&["panels", &f, "faces.pdf"]).is_err());
+        // the width of the sheet of the settings is the one used when none is given
+        let narrow = dir.path("narrow.cfg");
+        std::fs::write(&narrow, "[suite]\nsheet_width = 1 mm\n").unwrap();
+        let other = text(&dir.path("narrow.svg"));
+        assert!(call(&["panels", &f, &other, "--config", &text(&narrow)]).is_err());
         // a sealed branch takes nothing more
         passed(&["eh3d-save", source, &f, "--seal", "tester", "--time", "T1"]);
         let refused = call(&["eh3d-save", source, &f]).unwrap_err();
@@ -1540,5 +1563,23 @@ mod tests {
             passed(&["eh3d-check", &f]);
             passed(&["eh3d-info", &f]);
         }
+    }
+
+    #[test]
+    fn saving_over_a_signed_file_from_another_suite_file_says_the_signature_is_gone() {
+        let dir = Scratch::new("oversigned");
+        let source = text(&dir.path("a.eh3d"));
+        let target = text(&dir.path("b.eh3d"));
+        let key = text(&dir.path("my.key"));
+        let first = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/frame.phoenixproj");
+        let second = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/box.phoenixproj");
+        passed(&["eh3d-save", first, &source]);
+        passed(&["eh3d-save", second, &target]);
+        passed(&["eh3d-keygen", "--out", &key]);
+        passed(&["eh3d-sign", &target, "--key", &key]);
+        let out = passed(&["eh3d-save", &source, &target, "--overwrite", "--lang", "en"]);
+        let mut warning = String::new();
+        line(&mut warning, Msg::SignatureRemoved, Lang::En, &[&target]);
+        assert!(out.contains(&warning), "{out}");
     }
 }

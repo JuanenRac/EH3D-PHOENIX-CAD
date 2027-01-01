@@ -32,6 +32,10 @@ pub enum ReadWarning {
     NonFinite(usize),
     /// The file is binary although its header starts with `solid`.
     BinaryWithSolidHeader,
+    /// A text file stops after a facet without the `endsolid` that closes its solid.
+    MissingEndSolid,
+    /// The file names no unit of length: millimetres were assumed.
+    UnitAssumed,
     /// Something of the file is not read (what).
     Ignored(String),
     /// A STEP file has faces on a surface of revolution or of linear extrusion, read as the
@@ -40,6 +44,9 @@ pub enum ReadWarning {
     /// A STEP file was read with the parts of its assemblies moved to the places that their
     /// occurrences give them, which has only been checked against files written for the tests.
     UnverifiedPlacement,
+    /// A STEP file was read with the placements off although its assemblies place parts: the
+    /// places that were not used and the copies that are therefore missing.
+    AssemblyNotPlaced(usize, usize),
 }
 
 impl ReadWarning {
@@ -50,9 +57,12 @@ impl ReadWarning {
             ReadWarning::Truncated(..) => "truncated",
             ReadWarning::NonFinite(_) => "non_finite",
             ReadWarning::BinaryWithSolidHeader => "binary_with_solid_header",
+            ReadWarning::MissingEndSolid => "missing_end_solid",
+            ReadWarning::UnitAssumed => "unit_assumed",
             ReadWarning::Ignored(_) => "ignored",
             ReadWarning::UnverifiedSweptSurface => "unverified_swept_surface",
             ReadWarning::UnverifiedPlacement => "unverified_placement",
+            ReadWarning::AssemblyNotPlaced(..) => "assembly_not_placed",
         }
     }
 }
@@ -72,7 +82,7 @@ pub struct StlFile {
     pub warnings: Vec<ReadWarning>,
 }
 
-/// The farthest a coordinate may be from the origin, in millimetres (a million kilometres).
+/// The farthest a coordinate may be from the origin, in millimetres (a thousand kilometres).
 const FAR_MM: f64 = 1.0e9;
 
 fn too_far(t: &[f64; 9]) -> bool {
@@ -293,6 +303,9 @@ fn read_text(
     }
     if in_facet {
         return Err("the file ends inside a facet".to_owned());
+    }
+    if current.is_some() {
+        warnings.push(ReadWarning::MissingEndSolid);
     }
     solids.retain(|(_, t)| !t.is_empty());
     if solids.is_empty() {

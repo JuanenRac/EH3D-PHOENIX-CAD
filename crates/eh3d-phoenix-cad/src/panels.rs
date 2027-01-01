@@ -654,6 +654,16 @@ pub fn clearance_text_in(
             fill(Msg::ReportConflictMore.tr(lang), &[&more.to_string()])
         );
     }
+    for (a, b) in report.unmeasured.iter().take(settings.max_pairs) {
+        let _ = writeln!(
+            out,
+            "{}",
+            fill(
+                Msg::ClrUnmeasured.tr(lang),
+                &[&clearance::name_of(parts, a), &clearance::name_of(parts, b)]
+            )
+        );
+    }
     let _ = writeln!(
         out,
         "{}",

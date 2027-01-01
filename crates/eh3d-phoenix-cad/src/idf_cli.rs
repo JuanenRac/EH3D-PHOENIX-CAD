@@ -128,6 +128,16 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
     let mut targets = vec![target.as_path()];
     targets.extend(drawing.as_deref());
     check_all(&targets, a.has("--overwrite"), a.lang)?;
+    // the project is written last: its folder is looked at before anything else is written
+    if let Some((path, _)) = &project {
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if folder.is_some_and(|p| !p.is_dir()) || path.is_dir() {
+            return Err(format!(
+                "{}: the folder does not exist or the name is a folder (nothing was written)",
+                path.display()
+            ));
+        }
+    }
     if let Some((path, _)) = &project {
         if path.exists() && !a.has("--overwrite") {
             let name = path.display().to_string();
@@ -149,6 +159,16 @@ fn import(args: &[String]) -> Result<(String, bool), String> {
         out.push_str(&fill(
             Msg::IdfLeftOut.tr(a.lang),
             &[&left[0], &left[1], &left[2]],
+        ));
+        out.push('\n');
+    }
+    if got.library_loops_left + got.library_repeats > 0 {
+        out.push_str(&fill(
+            Msg::IdfLibraryLeft.tr(a.lang),
+            &[
+                &got.library_loops_left.to_string(),
+                &got.library_repeats.to_string(),
+            ],
         ));
         out.push('\n');
     }
@@ -295,5 +315,24 @@ mod tests {
         )
         .is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_import_with_a_folder_that_does_not_exist_writes_nothing() {
+        let dir = crate::testfolder::TestFolder::new("idfnofolder");
+        let at = |n: &str| dir.join(n).display().to_string();
+        fs::write(at("in.json"), BOARD).unwrap();
+        run("idf-export", &args(&[&at("in.json"), &at("b.emn")])).unwrap();
+        assert!(run(
+            "idf-import",
+            &args(&[
+                &at("b.emn"),
+                &at("out.json"),
+                "--project",
+                &at("missing/box.phoenixproj"),
+            ]),
+        )
+        .is_err());
+        assert!(!dir.join("out.json").exists());
     }
 }

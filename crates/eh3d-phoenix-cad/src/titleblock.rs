@@ -218,9 +218,11 @@ pub fn layout(
             text: label.tr(lang).to_owned(),
         });
         if !value.is_empty() {
+            // the lower two rows are cut in two; a long value takes smaller letters
+            let cell = if top < y1 - 1.5 * r { w / 2.0 } else { w };
             items.push(Item::Text {
                 at: (left + 0.5, top - 0.88 * r),
-                height: 0.4 * r,
+                height: (0.4 * r).min((cell - 1.0) / letters(value)),
                 text: value.to_owned(),
             });
         }
@@ -232,14 +234,24 @@ pub fn layout(
     }
 }
 
+/// How many heights of the letters a text takes along its line, on the generous side: the
+/// characters of the Chinese and Japanese writing are as wide as high, the others narrower.
+fn letters(text: &str) -> f64 {
+    text.chars()
+        .map(|c| if u32::from(c) >= 0x2e80 { 1.0 } else { 0.65 })
+        .sum()
+}
+
 /// A text for the DXF file: printable ASCII as it is, any other character as `\U+XXXX` (the
 /// escape that the DXF readers understand), and a character that does not fit in four digits as
 /// a question mark.
 pub fn dxf_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    // `%%` and the backslash start orders for other programs
+    let percent = text.contains("%%");
     for ch in text.chars() {
         let code = u32::from(ch);
-        if (0x20..0x7f).contains(&code) {
+        if (0x20..0x7f).contains(&code) && ch != '\\' && !(percent && ch == '%') {
             out.push(ch);
         } else if code <= 0xffff && !ch.is_control() {
             out.push_str(&format!("\\U+{code:04X}"));
@@ -351,6 +363,25 @@ row = 6 mm
     }
 
     #[test]
+    fn a_long_value_takes_smaller_letters_that_stay_inside_its_cell() {
+        let long = TitleBlockSettings {
+            number: "N".repeat(MAX_TEXT),
+            ..settings()
+        };
+        let b = layout(&long, "box", "1:2", (150.0, 0.0), Lang::En);
+        let height = |wanted: &str| {
+            b.items.iter().find_map(|i| match i {
+                Item::Text { height, text, .. } if text == wanted => Some(*height),
+                _ => None,
+            })
+        };
+        // 80 letters in the 49 mm of half a block, and a short value as it always was
+        let small = height(&"N".repeat(MAX_TEXT)).unwrap();
+        assert!(letters(&"N".repeat(MAX_TEXT)) * small <= 49.0 + 1e-9);
+        assert_eq!(height("Ana"), Some(0.4 * 8.0));
+    }
+
+    #[test]
     fn the_cells_say_their_name_in_the_language_and_hold_the_values() {
         let texts = |lang| -> Vec<String> {
             layout(&settings(), "box", "1:2", (150.0, 0.0), lang)
@@ -440,5 +471,12 @@ row = 6 mm
         assert!(s.set_field("title", "two\nlines").is_err());
         assert_eq!(s, kept);
         assert!(s.set_field("title", &"x".repeat(MAX_TEXT)).is_ok());
+    }
+
+    #[test]
+    fn what_other_programs_read_as_an_order_is_written_as_codes() {
+        assert_eq!(dxf_text("50%%d"), "50\\U+0025\\U+0025d");
+        assert_eq!(dxf_text("a\\P"), "a\\U+005CP");
+        assert_eq!(dxf_text("50% more"), "50% more");
     }
 }

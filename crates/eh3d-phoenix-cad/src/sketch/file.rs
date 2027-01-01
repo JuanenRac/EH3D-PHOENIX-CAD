@@ -9,8 +9,8 @@
 //! The file has its own version in its first line (1, or 2 when the sketch has a kind of constraint
 //! that came with the second version: `collinear`, `point_line_distance`, `line_angle`,
 //! `concentric`, `symmetric_lines` and `symmetric_circles`; a program that reads only version 1 refuses such a file with its version, and a
-//! file of version 1 that has one of those kinds is refused; 3 when a dimension is a reference one, and 4 when the sketch has an ellipse or a span
-//! of a spline), and the same text is what the domain `sketch`
+//! file of version 1 that has one of those kinds is refused; 3 when a dimension is a reference one, 4 when the sketch has an ellipse or a span
+//! of a spline, and 5 when a constraint names the semi-axes of one), and the same text is what the domain `sketch`
 //! of the project file holds for each sketch. One line for the header, one for the name, one for the plane, one for the counters of
 //! the identifiers and then one line for each element and each constraint, in the order they
 //! were added:

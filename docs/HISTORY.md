@@ -59,7 +59,7 @@ The nodes are listed by id; the ids are UUID v7 and never change, so a node keep
 
 `prism.rs` keeps a solid as a set of boxes aligned with the axes, `[min, max)` in whole nanometres, that do not overlap, in a **canonical form**: the same solid is always the same list of boxes, so two solids are equal when `==` says so. The three booleans are exact and use no library: the coordinates of both operands cut space into a grid, each cell is inside or outside each operand, the operation is a rule on the two answers, and the cells that are inside are put back together after the planes where nothing changes have been taken out. The work grows with the number of cells, so it is limited by `history.max_cells` and `history.max_prisms` (`PHOENIX-CAD-053`). The volume is an exact whole number of cubic nanometres.
 
-What this does not do: a shape that is not a box (a cylinder, a rounded edge) has no representation here, and nothing in this module is written to a STEP file or a mesh yet. The rule of the geometry kernel is in the record 0014.
+What this does not do: a shape that is not a box (a cylinder, a rounded edge) has no representation here, and nothing in this module is written to a STEP file yet. The rule of the geometry kernel is in the record 0014.
 
 ## Measuring a solid
 
@@ -99,7 +99,7 @@ The section `[history]` lives in `phoenix-cad-history.default.cfg` (printed by `
 
 ## The command
 
-`eh3d-phoenix-cad history-check PROJECT [--text] [--lang CODE] [--config FILE]` builds the history of a project and reports every node (`node,name,state,code,detail`, or lines for a person with `--text`). It exits with 0 when every node was built, with **1** when the verification did not pass (a node failed or inherits a failure) and with 1 when it could not run. `history-graph` writes the graph for Graphviz.
+`eh3d-phoenix-cad history-check PROJECT [--text] [--lang CODE] [--config FILE]` builds the history of a project and reports every node (`node,name,state,code,detail`, or lines for a person with `--text`). It exits with 0 when every node was built, with **1** when the verification did not pass (a node failed or inherits a failure) or it could not run, and with 2 for a wrong use. `history-graph` writes the graph for Graphviz.
 
 `eh3d-phoenix-cad script-run SCRIPT [--out PROJECT] [--text] [--overwrite] [--config FILE] [--lang CODE]` writes a history from a script and builds it (`docs/SCRIPT.md`); it refuses while `script.enabled` is 0 and exits like `history-check`.
 

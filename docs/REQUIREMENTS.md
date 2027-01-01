@@ -1,6 +1,6 @@
 # EH3D-PHOENIX-CAD: requirements
 
-This register is the single source of the state of each capability. Status values: planned, prototype, implemented, validated. The 42 requirements (FCAD-001 to FCAD-042) are `prototype`: none is validated and nothing has run on a machine. High test coverage is not proof of geometric or electrical correctness, so each requirement says how it will be checked and what result is expected.
+This register is the single source of the state of each capability. Status values: planned, prototype, implemented, validated. The 45 requirements (FCAD-001 to FCAD-045) are `prototype`: none is validated and nothing has run on a machine. High test coverage is not proof of geometric or electrical correctness, so each requirement says how it will be checked and what result is expected.
 
 | Requirement | Description | Status | How it will be checked | Expected result | Known limits |
 |---|---|---|---|---|---|

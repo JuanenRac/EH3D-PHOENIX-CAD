@@ -14,7 +14,7 @@ The next step after the history of features is the 2D drawing: views, dimensions
 4. A view is drawn from the exact edges of the prism solid: an edge is a line of the grid with an odd number of cells round it or a diagonal pair; visible and hidden are told with integer depth for the front, top and right, and by testing the line of sight, to the nanometre, for the isometric view. The work is limited by settings and refused beyond them (`PHOENIX-CAD-053`).
 5. Every tuned value is in the section `[sheet]` of a settings file: formats, scales, the style of the dimensions, the title block, the layers and the limits. There is one view of the drawing, with no beginner and advanced modes.
 6. The files are SVG, PDF (the writer that already draws the sheets of the box) and a simple DXF, deterministic, and the bill as comma separated values. No dependency is added.
-7. `drawing-check` has the exit codes of every check of the suite (0 passes, 2 the verification did not pass, 1 it could not run); `drawing-export` writes nothing while the check does not pass unless it is forced.
+7. `drawing-check` has the exit codes of every check of the suite (0 passes, 1 the verification did not pass or it could not run, 2 a wrong use; this record first gave 2 to a verification that did not pass, and the code changed since); `drawing-export` writes nothing while the check does not pass unless it is forced.
 
 ## Consequences
 

@@ -19,7 +19,7 @@ use crate::enclosure::Face;
 use crate::export::Format;
 use crate::lang::{fill, Lang, Msg};
 use crate::panels::{default_drawing_name, Panel, PanelState, SketchFormat};
-use crate::plans::panel::{FormAction, PlanForm, PlanState, Tone as PlanTone};
+use crate::plans::panel::{FormAction, PlanForm, PlanState, SheetItem, Tone as PlanTone};
 use crate::plans::prim::{Anchor as PlanAnchor, Shape as PlanShape};
 use crate::scene::{Kind, Line2};
 use crate::shot::{ShotRequest, ShotTheme, StartView, PATIENCE_FRAMES};
@@ -70,7 +70,9 @@ mod leave;
 mod modelview;
 #[cfg(test)]
 mod paneltests;
+mod recovery;
 mod ribbon;
+mod serverwait;
 mod signing;
 mod texts;
 mod themefile;
@@ -218,6 +220,8 @@ struct App {
     panels: PanelState,
     /// The panel of the settings of the server, made the first time the server panel opens.
     link: Option<crate::linkpane::LinkPane>,
+    /// The call to the server that is waited for.
+    server_wait: Option<serverwait::ServerWait>,
     /// What the frame has to do with the panels, asked by the commands of the menus.
     pending_dock: Vec<DockAction>,
     /// The panels that are to be the tab on show of their group.
@@ -277,6 +281,8 @@ struct App {
     notice: Option<Notifier>,
     /// What the notice does is shown after it was turned on, until the person closes it.
     notice_explain: bool,
+    /// The recovery copies of work that is not saved; none in the picture mode.
+    autosave: Option<crate::autosave::Autosave>,
 }
 
 /// What the notice of a new version says about this program.
@@ -384,6 +390,7 @@ impl App {
             ignore_drag: false,
             report_open: false,
             link: None,
+            server_wait: None,
             pending_dock: Vec::new(),
             pending_active: Vec::new(),
             recent_added: Vec::new(),
@@ -412,6 +419,7 @@ impl App {
             plans_seen: None,
             notice: None,
             notice_explain: false,
+            autosave: None,
         }
     }
 
@@ -980,6 +988,7 @@ impl App {
     /// starts as the settings say, and the name suggested follows the project.
     fn export_dialog(&mut self, format: Format) {
         self.win.export_format = format;
+        self.win.export_fabrication = false;
         self.dialog = Some(Dialog {
             suite: None,
             browser: Browser::new(self.folder(), &[format.extension()]),
@@ -2221,12 +2230,26 @@ impl App {
                             if ui.button(Msg::CompareFileDo.tr(lang)).clicked() {
                                 compare_file = true;
                             }
-                            if ui.button(Msg::CompareServerDo.tr(lang)).clicked() {
+                            if ui
+                                .add_enabled(
+                                    self.server_wait.is_none(),
+                                    egui::Button::new(Msg::CompareServerDo.tr(lang)),
+                                )
+                                .clicked()
+                            {
                                 compare_server = true;
                             }
                         });
                     }
                     Panel::Server => {
+                        // one call at a time: nothing is ordered while one is waited for
+                        if self.server_wait.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(Msg::ServerWaiting.tr(lang));
+                            });
+                            ui.disable();
+                        }
                         ui.horizontal(|ui| {
                             ui.label(Msg::FieldServerName.tr(lang));
                             ui.add(
@@ -2426,7 +2449,9 @@ impl App {
                 self.panels.server_name.clone(),
                 self.panels.server_comment.clone(),
             );
-            self.win.server_save_now(&name, &comment);
+            if let Some(ask) = self.win.server_save_ask(&name, &comment) {
+                self.server_start(ask, ctx);
+            }
         }
         if server_open {
             let name = self.panels.server_name.clone();
@@ -2438,16 +2463,25 @@ impl App {
         }
         if compare_server {
             let name = self.panels.server_name.clone();
-            self.panels.compare_text = self.win.compare_with_server_now(&name);
+            match self.win.server_name_for(&name) {
+                Some(name) => self.server_start(crate::window::ServerAsk::Compare { name }, ctx),
+                None => {
+                    self.panels.compare_text = Msg::CompareNoFile.tr(self.win.lang).to_string();
+                }
+            }
         }
         if server_list {
             let query = self.panels.server_query.clone();
-            self.panels.server_list = self.win.server_list_now(&query);
+            let query = query.trim().to_string();
+            self.server_start(crate::window::ServerAsk::List { query }, ctx);
         }
         if server_check || server_report {
             let kind = if server_check { "check" } else { "report" };
             let name = self.panels.server_name.clone();
-            self.panels.server_list = self.win.server_station_now(kind, &name);
+            match self.win.server_station_ask(kind, &name) {
+                Ok(ask) => self.server_start(ask, ctx),
+                Err(text) => self.panels.server_list = text,
+            }
         }
         if title_apply {
             let fields = self.panels.title_fields.clone();
@@ -2541,7 +2575,12 @@ impl App {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        match show_dialog(ctx, &mut dialog, self.win.lang) {
+        match show_dialog(
+            ctx,
+            &mut dialog,
+            &mut self.win.export_fabrication,
+            self.win.lang,
+        ) {
             None => self.dialog = Some(dialog),
             Some(Outcome::Cancel) => self.name_asked = None,
             Some(Outcome::Pick(path)) => {
@@ -2654,7 +2693,12 @@ fn style_of(line: &Line2, board: Color32) -> (Color32, f32) {
 
 /// Draws the window that opens a file (or asks for the name of the file to write) and says what
 /// the person chose.
-fn show_dialog(ctx: &egui::Context, d: &mut Dialog, lang: Lang) -> Option<Outcome> {
+fn show_dialog(
+    ctx: &egui::Context,
+    d: &mut Dialog,
+    fabrication: &mut bool,
+    lang: Lang,
+) -> Option<Outcome> {
     let mut outcome = None;
     let mut open = true;
     let title = match (d.sketch, d.save.is_some()) {
@@ -2750,6 +2794,9 @@ fn show_dialog(ctx: &egui::Context, d: &mut Dialog, lang: Lang) -> Option<Outcom
             ui.separator();
             if d.export.is_some() || d.suite == Some(SuiteAsk::SaveAs) {
                 ui.checkbox(&mut d.overwrite, Msg::ExportOverwrite.tr(lang));
+            }
+            if d.export.is_some_and(Format::takes_fabrication) {
+                ui.checkbox(fabrication, Msg::ExportFabrication.tr(lang));
             }
             ui.horizontal(|ui| {
                 if let Some(name) = d.save.as_mut() {
@@ -3427,6 +3474,7 @@ impl App {
     /// What is done at the start of every frame: a file dropped on the window is opened, the keys
     /// of the model or of the sketch are read.
     fn begin_frame(&mut self, ctx: &egui::Context) {
+        self.server_poll(ctx);
         self.drew_view3d = false;
         self.drew_sketch = false;
         // the limits of the attachments follow the settings; a file dropped on their panel is
@@ -3434,14 +3482,14 @@ impl App {
         self.attachments.set_limits(self.win.ui.attachments.clone());
         let dropped = self.attachments.take_drop(ctx, suitewin::opens_file);
         // a file dropped while a question waits is not opened
-        let waiting = self.asking.is_some() || self.leaving.is_some();
+        let waiting = self.asking.is_some() || self.leaving.is_some() || self.recovery_waits();
         if let Some(p) = dropped.first().filter(|_| !waiting) {
             self.leave(leave::Leave::File(p.to_path_buf()), ctx);
         }
         if self.workspace == StartView::Sketch {
             self.sketch.lang = self.win.lang;
             self.sketch.set_variables(&self.win.mech.vars);
-            if self.asking.is_none() && self.leaving.is_none() {
+            if self.asking.is_none() && self.leaving.is_none() && !self.recovery_waits() {
                 self.sketch_keys(ctx);
             }
         } else if !ctx.egui_wants_keyboard_input()
@@ -3475,6 +3523,8 @@ impl App {
         self.unlock_window(ctx);
         self.changed_window(ctx);
         self.leave_window(ctx);
+        self.recovery_window(ctx);
+        self.autosave_tick(ctx, std::time::Instant::now());
         self.shot_tick(ctx);
     }
 
@@ -3588,7 +3638,7 @@ impl App {
         // the project that is open is read when it changes
         if self.plans_seen != self.win.path {
             self.plans_seen = self.win.path.clone();
-            self.plans = PlanState::with_defaults();
+            self.plans = self.win.plan_state();
             if let Some(path) = self.win.path.clone() {
                 if let Err(e) = self.plans.load(&path, lang) {
                     self.plans.note = Some(PlanState::error_line(&e, lang));
@@ -3597,6 +3647,9 @@ impl App {
         }
         let mut action: Option<&'static str> = None;
         let mut form_action: Option<FormAction> = None;
+        let mut removed: Option<SheetItem> = None;
+        let mut undo = false;
+        let items = self.plans.removable(lang);
         let choices = self.plans.view_choices();
         let kinds = self.plans_form.kinds(&self.plans);
         let mut toggles: Vec<(String, bool)> = Vec::new();
@@ -3625,6 +3678,12 @@ impl App {
                 if ui.button(Msg::PlExport.tr(lang)).clicked() {
                     action = Some("svg");
                 }
+                if ui
+                    .add_enabled(self.plans.can_undo(), egui::Button::new(Msg::Undo.tr(lang)))
+                    .clicked()
+                {
+                    undo = true;
+                }
             }
         });
         let lines = self.plans.lines(lang);
@@ -3643,6 +3702,18 @@ impl App {
             if has_sheet && !choices.is_empty() {
                 // one set of buttons, with no modes: the sheet is changed from here and by dragging
                 let form = &mut self.plans_form;
+                egui::CollapsingHeader::new(Msg::RemoveVariable.tr(lang))
+                    .id_salt("plans_remove")
+                    .show(ui, |ui| {
+                        for (item, name) in &items {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("x").clicked() {
+                                    removed = Some(*item);
+                                }
+                                ui.label(name.as_str());
+                            });
+                        }
+                    });
                 egui::CollapsingHeader::new(Msg::PlEditSheet.tr(lang))
                     .default_open(true)
                     .show(ui, |ui| {
@@ -3754,6 +3825,20 @@ impl App {
                             }
                             if ui.button(Msg::PlAddChain.tr(lang)).clicked() {
                                 form_action = Some(FormAction::Chain);
+                            }
+                            for (label, what, how) in [
+                                (Msg::PlSetField, FormAction::Field, "title=Bracket"),
+                                (
+                                    Msg::PlSetPart,
+                                    FormAction::Part,
+                                    "part: material; description",
+                                ),
+                                (Msg::PlAddBalloon, FormAction::Balloon, "part"),
+                                (Msg::PlSetTol, FormAction::Tolerance, "d1: +0.1 -0.05"),
+                            ] {
+                                if ui.button(label.tr(lang)).on_hover_text(how).clicked() {
+                                    form_action = Some(what);
+                                }
                             }
                             if ui
                                 .button(Msg::PlAddStack.tr(lang))
@@ -3994,6 +4079,17 @@ impl App {
                 self.plans.note = Some(PlanState::error_line(&e, lang));
             }
         }
+        if let Some(item) = removed {
+            if let Err(e) = self.plans.remove(item, lang) {
+                self.plans.note = Some(PlanState::error_line(&e, lang));
+            }
+        }
+        if undo {
+            if let Err(e) = self.plans.undo(lang) {
+                self.plans.note = Some(PlanState::error_line(&e, lang));
+            }
+        }
+        let before = self.plans.plan.clone();
         for (name, lock) in toggles {
             let r = if lock {
                 self.plans.toggle_locked(&name, lang)
@@ -4017,13 +4113,17 @@ impl App {
             Some("svg") => match self.win.path.clone() {
                 Some(path) => self
                     .plans
-                    .export_svg(&path.with_extension("svg"), false, lang),
+                    .export_svg_asking(&path.with_extension("svg"), lang),
                 None => Ok(()),
             },
             _ => Ok(()),
         };
         if let Err(e) = result {
             self.plans.note = Some(PlanState::error_line(&e, lang));
+        }
+        // a save is where the history of the sheet starts again
+        if action != Some("save") {
+            self.plans.remember(before);
         }
     }
 
@@ -4194,6 +4294,10 @@ impl App {
         if let Some(kept) = self.sketch.sketch_for_project() {
             if self.win.keep_sketch(kept) {
                 self.sketch.mark_kept();
+                // what came encrypted stays so, whichever of the two took it from the other
+                let sealed = self.win.from_encrypted || self.sketch.from_encrypted;
+                self.win.from_encrypted = sealed;
+                self.sketch.from_encrypted = sealed;
             } else {
                 // refused by the model: the sketch panel says why and keeps its unsaved mark
                 self.sketch.status = self.win.status.clone();
@@ -4365,6 +4469,7 @@ impl Shell {
         // the passwords of encrypted branches live in memory only while the window is open
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.app.borrow_mut().may_close() {
+                self.app.borrow_mut().close_copies();
                 crate::eh3dfile::forget_all();
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -4626,6 +4731,7 @@ fn make_window(start: Start) -> Result<(Window, SketchEditor, StartView), String
     win.sketch_settings = start.solver;
     if let Some(path) = &start.config {
         win.use_history_config(path)?;
+        win.use_sheet_config(path)?;
     }
     if let Some(path) = start.project {
         // a file of the suite opens as it does from the menu, signatures told
@@ -4637,6 +4743,7 @@ fn make_window(start: Start) -> Result<(Window, SketchEditor, StartView), String
     } else if let Some(first) = win.mech.sketches.first() {
         // the sketches of a project are in its file; the one next to it is only an import
         sketch.load_from_project(first.clone());
+        sketch.from_encrypted = win.from_encrypted;
     } else if start.view == StartView::Sketch {
         // the sketch of a project is the file next to it
         let next_to = win.path.as_deref().map(sketch_file::sibling_path);
@@ -4681,6 +4788,10 @@ pub fn run(start: Start) -> Result<(), String> {
             if let Some(mode) = app.theme_path.as_deref().and_then(themefile::load) {
                 apply_look(&cc.egui_ctx, mode);
             }
+            // the copies of drawings without a file go to the folder of the user too
+            let folder = eh3d_dock::recent_store::user_dir(&|name| std::env::var(name).ok())
+                .map(|dir| dir.join(crate::autosave::FOLDER));
+            app.autosave = Some(crate::autosave::Autosave::new(folder));
             // the path of the signing key used last lives in the folder of the user too
             app.key_store = KeyStore::for_user(Phoenix::Cad);
             open_asked(&mut app, viewer, cut, sign);
