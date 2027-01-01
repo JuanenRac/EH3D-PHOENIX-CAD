@@ -4962,10 +4962,10 @@ impl Window {
         self.dirty = true;
         self.status = match units {
             Some(u) => Status::Done(
-                Msg::UnitsSet,
+                Msg::UnitsSetDone,
                 vec![u.unit.suffix().to_string(), u.decimals.to_string()],
             ),
-            None => Status::Done(Msg::UnitsCleared, Vec::new()),
+            None => Status::Done(Msg::UnitsClearedDone, Vec::new()),
         };
         self.refresh();
         true
@@ -10858,8 +10858,9 @@ mass: "
         assert!(w.dirty);
         assert_eq!(
             w.status,
-            Status::Done(Msg::UnitsSet, vec!["in".to_string(), "3".to_string()])
+            Status::Done(Msg::UnitsSetDone, vec!["in".to_string(), "3".to_string()])
         );
+        assert!(w.status.text(Lang::En).contains("Undo does not"));
         // a length typed with no unit is in the unit of the project
         assert_eq!(w.parse_text("2").unwrap(), parse_length("2 in").unwrap());
         let path = dir.0.join("inches.phoenixproj");
@@ -10898,7 +10899,7 @@ mass: "
         })));
         assert_eq!(w.fields[0].text, "10.0 cm");
         assert!(w.set_project_units(None));
-        assert_eq!(w.status, Status::Done(Msg::UnitsCleared, Vec::new()));
+        assert_eq!(w.status, Status::Done(Msg::UnitsClearedDone, Vec::new()));
         assert_eq!(w.fields[0].text, "100.000 mm");
         let path = dir.0.join("cleared.phoenixproj");
         assert!(w.save_to(&path));

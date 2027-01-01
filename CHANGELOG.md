@@ -25,6 +25,16 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Two programs that save the same file at once no longer share a temporary file.
+
+- Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.
+
+- Importing an original says how many of its solids are not closed surfaces.
+
+- Changing the units of a project says that undo does not take the change back.
+
+- The documentation says that a narrow part can be missed by the hidden lines of the isometric view, and that a circle of holes does not turn the holes.
+
 - Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
 
 - The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes

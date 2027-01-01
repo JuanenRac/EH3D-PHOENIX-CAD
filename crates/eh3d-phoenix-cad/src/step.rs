@@ -3537,28 +3537,23 @@ mod tests {
 
     #[test]
     fn a_sphere_swept_by_part_of_a_turn_is_read_back_with_its_volume() {
+        // the sketch is drawn with its axis as x: turned about y it is another body with no sphere
+        let axis = crate::revolve::Axis::X;
         for kind in ["ball", "cap", "belt"] {
-            for axis in [crate::revolve::Axis::X, crate::revolve::Axis::Y] {
-                for degrees in [45, 90, 180, 270, 350] {
-                    // the sketch is drawn with its axis as x, so turned about y it is another
-                    // body with no sphere
-                    if axis == crate::revolve::Axis::Y {
-                        continue;
-                    }
-                    let e = with_turned_by(round_about_the_axis(kind), axis, degrees);
-                    let text = export_step(&e).unwrap();
-                    assert_references_in_order(&text);
-                    assert_every_edge_once_each_way(&text);
-                    assert_eq!(count(&text, "SPHERICAL_SURFACE"), 1, "{kind} {degrees}");
-                    let read = read_back(&text);
-                    let body = read.iter().find(|b| b.0 == "spindle").expect("the body");
-                    let exact = e.turned().values().next().unwrap().volume_nm3().unwrap() as f64;
-                    let volume = body.1.volume_nm3();
-                    assert!(
-                        (volume - exact).abs() < 0.01 * exact,
-                        "{kind} {degrees}: read {volume}, exact {exact}"
-                    );
-                }
+            for degrees in [45, 90, 180, 270, 350] {
+                let e = with_turned_by(round_about_the_axis(kind), axis, degrees);
+                let text = export_step(&e).unwrap();
+                assert_references_in_order(&text);
+                assert_every_edge_once_each_way(&text);
+                assert_eq!(count(&text, "SPHERICAL_SURFACE"), 1, "{kind} {degrees}");
+                let read = read_back(&text);
+                let body = read.iter().find(|b| b.0 == "spindle").expect("the body");
+                let exact = e.turned().values().next().unwrap().volume_nm3().unwrap() as f64;
+                let volume = body.1.volume_nm3();
+                assert!(
+                    (volume - exact).abs() < 0.01 * exact,
+                    "{kind} {degrees}: read {volume}, exact {exact}"
+                );
             }
         }
     }

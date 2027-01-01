@@ -572,7 +572,14 @@ fn run_project_units(args: &[String]) -> Result<bool, String> {
     if !win.set_project_units(units) {
         return Err(win.status.text(lang));
     }
-    let told = win.status.text(lang);
+    // the command line has no undo, so it says only what was set
+    let told = match units {
+        Some(u) => fill(
+            Msg::UnitsSet.tr(lang),
+            &[u.unit.suffix(), &u.decimals.to_string()],
+        ),
+        None => Msg::UnitsCleared.tr(lang).to_owned(),
+    };
     if !win.save_to(&target) {
         return Err(win.status.text(lang));
     }
