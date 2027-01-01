@@ -1131,6 +1131,14 @@ fn import(args: &[String]) -> Answer {
             &done.triangles.to_string(),
         ],
     );
+    if done.open > 0 {
+        line(
+            &mut out,
+            Msg::SuiteImportedOpen,
+            a.lang,
+            &[&done.open.to_string()],
+        );
+    }
     out.push_str(&format!("{BRANCH}/{REPORT_FILE}\n"));
     Ok((out, true))
 }

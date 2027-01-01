@@ -26,6 +26,16 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Two programs that save the same file at once no longer share a temporary file.
+
+- Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.
+
+- Importing an original says how many of its solids are not closed surfaces.
+
+- Changing the units of a project says that undo does not take the change back.
+
+- The documentation says that a narrow part can be missed by the hidden lines of the isometric view, and that a circle of holes does not turn the holes.
+
 - Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
 
 - The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes
@@ -157,6 +167,7 @@ All notable changes to this project are documented here.
 - **Pictures of the README:** taken again with the current window of the program.
 
 - **A wrong use ends with exit code 2 (changes behaviour):** options that do not go together and values that a command does not accept ended with 1 in many commands; they now end with 2, as the other wrong uses already did. A check that does not pass, and a command that cannot run, still end with 1. The help and the documents that said 2 for a check that does not pass are corrected.
+- The workflows use the current releases of the checkout, Python setup, artifact upload, artifact download and build attestation actions, the same ones other repositories of the suite use, so that no step runs on the retired Node 20 runtime.
 
 ## [0.2.7] - CAD: sketches on faces, shortcuts, outside-change warnings and version notice
 

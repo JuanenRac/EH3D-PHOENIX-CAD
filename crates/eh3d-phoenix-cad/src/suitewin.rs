@@ -313,6 +313,8 @@ pub struct Imported {
     pub solids: usize,
     /// Their triangles.
     pub triangles: usize,
+    /// How many of the solids are surfaces with a hole: an edge that only one triangle has.
+    pub open: usize,
     /// The report that was kept next to the original.
     pub report: ConversionReport,
 }
@@ -379,6 +381,11 @@ pub fn import_original(
         name: name.to_owned(),
         solids: read.bodies.len(),
         triangles,
+        open: read
+            .bodies
+            .iter()
+            .filter(|b| crate::meshcheck::analyse(&b.mesh).open_edges > 0)
+            .count(),
         report,
     })
 }
@@ -772,6 +779,21 @@ mod tests {
     }
 
     #[test]
+    fn an_import_reads_a_mesh_with_the_limits_of_the_settings() {
+        let dir = Scratch::new("win-import-limits");
+        let obj = dir.path("quad.obj");
+        std::fs::write(&obj, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n").unwrap();
+        let mut mesh = Settings::defaults().mesh;
+        mesh.read_max_triangles = 1;
+        let how = SaveSettings::default();
+        let refused = import_original(&dir.path("p.eh3d"), &obj, &mesh, &how).unwrap_err();
+        assert!(
+            refused.text(Lang::En).contains("more than 1 triangles"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
     fn an_import_keeps_the_original_and_says_what_was_read() {
         let dir = Scratch::new("win-import");
         let file = dir.path("p.eh3d");
@@ -781,6 +803,8 @@ mod tests {
         let how = SaveSettings::default();
         let done = import_original(&file, &stl, &mesh, &how).unwrap();
         assert_eq!((done.solids, done.triangles), (1, 1));
+        // one triangle is no solid
+        assert_eq!(done.open, 1);
         assert_eq!(
             bytes_of(&file, BRANCH).get("origin/part.stl").unwrap(),
             STL.as_bytes()
