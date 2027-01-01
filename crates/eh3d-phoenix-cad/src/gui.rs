@@ -522,6 +522,12 @@ impl App {
                         &done.triangles.to_string(),
                     ],
                 )];
+                if done.open > 0 {
+                    lines.push(fill(
+                        Msg::SuiteImportedOpen.tr(lang),
+                        &[&done.open.to_string()],
+                    ));
+                }
                 lines.extend(suitewin::report_lines(&done.report, lang));
                 self.suite_note = Some((Msg::SuiteImportTitle, lines));
                 true

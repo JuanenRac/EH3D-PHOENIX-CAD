@@ -27,6 +27,10 @@ All notable changes to this project are documented here.
 
 - Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.
 
+- Importing an original says how many of its solids are not closed surfaces.
+
+- Changing the units of a project says that undo does not take the change back.
+
 - Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
 
 - The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes
