@@ -805,7 +805,7 @@ mod tests {
             .unwrap();
         let turn = [
             ("axis", "2"),
-            ("angle", "45"),
+            ("angle", "45 deg"),
             ("cx", "5 mm"),
             ("cy", "5 mm"),
             ("cz", "0 mm"),
