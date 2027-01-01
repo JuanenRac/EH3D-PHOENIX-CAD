@@ -1028,7 +1028,7 @@ pub struct SketchEditor {
     /// True when the sketch has changes that are not saved.
     pub dirty: bool,
     /// True when the sketch came from an encrypted branch of a file of the suite.
-    pub(crate) from_encrypted: bool,
+    pub from_encrypted: bool,
     /// What the solver said about the sketch.
     pub report: Report,
     /// What a click would snap to, where the pointer is.

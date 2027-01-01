@@ -606,7 +606,7 @@ pub struct Window {
     pub(crate) unlocked_file: Option<PathBuf>,
     /// True when the project in the window came from (or was written into) an encrypted branch:
     /// it stays so under another name, until another project takes its place.
-    pub(crate) from_encrypted: bool,
+    pub from_encrypted: bool,
     /// The name and the tag of the version of the server this window opened or saved, or was told about.
     pub(crate) server_seen: Option<(String, String)>,
     /// The drawing and the sketch name an import was refused for because the project has that name.
