@@ -31,7 +31,7 @@ pub(super) enum Answer {
 
 impl App {
     /// Whether the drawing sheet of the project that is open has changes that are not saved.
-    fn sheet_unsaved(&self) -> bool {
+    pub(super) fn sheet_unsaved(&self) -> bool {
         self.plans.dirty && self.plans_seen == self.win.path
     }
 
@@ -168,7 +168,16 @@ impl App {
                     self.perform(what, ctx);
                 }
             }
-            Answer::Discard => self.perform(what, ctx),
+            Answer::Discard => {
+                // the other answers drop work as the window changes; closing it changes nothing
+                // first, so the copies of what is thrown away are removed here
+                if matches!(what, Leave::Quit) {
+                    let (sketch, project) = self.replaced_by(&what);
+                    self.drop_copies(sketch, project);
+                    self.autosave = None;
+                }
+                self.perform(what, ctx)
+            }
             Answer::Cancel => {}
         }
     }

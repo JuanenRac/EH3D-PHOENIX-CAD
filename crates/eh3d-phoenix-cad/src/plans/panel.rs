@@ -1637,6 +1637,23 @@ impl PlanState {
         self.evaluate(lang)
     }
 
+    /// Puts the sheet of the panel, as [`PlanState::save`] would, into a document held in memory.
+    pub(crate) fn put_into(&self, doc: &mut Document) -> Result<(), CadError> {
+        let Some(mut plan) = self.plan.clone() else {
+            return Ok(());
+        };
+        let mut dag = self.dag.clone();
+        let mut moved = 0;
+        if let Some(d) = dag.as_mut() {
+            moved = plan.hand_attrs_over(d, &self.sheet)?.moved;
+        }
+        doc.set_plan(&plan)?;
+        if let (true, Some(d)) = (moved > 0, &dag) {
+            doc.set_history(d)?;
+        }
+        Ok(())
+    }
+
     /// What the last save wrote, once.
     pub(crate) fn take_written(&mut self) -> Option<Written> {
         self.written.take()

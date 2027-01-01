@@ -11,6 +11,8 @@ All notable changes to this project are documented here.
 
 ### Added
 
+- **Recovery copies of work that is not saved:** while the project or the sketch has changes that are not saved, the window writes a copy every 5 minutes next to the drawing (`box.phoenixproj.autosave`, and `box.phoenixproj.sketch.autosave` for a sketch edited inside a project), never over the drawing itself and written whole or not at all. The new setting `autosave.minutes` of the window settings changes the time; 0 writes none. Opening a drawing that has a copy newer than itself offers to recover it or to delete it (in the eight languages), and saving or discarding removes it. A drawing that has no file yet is copied into `recovery-phoenix-cad` in the settings folder of the user and offered at the next start. The copy of a `.eh3d` file whose branch is encrypted is encrypted with the same password, and when that cannot be done no copy is written. Work that came from an encrypted branch is never copied in clear, also after another project is opened, a new one is started or it is saved under a plain name. Tried only by the tests, never on a screen.
+
 - **The panel of the drawing sheet fills what had no button:** the fields of the title block, the material and name of a part, balloons and the tolerance of a dimension.
 
 - **The model for fabrication can be exported:** in the export window with a tick box, and with `--fabrication` in `export` (STL, OBJ, 3MF, GLB and STEP), the holes are written with the compensation of `[printer] hole_compensation`. It is not the default, and another format refuses the option.

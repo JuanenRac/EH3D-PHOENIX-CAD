@@ -96,6 +96,7 @@
 #![warn(missing_docs)]
 
 pub mod assembly;
+pub mod autosave;
 pub mod balance;
 pub mod boardart;
 pub mod boardfit;
