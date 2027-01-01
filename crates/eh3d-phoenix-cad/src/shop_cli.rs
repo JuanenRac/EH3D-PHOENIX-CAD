@@ -226,13 +226,14 @@ fn split(args: &[String]) -> Result<(String, bool), String> {
     for (((name, mesh), target), beside) in pieces.into_iter().zip(&targets).zip(&partial) {
         let triangles = mesh.triangles.len().to_string();
         let volume = d(mesh.volume_nm3() / 1.0e18, 3);
+        let inwards = mesh.volume_nm3() < 0.0;
         if let Err(e) = write_out(beside, &[Body::new(name.clone(), mesh)], &a, &ui, schema) {
             discard(&partial);
             return Err(e);
         }
-        written.push((name, triangles, volume, target));
+        written.push((name, triangles, volume, inwards, target));
     }
-    for ((name, triangles, volume, target), beside) in written.into_iter().zip(&partial) {
+    for ((name, triangles, volume, inwards, target), beside) in written.into_iter().zip(&partial) {
         if let Err(e) = std::fs::rename(beside, target) {
             discard(&partial);
             return Err(format!("{}: {e}", target.display()));
@@ -242,6 +243,9 @@ fn split(args: &[String]) -> Result<(String, bool), String> {
             Msg::ShopPiece,
             &[&name, &triangles, &volume, &target.display().to_string()],
         ));
+        if inwards {
+            text.push_str(&line(&a, Msg::ShopCavity, &[&name]));
+        }
     }
     text.push_str(&line(&a, Msg::ShopPieces, &[&targets.len().to_string()]));
     // pieces of an earlier run beyond the last one stay: they are told apart from the new ones
@@ -785,6 +789,18 @@ mod tests {
 
     fn cube() -> Mesh {
         block([0.0; 3], [10.0, 10.0, 10.0])
+    }
+
+    #[test]
+    fn the_cavity_of_a_hollow_part_is_told_apart_from_a_part() {
+        let dir = folder();
+        let mut hollow = block([2.0; 3], [8.0; 3]);
+        for t in &mut hollow.triangles {
+            t.swap(1, 2);
+        }
+        let both = stl(&dir, "hollow.stl", &[cube(), hollow]);
+        let (text, _) = run("mesh-split", &args(&[&s(&both), &s(&dir.join("p.stl"))])).unwrap();
+        assert_eq!(text.matches("turned inwards").count(), 1, "{text}");
     }
 
     #[test]

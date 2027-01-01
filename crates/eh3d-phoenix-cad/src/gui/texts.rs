@@ -17,6 +17,10 @@ pub(super) struct TextsForm {
     language: Lang,
     title: String,
     description: String,
+    /// The title and the description as the file has them for this language.
+    read: (String, String),
+    /// What was typed in other languages and not written yet.
+    drafts: Vec<(Lang, String, String)>,
     /// What the last reading or writing said, and whether all was in order.
     said: Option<(String, bool)>,
 }
@@ -36,9 +40,37 @@ impl TextsForm {
         TextsForm {
             file: suitewin::current_file(win),
             language,
+            read: (title.clone(), description.clone()),
+            drafts: Vec::new(),
             title,
             description,
             said,
+        }
+    }
+
+    /// Shows the form read for another language: what was typed and not written is kept, and comes
+    /// back with its language.
+    fn switch(&mut self, mut next: TextsForm) {
+        let mut drafts = std::mem::take(&mut self.drafts);
+        drafts.retain(|d| d.0 != self.language);
+        if self.title != self.read.0 || self.description != self.read.1 {
+            let title = std::mem::take(&mut self.title);
+            let description = std::mem::take(&mut self.description);
+            drafts.push((self.language, title, description));
+        }
+        if let Some((_, title, description)) = drafts.iter().find(|d| d.0 == next.language) {
+            next.title.clone_from(title);
+            next.description.clone_from(description);
+        }
+        next.drafts = drafts;
+        *self = next;
+    }
+
+    /// The texts of `language` are in the file now.
+    fn written(&mut self, language: Lang, title: &str, description: &str) {
+        self.drafts.retain(|d| d.0 != language);
+        if self.language == language {
+            self.read = (title.to_owned(), description.to_owned());
         }
     }
 }
@@ -97,7 +129,7 @@ impl App {
                 }
             });
         if let Some(language) = chosen {
-            *form = TextsForm::read(&self.win, language);
+            form.switch(TextsForm::read(&self.win, language));
         }
         let asked = write.then(|| (form.language, form.title.clone(), form.description.clone()));
         if !open {
@@ -126,11 +158,46 @@ impl App {
             description,
         );
         if let Some(form) = &mut self.texts {
+            if said.is_ok() {
+                form.written(language, title, description);
+            }
             form.said = Some(match said {
                 Ok(text) => (text, true),
                 Err(why) => (why, false),
             });
         }
         self.refresh_branches();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(language: Lang, title: &str) -> TextsForm {
+        TextsForm {
+            file: None,
+            language,
+            title: title.to_owned(),
+            description: String::new(),
+            read: (title.to_owned(), String::new()),
+            drafts: Vec::new(),
+            said: None,
+        }
+    }
+
+    #[test]
+    fn what_is_typed_stays_while_another_language_is_looked_at() {
+        let mut shown = form(Lang::En, "Box");
+        shown.title = "Box of tools".into();
+        shown.switch(form(Lang::Es, "Caja"));
+        assert_eq!(shown.title, "Caja");
+        shown.switch(form(Lang::En, "Box"));
+        assert_eq!(shown.title, "Box of tools");
+        shown.written(Lang::En, "Box of tools", "");
+        shown.switch(form(Lang::Es, "Caja"));
+        shown.switch(form(Lang::En, "Box of tools"));
+        assert_eq!(shown.title, "Box of tools");
+        assert!(shown.drafts.is_empty());
     }
 }

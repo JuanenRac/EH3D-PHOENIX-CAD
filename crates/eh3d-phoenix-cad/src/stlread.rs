@@ -82,7 +82,7 @@ pub struct StlFile {
     pub warnings: Vec<ReadWarning>,
 }
 
-/// The farthest a coordinate may be from the origin, in millimetres (a million kilometres).
+/// The farthest a coordinate may be from the origin, in millimetres (a thousand kilometres).
 const FAR_MM: f64 = 1.0e9;
 
 fn too_far(t: &[f64; 9]) -> bool {

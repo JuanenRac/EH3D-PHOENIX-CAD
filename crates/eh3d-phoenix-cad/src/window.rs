@@ -2384,13 +2384,21 @@ impl Window {
     /// settings (see [`crate::clearance`]), with the parts where the mates put them.
     pub fn clearance_report(&self) -> Result<crate::clearance::Report, CadError> {
         let placed = self.built.enclosure.try_placed_parts()?;
-        crate::clearance::find(&placed, &self.settings.clearance)
+        crate::clearance::find_all(
+            &placed,
+            &self.settings.clearance,
+            &self.settings.design.assembly,
+        )
     }
 
     /// The pairs that are too close as lines of text in the language of the window.
     pub fn clearance_text(&self) -> Result<String, CadError> {
         let placed = self.placed_parts()?;
-        let report = crate::clearance::find(&placed, &self.settings.clearance)?;
+        let report = crate::clearance::find_all(
+            &placed,
+            &self.settings.clearance,
+            &self.settings.design.assembly,
+        )?;
         Ok(crate::panels::clearance_text_in(
             &report,
             &placed,
@@ -2402,7 +2410,11 @@ impl Window {
     /// The pairs that are too close as comma separated values.
     pub fn clearance_csv_text(&self) -> Result<String, CadError> {
         let placed = self.built.enclosure.try_placed_parts()?;
-        let report = crate::clearance::find(&placed, &self.settings.clearance)?;
+        let report = crate::clearance::find_all(
+            &placed,
+            &self.settings.clearance,
+            &self.settings.design.assembly,
+        )?;
         Ok(crate::clearance::report_csv(
             &report,
             &placed,
@@ -2641,7 +2653,12 @@ impl Window {
                 })
             }
             Panel::Clearance => self.placed_parts().and_then(|placed| {
-                crate::clearance::find(&placed, &self.settings.clearance).map(|report| {
+                crate::clearance::find_all(
+                    &placed,
+                    &self.settings.clearance,
+                    &self.settings.design.assembly,
+                )
+                .map(|report| {
                     panels::clearance_text_in(&report, &placed, &self.settings.clearance, lang)
                 })
             }),

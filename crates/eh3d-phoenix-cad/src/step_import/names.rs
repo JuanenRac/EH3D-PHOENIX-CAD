@@ -500,7 +500,6 @@ pub(super) fn solid_names(reader: &Reader<'_>, solids: &[usize]) -> Vec<StepName
             names.product_id = product_id;
             let mut found: Vec<Step> = Vec::new();
             index.paths(d, &mut Vec::new(), &mut vec![d], &mut found);
-            found.retain(|(path, _)| !path.is_empty());
             (names.occurrences, names.placements) = found.into_iter().unzip();
         }
         names.label = shown(&names);
@@ -512,7 +511,8 @@ pub(super) fn solid_names(reader: &Reader<'_>, solids: &[usize]) -> Vec<StepName
 
 /// The name shown for a solid, before the repeats are told apart.
 pub(super) fn shown(n: &StepNames) -> String {
-    if let Some(path) = n.occurrences.first() {
+    // an occurrence without a single name places the solid all the same; it does not name it
+    if let Some(path) = n.occurrences.first().filter(|path| !path.is_empty()) {
         let ends_with_own = path
             .rsplit(" / ")
             .next()
@@ -897,7 +897,9 @@ pub(super) mod tests {
         }
         let text = file(&[tetra(1000, "plate"), product(1300, "", "", 1100), levels]);
         let names = read_step_names(&text, &limits()).unwrap();
-        assert!(names[0].occurrences.is_empty());
+        // the places are kept although they have no name, and no more than the most
+        assert!(!names[0].occurrences.is_empty());
+        assert!(names[0].occurrences.len() <= MAX_PATHS + 1);
         assert_eq!(names[0].label, "plate");
     }
 }

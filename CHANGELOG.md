@@ -25,6 +25,44 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
+
+- The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes
+
+- Documentation and comments: the version of the sketch file and of the mechanical domain, the number of requirements, distances and STEP files; the solver counts five equations for a constraint at most
+
+- A 3MF model far beyond the limit of triangles is refused before it is taken apart in memory
+
+- The forms of the tools that name a `.eh3d` file have a password field, so an encrypted project can be used from them
+
+- `mesh-split` says which of its pieces is a closed cavity and not a part
+
+- Portuguese messages write "suite" as in Portugal
+
+- The "Not yet" tab no longer lists what the program already does
+
+- Documentation: the kinds of mate, the versions of the mechanical domain, what the STEP file holds, where the history uses the triangle booleans and what is no longer missing
+
+- The outline of an ellipse or of a spline can be named to be extruded, like that of a circle or a line
+
+- A number field of the tool forms shows what is sent: a required one holds its least value, an optional one left alone shows a dash and sends nothing
+
+- A long value of the title block is written with smaller letters so that it stays inside its cell
+
+- An occurrence of a STEP assembly that has no name places its part like a named one
+
+- A 3MF file with no build list gives each part once: an object that another one is made of is not also a solid of its own
+
+- The window of the title and description keeps what was typed in a language while another one is looked at
+
+- The suite commands use the settings file: `panels` takes the size and gap of the sheet, the import of an original takes the reading limits, and cutting the openings says when the board has changed since it was taken
+
+- A sketch whose constraints can only be met by leaving a line, an arc or an ellipse with no length is reported as not solved
+
+- A piece turned a quarter turn stays on its line of the bill of materials and of the cutting list instead of making a second line
+
+- The clearance check names the pairs of parts whose boxes overlap without sharing volume, whose distance it cannot measure, instead of leaving them out
+
 - The bill of the window says why its list by sets cannot be made instead of leaving it out
 
 - Rounding a corner with a line that has no length is refused instead of adding an arc at the origin

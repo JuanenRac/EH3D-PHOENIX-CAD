@@ -234,6 +234,8 @@ pub(super) struct Toolbox {
     values: Vec<String>,
     /// The password typed again, for the commands that put a new lock on something.
     again: String,
+    /// The password of an encrypted branch, for a command with no password field of its own.
+    branch_password: String,
     /// The field that is being browsed for, and its folder.
     browse: Option<(usize, Browser)>,
     confirm: bool,
@@ -256,6 +258,7 @@ impl Toolbox {
             command,
             values: toolbox::blank(command),
             again: String::new(),
+            branch_password: String::new(),
             browse: None,
             confirm: false,
             running: None,
@@ -272,6 +275,7 @@ impl Toolbox {
         self.group = command.group;
         self.values = toolbox::blank(command);
         self.again.clear();
+        self.branch_password.clear();
         self.browse = None;
         self.confirm = false;
         self.answer.clear();
@@ -545,8 +549,13 @@ impl App {
                             controls::unit_field(ui, value, unit, 0.5, 140.0);
                         }
                         Kind::Count(low, high) => {
+                            fill_count(value, a.required, low);
                             let mut number = value.parse::<i64>().unwrap_or(low);
-                            let drag = egui::DragValue::new(&mut number).range(low..=high);
+                            let mut drag = egui::DragValue::new(&mut number).range(low..=high);
+                            // an optional field that is left alone sends nothing and shows none
+                            if value.is_empty() {
+                                drag = drag.custom_formatter(|_, _| "-".to_owned());
+                            }
                             if ui.add(drag).changed() {
                                 *value = number.to_string();
                             }
@@ -582,6 +591,15 @@ impl App {
                             );
                         }
                     });
+                    ui.end_row();
+                }
+                if toolbox::takes_branch_password(command, &form.values) {
+                    ui.label(say(toolbox::password_label(), lang));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.branch_password)
+                            .password(true)
+                            .desired_width(220.0),
+                    );
                     ui.end_row();
                 }
                 if sets_a_password(command) {
@@ -660,7 +678,13 @@ impl App {
             .settings_file()
             .filter(|p| p.is_file())
             .map(|p| p.display().to_string());
-        let line = toolbox::line(command, &form.values, lang.code(), config.as_deref());
+        let typed = if toolbox::takes_branch_password(command, &form.values) {
+            form.branch_password.as_str()
+        } else {
+            ""
+        };
+        let line = toolbox::line(command, &form.values, lang.code(), config.as_deref())
+            .map(|line| toolbox::with_branch_password(line, typed));
         ui.horizontal(|ui| {
             let ready = allowed && repeated && line.is_ok() && form.running.is_none();
             let asks = WRITES_SUITE.contains(&command.id);
@@ -873,6 +897,13 @@ fn setting_field(ui: &mut egui::Ui, key: &Key, value: &mut String) -> bool {
     }
 }
 
+/// The number a required count starts with: the one that is shown is the one that is sent.
+fn fill_count(value: &mut String, required: bool, low: i64) {
+    if required && value.is_empty() {
+        *value = low.to_string();
+    }
+}
+
 #[cfg(test)]
 mod password_tests {
     use super::*;
@@ -908,5 +939,18 @@ mod password_tests {
             assert!(toolbox::command(id).is_some(), "{id}");
             assert!(WRITES_SUITE.contains(&id), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::fill_count;
+
+    #[test]
+    fn the_number_a_required_count_shows_is_its_value_and_an_optional_one_stays_empty() {
+        let (mut required, mut optional) = (String::new(), String::new());
+        fill_count(&mut required, true, 8);
+        fill_count(&mut optional, false, 8);
+        assert_eq!((required.as_str(), optional.as_str()), ("8", ""));
     }
 }

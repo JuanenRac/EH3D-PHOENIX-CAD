@@ -846,7 +846,7 @@ const TEXTS: &[Row] = &[
             "File di progetto della suite rifiutato",
             "スイートのプロジェクトファイルが拒否されました",
             "套件项目文件被拒绝",
-            "Ficheiro de projeto da suíte recusado",
+            "Ficheiro de projeto da suite recusado",
         ],
     ),
     (
@@ -859,7 +859,7 @@ const TEXTS: &[Row] = &[
             "Ramo del file della suite non utilizzabile",
             "スイートファイルのブランチを使用できません",
             "套件文件的分支不可用",
-            "Ramo do ficheiro da suíte não utilizável",
+            "Ramo do ficheiro da suite não utilizável",
         ],
     ),
     (

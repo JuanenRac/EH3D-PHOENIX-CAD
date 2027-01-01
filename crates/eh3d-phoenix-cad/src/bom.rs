@@ -137,6 +137,9 @@ pub fn from_list(list: &List, cost: &CostSettings) -> Result<Bom, CadError> {
     type Key = (Kind, bool, bool, String, String, [i64; 3], i128, i128);
     let mut groups: BTreeMap<Key, (u32, &Row)> = BTreeMap::new();
     for r in &list.rows {
+        // a piece turned by quarter turns has the same three sizes in another order
+        let mut sizes = r.size;
+        sizes.sort_unstable();
         // a part is known by the part of its library, a body by its own name
         let who = if r.turned || r.swept {
             r.name.clone()
@@ -149,7 +152,7 @@ pub fn from_list(list: &List, cost: &CostSettings) -> Result<Bom, CadError> {
             r.swept,
             who,
             r.material.clone(),
-            r.size,
+            sizes,
             r.volume_nm3,
             r.mass_ug,
         );
@@ -162,9 +165,13 @@ pub fn from_list(list: &List, cost: &CostSettings) -> Result<Bom, CadError> {
     let mut lines = Vec::with_capacity(groups.len());
     let (mut pieces, mut volume, mut mass, mut subtotal) = (0u32, 0i128, 0i128, 0i128);
     let overflow = |what: &'static str| CadError::Overflow(what);
-    for (i, ((kind, turned, swept, name, material, size, _, _), (quantity, row))) in
+    // in the order of the sizes the first piece of each line stands with
+    let mut groups: Vec<(Key, (u32, &Row))> = groups.into_iter().collect();
+    groups.sort_by_key(|(k, (_, row))| (k.0, k.1, k.2, k.3.clone(), k.4.clone(), row.size));
+    for (i, ((kind, turned, swept, name, material, _, _, _), (quantity, row))) in
         groups.into_iter().enumerate()
     {
+        let size = row.size;
         let price = cost.prices_milli_per_kg.get(&material).copied();
         let material_milli = match price {
             Some(p) => material_cost_milli(row.mass_ug, p)?,
@@ -721,6 +728,18 @@ mod tests {
             size: [20_000_000, 20_000_000, 5_000_000],
             ..row(name, "plate", material, density, mass_ug)
         }
+    }
+
+    #[test]
+    fn a_piece_turned_a_quarter_turn_stays_on_its_line() {
+        let mut along_x = row("bar 1", "bar", "steel", 7_850, 8_000_000);
+        along_x.size = [100_000_000, 10_000_000, 10_000_000];
+        let mut along_y = row("bar 2", "bar", "steel", 7_850, 8_000_000);
+        along_y.size = [10_000_000, 100_000_000, 10_000_000];
+        let bill = from_list(&list(vec![along_x, along_y]), &cost(0, 0)).unwrap();
+        assert_eq!(bill.lines.len(), 1);
+        assert_eq!(bill.lines[0].quantity, 2);
+        assert_eq!(bill.lines[0].size, [100_000_000, 10_000_000, 10_000_000]);
     }
 
     fn list(rows: Vec<Row>) -> List {

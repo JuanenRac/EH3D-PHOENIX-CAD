@@ -964,6 +964,14 @@ pub(crate) fn cut_openings(
         return Ok((out, false));
     };
     taken.board.placement = mech.board.as_ref().and_then(|b| b.placement);
+    // the openings are cut for the board as it was taken: when pcb has moved on, that is said
+    let moved_on = board_now(&mut project, &s.lib).is_ok_and(|(mut now, _)| {
+        now.board.placement = taken.board.placement;
+        !boardart::changes(&taken, &now).is_empty()
+    });
+    if moved_on {
+        line(&mut out, Msg::SuiteBoardStale, lang, &[]);
+    }
     let done = boardfit::apply_openings(&s.lib, &mut mech, &taken, clearance).map_err(say(lang))?;
     let mut ok = true;
     for (name, outcome) in &done {
@@ -1220,8 +1228,15 @@ fn panels(args: &[String]) -> Answer {
     )?;
     let (project, target) = two_words(&a, "a project and the drawing to write (.dxf or .svg)")?;
     let s = settings(a.value("--config"))?;
-    let width = length(&a, "--sheet-width", "600 mm")?;
-    let gap = length(&a, "--gap", "5 mm")?;
+    // the sheet of the settings, as `eh3d-publish` lays the same faces out
+    let mut width = s.ui.suite.sheet_width;
+    if a.value("--sheet-width").is_some() {
+        width = length(&a, "--sheet-width", "0 mm")?;
+    }
+    let mut gap = s.ui.suite.sheet_gap;
+    if a.value("--gap").is_some() {
+        gap = length(&a, "--gap", "0 mm")?;
+    }
     let lower = target.to_ascii_lowercase();
     let dxf = if lower.ends_with(".dxf") {
         true
@@ -1463,6 +1478,11 @@ mod tests {
             .contains("<g id=\"top\">"));
         assert!(call(&["panels", &f, &text(&drawing)]).is_err());
         assert!(call(&["panels", &f, "faces.pdf"]).is_err());
+        // the width of the sheet of the settings is the one used when none is given
+        let narrow = dir.path("narrow.cfg");
+        std::fs::write(&narrow, "[suite]\nsheet_width = 1 mm\n").unwrap();
+        let other = text(&dir.path("narrow.svg"));
+        assert!(call(&["panels", &f, &other, "--config", &text(&narrow)]).is_err());
         // a sealed branch takes nothing more
         passed(&["eh3d-save", source, &f, "--seal", "tester", "--time", "T1"]);
         let refused = call(&["eh3d-save", source, &f]).unwrap_err();
