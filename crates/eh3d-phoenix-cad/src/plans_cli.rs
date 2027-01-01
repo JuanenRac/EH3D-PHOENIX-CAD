@@ -8,11 +8,11 @@
 //! and its sketches, works the sheet out against them and reports every view, dimension and balloon;
 //! `drawing-export` writes the sheet as SVG, PDF or DXF, or its bill as comma separated values.
 //!
-//! The exit code is the one of every check of the suite: 0 when the sheet agrees with the model, 2
+//! The exit code is the one of every check of the suite: 0 when the sheet agrees with the model, 1
 //! when the verification did not pass (a view that cannot be made, a dimension whose thing is gone
-//! or that cannot be drawn, a balloon whose part is gone, a view that does not fit the sheet), and
-//! 1 when the command could not run (a file that cannot be read, a drawing that is not one).
-//! `drawing-export` writes nothing while the check does not pass, unless `--force` is given. The
+//! or that cannot be drawn, a balloon whose part is gone, a view that does not fit the sheet) or
+//! the command could not run (a file that cannot be read, a drawing that is not one), and 2 for a
+//! wrong use. `drawing-export` writes nothing while the check does not pass, unless `--force` is given. The
 //! reports use the language of `--lang`; the comma separated values never change with it.
 
 use std::fs;

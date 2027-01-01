@@ -99,7 +99,7 @@ The section `[history]` lives in `phoenix-cad-history.default.cfg` (printed by `
 
 ## The command
 
-`eh3d-phoenix-cad history-check PROJECT [--text] [--lang CODE] [--config FILE]` builds the history of a project and reports every node (`node,name,state,code,detail`, or lines for a person with `--text`). It exits with 0 when every node was built, with **1** when the verification did not pass (a node failed or inherits a failure) and with 1 when it could not run. `history-graph` writes the graph for Graphviz.
+`eh3d-phoenix-cad history-check PROJECT [--text] [--lang CODE] [--config FILE]` builds the history of a project and reports every node (`node,name,state,code,detail`, or lines for a person with `--text`). It exits with 0 when every node was built, with **1** when the verification did not pass (a node failed or inherits a failure) or it could not run, and with 2 for a wrong use. `history-graph` writes the graph for Graphviz.
 
 `eh3d-phoenix-cad script-run SCRIPT [--out PROJECT] [--text] [--overwrite] [--config FILE] [--lang CODE]` writes a history from a script and builds it (`docs/SCRIPT.md`); it refuses while `script.enabled` is 0 and exits like `history-check`.
 

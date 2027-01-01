@@ -222,7 +222,7 @@ fn the_turn_of_a_sketch_refuses_what_it_cannot_do() {
         ),
     ] {
         let (code, _, err) = run(&args);
-        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
+        assert_eq!(code, 2, "{args:?}: {err}");
         assert!(err.contains(why), "{args:?}: {err}");
     }
 }
@@ -320,7 +320,9 @@ e3 line e1 e2
         ),
     ] {
         let (code, _, err) = run(&args);
-        assert!(matches!(code, 1 | 2), "{args:?}: {code}");
+        // an empty path is a failure of the work, the rest is a wrong use
+        let expected = if why == "PHOENIX-CAD-036" { 1 } else { 2 };
+        assert_eq!(code, expected, "{args:?}: {err}");
         assert!(err.contains(why), "{args:?}: {err}");
     }
 }
@@ -797,7 +799,7 @@ fn the_bill_can_be_added_up_by_part_name() {
     assert_eq!(code, 0);
     assert!(text.starts_with("Summen nach Teilename\n"), "{text}");
     let (code, _, err) = run(&["bom", FRAME, "--group", "size"]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("not material, kind or name"), "{err}");
 }
 
@@ -1253,7 +1255,7 @@ fn the_bill_by_assembly_has_a_bill_for_each_set_of_parts_that_mates_join() {
     assert!(text.starts_with("Conjunto "), "{text}");
     // the two ways of grouping do not go together
     let (code, _, err) = run(&["bom", ASSEMBLY, "--by-assembly", "--group", "name"]);
-    assert_eq!(code, 1, "{err}");
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains("cannot be given together"), "{err}");
 }
 
