@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::assembly::AssemblyLimits;
 use crate::catalog::PartInstance;
 use crate::config::Config;
 use crate::enclosure::Id;
@@ -94,6 +95,23 @@ impl Narrow {
 pub struct Report {
     /// The pairs closer than the minimum, the closest first.
     pub pairs: Vec<Narrow>,
+    /// The pairs whose boxes overlap although their shapes do not meet: how far apart they are
+    /// is not measured, so they are listed as that and never as far enough.
+    pub unmeasured: Vec<(Id, Id)>,
+}
+
+/// [`find`] with the pairs it cannot measure: those whose boxes overlap and whose shapes the check
+/// of the interferences finds clear.
+pub fn find_all(
+    parts: &BTreeMap<Id, PartInstance>,
+    settings: &ClearanceSettings,
+    limits: &AssemblyLimits,
+) -> Result<Report, CadError> {
+    let mut report = find(parts, settings)?;
+    if settings.min_gap.get() != 0 {
+        report.unmeasured = crate::assembly::interference(parts, limits)?.clear_pairs;
+    }
+    Ok(report)
 }
 
 /// The integer square root, rounded down.
@@ -155,7 +173,10 @@ pub fn find(
         }
     }
     pairs.sort_by_key(|p| (p.distance_sq, p.a, p.b));
-    Ok(Report { pairs })
+    Ok(Report {
+        pairs,
+        unmeasured: Vec::new(),
+    })
 }
 
 pub(crate) fn name_of(parts: &BTreeMap<Id, PartInstance>, id: &Id) -> String {
@@ -179,6 +200,14 @@ pub fn report_csv(
             name_of(parts, &p.a),
             name_of(parts, &p.b),
             mm_text(p.distance_nm())
+        );
+    }
+    for (a, b) in report.unmeasured.iter().take(settings.max_pairs) {
+        let _ = writeln!(
+            out,
+            "{},{},not measured",
+            name_of(parts, a),
+            name_of(parts, b)
         );
     }
     let _ = writeln!(out, "total,{},", report.pairs.len());
@@ -308,6 +337,40 @@ mod tests {
         assert!(d.contains(&5_000_000));
         assert!(d.contains(&2_000_000));
         assert!(!d.contains(&0));
+    }
+
+    #[test]
+    fn a_pair_whose_boxes_overlap_without_sharing_volume_is_listed_as_not_measured() {
+        // an angle of 30 mm legs, 3 mm thick, and a cube inside its corner, 0.5 mm clear of both
+        let mut angle = cube("angle", [0, 0, 0]);
+        angle.part.shape = Shape::Bracket {
+            leg_a: mm(30),
+            leg_b: mm(30),
+            width: mm(20),
+            thickness: mm(3),
+            hole_diameter: Length::ZERO,
+        };
+        angle.cut = None;
+        let mut inside = cube("inside", [0, 0, 0]);
+        inside.at = [
+            Length::new(3_500_000).unwrap(),
+            Length::ZERO,
+            Length::new(3_500_000).unwrap(),
+        ];
+        let parts = set(vec![(1, angle), (2, inside)]);
+        let limits = AssemblyLimits::shipped();
+        let s = settings(2);
+        let r = find_all(&parts, &s, &limits).unwrap();
+        assert_eq!(r.unmeasured, vec![(id(1), id(2))]);
+        assert_eq!(
+            report_csv(&r, &parts, &s),
+            "part_a,part_b,distance_mm\nangle,inside,not measured\ntotal,0,\n"
+        );
+        // and with the check off nothing is listed
+        assert!(find_all(&parts, &settings(0), &limits)
+            .unwrap()
+            .unmeasured
+            .is_empty());
     }
 
     #[test]

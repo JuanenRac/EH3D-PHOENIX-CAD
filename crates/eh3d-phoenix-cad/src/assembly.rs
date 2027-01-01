@@ -1239,6 +1239,9 @@ pub struct Report {
     pub passes: usize,
     /// How many of those are not in conflict although the boxes overlap (the shapes are clear).
     pub clear: usize,
+    /// The pairs counted by `clear`, the smaller id first: the gap between their shapes is not
+    /// measured by anything, so the check of the clearance lists them as not measured.
+    pub clear_pairs: Vec<(Id, Id)>,
     /// How many pairs of boxes overlap by no more than the tolerance of the settings and are
     /// left out of the other counts.
     pub tolerated: usize,
@@ -1342,10 +1345,14 @@ pub fn interference(
                 report.passes += 1;
             } else {
                 report.clear += 1;
+                report
+                    .clear_pairs
+                    .push(if ia < ib { (*ia, *ib) } else { (*ib, *ia) });
             }
         }
     }
     report.conflicts.sort_by_key(|c| (c.a, c.b));
+    report.clear_pairs.sort_unstable();
     Ok(report)
 }
 

@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The clearance check names the pairs of parts whose boxes overlap without sharing volume, whose distance it cannot measure, instead of leaving them out
+
 - The bill of the window says why its list by sets cannot be made instead of leaving it out
 
 - Rounding a corner with a line that has no length is refused instead of adding an arc at the origin
