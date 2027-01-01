@@ -234,6 +234,8 @@ pub(super) struct Toolbox {
     values: Vec<String>,
     /// The password typed again, for the commands that put a new lock on something.
     again: String,
+    /// The password of an encrypted branch, for a command with no password field of its own.
+    branch_password: String,
     /// The field that is being browsed for, and its folder.
     browse: Option<(usize, Browser)>,
     confirm: bool,
@@ -256,6 +258,7 @@ impl Toolbox {
             command,
             values: toolbox::blank(command),
             again: String::new(),
+            branch_password: String::new(),
             browse: None,
             confirm: false,
             running: None,
@@ -272,6 +275,7 @@ impl Toolbox {
         self.group = command.group;
         self.values = toolbox::blank(command);
         self.again.clear();
+        self.branch_password.clear();
         self.browse = None;
         self.confirm = false;
         self.answer.clear();
@@ -589,6 +593,15 @@ impl App {
                     });
                     ui.end_row();
                 }
+                if toolbox::takes_branch_password(command, &form.values) {
+                    ui.label(say(toolbox::password_label(), lang));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut form.branch_password)
+                            .password(true)
+                            .desired_width(220.0),
+                    );
+                    ui.end_row();
+                }
                 if sets_a_password(command) {
                     ui.label(Msg::PasswordAgain.tr(lang));
                     ui.add(
@@ -665,7 +678,13 @@ impl App {
             .settings_file()
             .filter(|p| p.is_file())
             .map(|p| p.display().to_string());
-        let line = toolbox::line(command, &form.values, lang.code(), config.as_deref());
+        let typed = if toolbox::takes_branch_password(command, &form.values) {
+            form.branch_password.as_str()
+        } else {
+            ""
+        };
+        let line = toolbox::line(command, &form.values, lang.code(), config.as_deref())
+            .map(|line| toolbox::with_branch_password(line, typed));
         ui.horizontal(|ui| {
             let ready = allowed && repeated && line.is_ok() && form.running.is_none();
             let asks = WRITES_SUITE.contains(&command.id);

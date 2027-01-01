@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The forms of the tools that name a `.eh3d` file have a password field, so an encrypted project can be used from them
+
 - `mesh-split` says which of its pieces is a closed cavity and not a part
 
 - Portuguese messages write "suite" as in Portugal

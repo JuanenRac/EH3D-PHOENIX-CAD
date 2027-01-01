@@ -3402,6 +3402,32 @@ pub fn line(
     Ok(out)
 }
 
+/// Whether the form of a command needs a field of its own for the password of an encrypted branch:
+/// it names a file of the suite, has no password field among its own and is not one of the server,
+/// which do not take it.
+pub fn takes_branch_password(command: &Command, values: &[String]) -> bool {
+    command.group != Group::Server
+        && command.args.iter().all(|a| a.kind != Kind::KeyPassword)
+        && values
+            .iter()
+            .flat_map(|v| v.lines())
+            .any(|v| v.trim().to_ascii_lowercase().ends_with(".eh3d"))
+}
+
+/// The line with the password of an encrypted branch, when one was typed.
+pub fn with_branch_password(mut line: Line, password: &str) -> Line {
+    if !password.is_empty() {
+        line.args.push("--password-stdin".to_string());
+        line.key_password = Some(password.to_string());
+    }
+    line
+}
+
+/// What the field of a password is called.
+pub fn password_label() -> &'static Words {
+    &PASSWORD
+}
+
 /// The functions that do not exist yet, in the order of `docs/NOT_YET.md`: they are shown off in the window.
 pub const NOT_YET: &[Words] = &[
     [
@@ -3769,6 +3795,27 @@ pub const NOT_YET: &[Words] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_form_that_names_a_file_of_the_suite_takes_its_password() {
+        let (command, place) = COMMANDS
+            .iter()
+            .filter(|c| c.group != Group::Server)
+            .filter(|c| c.args.iter().all(|a| a.kind != Kind::KeyPassword))
+            .find_map(|c| {
+                let place = c.args.iter().position(|a| matches!(a.kind, Kind::File(_)))?;
+                Some((c, place))
+            })
+            .unwrap();
+        let mut values = blank(command);
+        assert!(!takes_branch_password(command, &values));
+        values[place] = "box.eh3d".to_owned();
+        assert!(takes_branch_password(command, &values));
+        let line = with_branch_password(Line::default(), "a password of twelve");
+        assert_eq!(line.args, ["--password-stdin"]);
+        assert_eq!(line.key_password.as_deref(), Some("a password of twelve"));
+        assert_eq!(with_branch_password(Line::default(), ""), Line::default());
+    }
 
     #[test]
     fn every_command_of_the_help_has_its_form_and_no_form_is_of_a_command_that_is_not_there() {
