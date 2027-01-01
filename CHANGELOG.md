@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The search for the solution of a sketch stops after 15 seconds (`time_limit_ms`, 0 for no limit) and says that it did not converge, so the window does not stay stopped.
+
 - Two programs that save the same file at once no longer share a temporary file.
 
 - Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.

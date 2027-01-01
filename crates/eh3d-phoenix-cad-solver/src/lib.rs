@@ -103,6 +103,8 @@ pub struct Settings {
     pub max_unknowns: usize,
     /// The most residual rows of a problem.
     pub max_rows: usize,
+    /// The most milliseconds that the search for a solution takes, or 0 for no limit.
+    pub time_limit_ms: u64,
 }
 
 impl Default for Settings {
@@ -119,6 +121,7 @@ impl Default for Settings {
             stall_tolerance: 1e-7,
             max_unknowns: 4000,
             max_rows: 8000,
+            time_limit_ms: 15_000,
         })
     }
 }
@@ -164,6 +167,7 @@ impl Settings {
             stall_tolerance: 0.0,
             max_unknowns: 0,
             max_rows: 0,
+            time_limit_ms: 0,
         };
         for source in [DEFAULT_SETTINGS, text] {
             let mut in_section = false;
@@ -208,6 +212,7 @@ impl Settings {
                     "stall_tolerance" => s.stall_tolerance = real(key, value, 1e-18, 1.0)?,
                     "max_unknowns" => s.max_unknowns = count(key, value, 1, 1_000_000)? as usize,
                     "max_rows" => s.max_rows = count(key, value, 1, 4_000_000)? as usize,
+                    "time_limit_ms" => s.time_limit_ms = count(key, value, 0, 3_600_000)?,
                     other => {
                         return Err(SolverError::Settings(format!(
                             "line {}: unknown key {other:?}",
@@ -492,13 +497,20 @@ fn culprits(
     out
 }
 
-/// Solves the problem from `x0`. The same problem and settings give the same answer every time.
+/// Solves the problem from `x0`. The same problem and settings give the same answer every time,
+/// unless the search is stopped by `time_limit_ms`: it then ends as [`Verdict::NotConverged`].
 pub fn solve<P: Problem + ?Sized>(
     p: &P,
     x0: &[f64],
     s: &Settings,
 ) -> Result<Solution, SolverError> {
     check_size(p, x0, s)?;
+    let started = std::time::Instant::now();
+    let out_of_time = || {
+        s.time_limit_ms > 0
+            && started.elapsed() >= std::time::Duration::from_millis(s.time_limit_ms)
+    };
+    let mut late = false;
     let n = p.unknowns();
     let owners = p.owners();
     let mut x = x0.to_vec();
@@ -507,6 +519,10 @@ pub fn solve<P: Problem + ?Sized>(
     let mut iterations = 0u32;
     let mut stuck = false;
     while max_abs(&r) > s.tolerance && iterations < s.max_iterations {
+        if out_of_time() {
+            late = true;
+            break;
+        }
         iterations += 1;
         let jac = jacobian(p, &x, s.fd_step);
         let mut a = vec![vec![0.0f64; n]; n];
@@ -525,6 +541,10 @@ pub fn solve<P: Problem + ?Sized>(
         let cost = dot(&r, &r);
         let mut accepted = false;
         while lambda <= s.damping_max {
+            if out_of_time() {
+                late = true;
+                break;
+            }
             if let Some(mut step) = solve_damped(&a, lambda, &g) {
                 let biggest = max_abs(&step);
                 if biggest > s.max_step {
@@ -547,12 +567,23 @@ pub fn solve<P: Problem + ?Sized>(
             lambda *= s.damping_factor;
         }
         if !accepted {
-            stuck = true;
+            // a search that was stopped is not at a minimum, so it names no conflict
+            stuck = !late;
             break;
         }
     }
     let residual = max_abs(&r);
     let converged = residual <= s.tolerance;
+    if late && !converged {
+        // the rank of the rows is not looked for either: it is the dearest part
+        return Ok(Solution {
+            x,
+            verdict: Verdict::NotConverged {
+                iterations,
+                residual,
+            },
+        });
+    }
     let jac = jacobian(p, &x, s.fd_step);
     let (rank, dependent) = dependent_rows(&jac, s.rank_tolerance);
     let any_dependent = dependent
