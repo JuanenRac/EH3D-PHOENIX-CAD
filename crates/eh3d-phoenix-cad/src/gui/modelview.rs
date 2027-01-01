@@ -80,6 +80,16 @@ fn scaled(pose: &Pose, sharp: f64) -> Pose {
     }
 }
 
+/// The points along a side of a pixel: while the view is dragged or turned with the wheel one is
+/// enough.
+fn samples_for(moving: bool, wanted: usize) -> usize {
+    if moving {
+        1
+    } else {
+        wanted
+    }
+}
+
 impl App {
     fn view_options(&self) -> ViewOptions {
         ViewOptions::new(
@@ -316,10 +326,14 @@ impl App {
                     if response.double_clicked() && !view.measuring {
                         view.pose = Pose::fitted(fitted);
                     }
+                    let mut zooming = false;
                     if response.hovered() {
                         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                         if scroll != 0.0 {
                             view.pose.zoom_by((f64::from(scroll) * wheel).exp());
+                            zooming = true;
+                            // the sharp picture comes with the frame after the last turn
+                            ui.ctx().request_repaint();
                         }
                     }
                     match content {
@@ -329,12 +343,8 @@ impl App {
                             let cut = view.cutting.then(|| {
                                 Cut::tilted(solid, view.cut_axis, view.cut_tilt, view.cut_share)
                             });
-                            // while the view is dragged one point for each pixel is enough
-                            let samples = if response.dragged() {
-                                1
-                            } else {
-                                settings.samples as usize
-                            };
+                            let moving = response.dragged() || zooming;
+                            let samples = samples_for(moving, settings.samples as usize);
                             let look = Look {
                                 edges: view.edges,
                                 cut,
@@ -414,5 +424,14 @@ impl App {
         if !open {
             self.viewer = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    #[test]
+    fn a_view_that_moves_is_drawn_with_one_point_for_each_pixel() {
+        assert_eq!(super::samples_for(true, 2), 1);
+        assert_eq!(super::samples_for(false, 2), 2);
     }
 }
