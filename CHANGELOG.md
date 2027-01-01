@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The radius compensation also builds with a geometry library (`eh3d-geometry`) whose refusal of a too complex region carries its figures and whose options have a time limit, as well as with the version the program is built against today.
+
 - Two programs that save the same file at once no longer share a temporary file.
 
 - Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.
