@@ -110,7 +110,7 @@ fn a_cube_goes_through_the_formats_and_is_still_a_printable_solid() {
     let (code, _, _) = run(&["mesh-convert", &stl, &current, "--overwrite"]);
     assert_eq!(code, 0);
     let (code, _, err) = run(&["mesh-convert", &stl, &dir.file("cube.xyz")]);
-    assert_eq!(code, 1);
+    assert_eq!(code, 2, "{err}");
     assert!(err.contains(".step or .stp"), "{err}");
 }
 
