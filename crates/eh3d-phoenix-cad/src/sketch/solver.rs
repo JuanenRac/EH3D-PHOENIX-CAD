@@ -828,6 +828,26 @@ impl Sketch {
                 }
             }
         }
+        // a line, an arc or an ellipse that the solution would leave with no size is no sketch
+        let after = |id: ElementId| points.iter().find(|p| p.0 == id).map(|p| (p.1, p.2));
+        let collapses = self.elements().iter().any(|e| {
+            let (p, q) = match e.element {
+                Element::Line { a, b } => (a, b),
+                Element::Arc { center, start, .. } => (center, start),
+                Element::Ellipse {
+                    center, axis_end, ..
+                } => (center, axis_end),
+                _ => return false,
+            };
+            let had = self.point(p).ok() != self.point(q).ok();
+            had && after(p).is_some() && after(p) == after(q)
+        });
+        if collapses {
+            return Ok(Outcome::NotConverged {
+                iterations,
+                residual,
+            });
+        }
         for (id, px, py) in points {
             self.set_point_exact(id, px, py);
         }
@@ -983,6 +1003,19 @@ mod tests {
         assert_eq!(k.point(r.points[2]).unwrap(), (mm(20), nm(12_500_000)));
         assert_eq!(k.point(r.points[3]).unwrap(), (mm(-20), nm(12_500_000)));
         assert_eq!(k.point(centre).unwrap(), (mm(0), mm(0)));
+    }
+
+    #[test]
+    fn a_solution_that_leaves_a_line_with_no_length_is_not_taken() {
+        let mut k = sketch();
+        let a = k.add_point(mm(0), mm(0)).unwrap();
+        let b = k.add_point(mm(10), mm(4)).unwrap();
+        k.add_line(a, b).unwrap();
+        k.add_constraint(Constraint::Coincident(a, b)).unwrap();
+        let outcome = k.solve(&s()).unwrap();
+        assert!(matches!(outcome, Outcome::NotConverged { .. }), "{outcome:?}");
+        // and the drawing stays as it was
+        assert_eq!(k.point(b).unwrap(), (mm(10), mm(4)));
     }
 
     #[test]

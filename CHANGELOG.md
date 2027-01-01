@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- A sketch whose constraints can only be met by leaving a line, an arc or an ellipse with no length is reported as not solved
+
 - A piece turned a quarter turn stays on its line of the bill of materials and of the cutting list instead of making a second line
 
 - The clearance check names the pairs of parts whose boxes overlap without sharing volume, whose distance it cannot measure, instead of leaving them out
