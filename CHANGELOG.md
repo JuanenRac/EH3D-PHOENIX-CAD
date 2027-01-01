@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- A piece turned a quarter turn stays on its line of the bill of materials and of the cutting list instead of making a second line
+
 - The clearance check names the pairs of parts whose boxes overlap without sharing volume, whose distance it cannot measure, instead of leaving them out
 
 - The bill of the window says why its list by sets cannot be made instead of leaving it out
