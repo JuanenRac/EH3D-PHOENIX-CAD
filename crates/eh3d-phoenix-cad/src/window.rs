@@ -4724,6 +4724,43 @@ impl Window {
             .map(Path::to_path_buf)
     }
 
+    /// The document as a save writes it: the one that was read with what the window holds put
+    /// over it.
+    fn put_into(&self, document: &mut Document) -> Result<(), CadError> {
+        document
+            .set_mechanical(&self.mech, &self.settings.mechanical)
+            .and_then(|()| document.set_sketches(&self.mech.sketches, &self.sketch_settings))
+            .and_then(|()| document.set_variants(&self.mech.variants, &self.settings.variants))
+            .and_then(|()| document.set_variable_links(&self.mech.links))
+    }
+
+    /// The bytes a save would write now, with the drawing sheet of `sheet` when it has changes
+    /// that are not saved. Nothing is written and nothing changes: it is what a recovery copy
+    /// holds.
+    pub fn recovery_bytes(&self, sheet: Option<&PlanState>) -> Result<Vec<u8>, CadError> {
+        let mut document = self.document.clone();
+        if let Some(sheet) = sheet {
+            sheet.put_into(&mut document)?;
+        }
+        self.put_into(&mut document)?;
+        Ok(document.to_bytes())
+    }
+
+    /// Takes the work of a recovery copy of the project of `file` (none: a project that never had
+    /// one). It is not saved: the file stays as it is until the person saves. False, and the
+    /// status says why, when the copy cannot be read; the window stays as it was.
+    pub fn recover(&mut self, bytes: &[u8], file: Option<&Path>) -> bool {
+        let mark = file.and_then(Self::mark_of);
+        if let Err(status) = self.read_project_bytes(bytes, file) {
+            self.status = status;
+            return false;
+        }
+        self.seen = mark;
+        self.dirty = true;
+        self.release_passwords();
+        true
+    }
+
     /// Writes the project to `path` (atomically, keeping the copies of the settings). The answer
     /// is false when it could not be written.
     pub fn save_to(&mut self, path: &Path) -> bool {
@@ -4749,11 +4786,8 @@ impl Window {
         let source = self.carried_from(path);
         // saving what a signature covers removes it: the person is told
         let signed = crate::signing::standing(source.as_deref().unwrap_or(path));
-        let written = document
-            .set_mechanical(&self.mech, &self.settings.mechanical)
-            .and_then(|()| document.set_sketches(&self.mech.sketches, &self.sketch_settings))
-            .and_then(|()| document.set_variants(&self.mech.variants, &self.settings.variants))
-            .and_then(|()| document.set_variable_links(&self.mech.links))
+        let written = self
+            .put_into(&mut document)
             .and_then(|()| match &source {
                 Some(from) => eh3dfile::copy_project(from, path),
                 None => Ok(()),

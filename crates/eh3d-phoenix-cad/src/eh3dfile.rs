@@ -91,8 +91,18 @@ fn unlocked() -> MutexGuard<'static, Vec<Unlocked>> {
     UNLOCKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The full name of a file, also of one that was removed since, as long as its folder is there.
 fn file_key(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    std::fs::canonicalize(path).unwrap_or_else(|_| {
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        match (std::fs::canonicalize(folder), path.file_name()) {
+            (Ok(folder), Some(name)) => folder.join(name),
+            _ => path.to_path_buf(),
+        }
+    })
 }
 
 /// The password the person gave for a branch of a file, when they did.
@@ -439,6 +449,13 @@ pub fn copy_project(from: &Path, to: &Path) -> Result<(), CadError> {
     let bytes = store::load_limited(from, MAX_CARRIED)?;
     store::save_atomic(to, &bytes, 0)?;
     // the passwords the person gave for the branches go along with them, in memory
+    carry_passwords(from, to);
+    Ok(())
+}
+
+/// Gives a copy of a file the passwords of this session that belong to the file it was made from
+/// (in memory only).
+pub(crate) fn carry_passwords(from: &Path, to: &Path) {
     let (source, target) = (file_key(from), file_key(to));
     let mut all = unlocked();
     let carried: Vec<Unlocked> = all
@@ -452,7 +469,6 @@ pub fn copy_project(from: &Path, to: &Path) -> Result<(), CadError> {
         .collect();
     all.retain(|u| u.file != target);
     all.extend(carried);
-    Ok(())
 }
 
 /// The report of the original that the branch `cad` keeps, when there is one.

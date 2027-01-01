@@ -3312,6 +3312,36 @@ impl SketchEditor {
         self.status = Status::Ready;
     }
 
+    /// The text a save of the sketch would write now: what a recovery copy holds.
+    pub fn recovery_text(&self) -> String {
+        file::to_text(&self.sketch)
+    }
+
+    /// Takes the work of a recovery copy of the sketch of `path` (none: one without a file of its
+    /// own). It is not saved: the file stays as it is until the person saves. False, and the
+    /// status says why, when the copy cannot be read; the sketch stays as it was.
+    pub fn recover(&mut self, bytes: &[u8], path: Option<&Path>) -> bool {
+        let read = std::str::from_utf8(bytes)
+            .map_err(|_| CadError::SketchFile("the file is not text".into()))
+            .and_then(file::from_text)
+            .and_then(|sketch| sketch.check_limits(&self.solver).map(|()| sketch));
+        match read {
+            Ok(sketch) => {
+                self.load_from_project(sketch);
+                if let Some(path) = path {
+                    self.outside.remember(path);
+                    self.path = Some(path.to_path_buf());
+                }
+                self.dirty = true;
+                true
+            }
+            Err(e) => {
+                self.status = Status::Error(e);
+                false
+            }
+        }
+    }
+
     /// The sketch to keep in the project, under the name typed for it. The answer is `None`
     /// (and the status says why) when the name is not valid.
     pub fn sketch_for_project(&mut self) -> Option<Sketch> {

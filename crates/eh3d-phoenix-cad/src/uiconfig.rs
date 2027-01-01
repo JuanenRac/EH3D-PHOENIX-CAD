@@ -341,6 +341,8 @@ pub struct UiSettings {
     pub window_size: (u32, u32),
     /// The smallest size of the window, in pixels.
     pub window_min: (u32, u32),
+    /// The minutes between two recovery copies of work that is not saved; 0 writes none.
+    pub autosave_minutes: u32,
     /// The turn of the 3D view about the vertical axis, in degrees.
     pub yaw: f64,
     /// The angle of the 3D view above the horizon, in degrees.
@@ -746,6 +748,7 @@ impl UiSettings {
         Ok(UiSettings {
             window_size,
             window_min,
+            autosave_minutes: count(c, "autosave.minutes", 0, 1440)?,
             yaw: real(c, "view.yaw", -360.0, 360.0)?,
             pitch: real(c, "view.pitch", 0.0, 90.0)?,
             zoom_min,
@@ -981,6 +984,20 @@ explode_percent = 10000
 "
         )
         .is_ok());
+    }
+
+    #[test]
+    fn the_minutes_of_the_recovery_copies_are_read_and_checked() {
+        assert_eq!(UiSettings::defaults().autosave_minutes, 5);
+        for (text, minutes) in [("0", 0), ("1", 1), ("1440", 1440)] {
+            let s = UiSettings::with_user_config(&format!("[autosave]\nminutes = {text}\n"));
+            assert_eq!(s.unwrap().autosave_minutes, minutes);
+        }
+        for text in ["1441", "-1", "often"] {
+            let e = UiSettings::with_user_config(&format!("[autosave]\nminutes = {text}\n"))
+                .unwrap_err();
+            assert_eq!(e.code(), "PHOENIX-CAD-011", "{text}: {e}");
+        }
     }
 
     #[test]
