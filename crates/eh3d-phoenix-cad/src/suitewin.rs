@@ -26,7 +26,6 @@ use crate::config::MeshSettings;
 use crate::eh3dfile::{self, BranchLine, SaveSettings, Summary, BRANCH, EXTENSION};
 use crate::interchange::{self, ReadLimits};
 use crate::lang::{fill, Lang, Msg};
-use crate::step_import::StepLimits;
 use crate::suite_cli;
 use crate::window::{error_text, Status, Window};
 use crate::{signing, store, CadError};
@@ -358,10 +357,8 @@ pub fn import_original(
         .unwrap_or("")
         .to_ascii_lowercase();
     let bytes = store::load_limited(foreign, MAX_IMPORT_BYTES).map_err(ImportError::Suite)?;
-    let limits = ReadLimits {
-        step: StepLimits::from_settings(mesh),
-        ..ReadLimits::shipped()
-    };
+    // every format is read with the limits of the settings, not only STEP
+    let limits = ReadLimits::from_settings(mesh);
     let read =
         interchange::read_file_checked(name, &bytes, &limits).map_err(ImportError::Unreadable)?;
     let triangles: usize = read.bodies.iter().map(|b| b.mesh.triangles.len()).sum();
