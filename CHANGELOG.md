@@ -31,6 +31,8 @@ All notable changes to this project are documented here.
 
 - Changing the units of a project says that undo does not take the change back.
 
+- The documentation says that a narrow part can be missed by the hidden lines of the isometric view, and that a circle of holes does not turn the holes.
+
 - Turning the wheel in the viewer of files draws it coarse while it moves, as dragging does
 
 - The status and history documents agree with the program about the entry line for points, the keys of the server, the tangent and the meshes
