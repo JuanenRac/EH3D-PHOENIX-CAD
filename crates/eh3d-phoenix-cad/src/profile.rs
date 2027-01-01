@@ -27,8 +27,9 @@ use crate::sketch::{Element, ElementId, Sketch};
 use crate::CadError;
 
 impl Outline {
-    /// Whether an element of the sketch is one of the lines, arcs or circles of this outline.
-    fn draws(&self, sketch: &Sketch, id: ElementId, join: i64) -> bool {
+    /// Whether an element of the sketch is one of the lines and curves of this outline.
+    fn draws(&self, sketch: &Sketch, id: ElementId, limits: &ProfileLimits) -> bool {
+        let join = limits.join_nm;
         let at = |id: ElementId| match sketch.element(id) {
             Some(Element::Point { x, y }) => Some((x.get(), y.get())),
             _ => None,
@@ -68,13 +69,26 @@ impl Outline {
                     Piece::Line { .. } => false,
                 })
             }
+            // a curve is the straight chords it was made into: its first one says which
+            Some(Element::Ellipse { .. } | Element::Spline { .. }) => {
+                let corners = curve_corners(sketch, id, limits).unwrap_or_default();
+                let (Some(&a), Some(&b)) = (corners.first(), corners.get(1)) else {
+                    return false;
+                };
+                self.pieces.iter().any(|piece| match *piece {
+                    Piece::Line { from, to } => {
+                        (near(from, a) && near(to, b)) || (near(from, b) && near(to, a))
+                    }
+                    Piece::Arc { .. } => false,
+                })
+            }
             _ => false,
         }
     }
 }
 
 impl Profile {
-    /// Keeps only the regions whose outer outline has one of these lines, arcs or circles of the
+    /// Keeps only the regions whose outer outline has one of these lines or curves of the
     /// sketch, each with its holes; with none named every region stays. An element that draws no
     /// outer outline is refused. The names are those of the sketch, so they keep their meaning
     /// when the drawing is moved or other outlines are added.
@@ -92,7 +106,7 @@ impl Profile {
             let found = self
                 .regions
                 .iter()
-                .position(|r| r.outer.draws(sketch, *id, limits.join_nm))
+                .position(|r| r.outer.draws(sketch, *id, limits))
                 .ok_or_else(|| {
                     bad(format!(
                         "{id} draws no outer outline of the sketch {}",
@@ -1110,6 +1124,20 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() <= 1e-9 * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn the_outline_of_an_ellipse_can_be_named_like_that_of_a_circle() {
+        let mut s = sketch();
+        let c = s.add_point(mm(0), mm(0)).unwrap();
+        s.add_circle(c, mm(3)).unwrap();
+        let centre = s.add_point(mm(30), mm(0)).unwrap();
+        let end = s.add_point(mm(40), mm(0)).unwrap();
+        let ellipse = s.add_ellipse(centre, end, mm(4)).unwrap();
+        let limits = ProfileLimits::shipped();
+        let mut profile = Profile::from_sketch(&s, &limits).unwrap();
+        profile.keep_outlines(&s, &[ellipse], &limits).unwrap();
+        assert_eq!(profile.regions.len(), 1);
     }
 
     #[test]
