@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- A long value of the title block is written with smaller letters so that it stays inside its cell
+
 - An occurrence of a STEP assembly that has no name places its part like a named one
 
 - A 3MF file with no build list gives each part once: an object that another one is made of is not also a solid of its own

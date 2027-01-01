@@ -218,9 +218,11 @@ pub fn layout(
             text: label.tr(lang).to_owned(),
         });
         if !value.is_empty() {
+            // the lower two rows are cut in two; a long value takes smaller letters
+            let cell = if top < y1 - 1.5 * r { w / 2.0 } else { w };
             items.push(Item::Text {
                 at: (left + 0.5, top - 0.88 * r),
-                height: 0.4 * r,
+                height: (0.4 * r).min((cell - 1.0) / letters(value)),
                 text: value.to_owned(),
             });
         }
@@ -230,6 +232,14 @@ pub fn layout(
         lo: (x0, y0),
         hi: top_right,
     }
+}
+
+/// How many heights of the letters a text takes along its line, on the generous side: the
+/// characters of the Chinese and Japanese writing are as wide as high, the others narrower.
+fn letters(text: &str) -> f64 {
+    text.chars()
+        .map(|c| if u32::from(c) >= 0x2e80 { 1.0 } else { 0.65 })
+        .sum()
 }
 
 /// A text for the DXF file: printable ASCII as it is, any other character as `\U+XXXX` (the
@@ -350,6 +360,25 @@ row = 6 mm
         assert!(lines.contains(&((50.0, -18.0), (150.0, -18.0))));
         assert!(lines.contains(&((50.0, -34.0), (150.0, -34.0))));
         assert!(lines.contains(&((100.0, -26.0), (100.0, -42.0))));
+    }
+
+    #[test]
+    fn a_long_value_takes_smaller_letters_that_stay_inside_its_cell() {
+        let long = TitleBlockSettings {
+            number: "N".repeat(MAX_TEXT),
+            ..settings()
+        };
+        let b = layout(&long, "box", "1:2", (150.0, 0.0), Lang::En);
+        let height = |wanted: &str| {
+            b.items.iter().find_map(|i| match i {
+                Item::Text { height, text, .. } if text == wanted => Some(*height),
+                _ => None,
+            })
+        };
+        // 80 letters in the 49 mm of half a block, and a short value as it always was
+        let small = height(&"N".repeat(MAX_TEXT)).unwrap();
+        assert!(letters(&"N".repeat(MAX_TEXT)) * small <= 49.0 + 1e-9);
+        assert_eq!(height("Ana"), Some(0.4 * 8.0));
     }
 
     #[test]
