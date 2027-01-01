@@ -9,7 +9,7 @@
 //!
 //! A [`Mate`] places one part (`b`) relative to another (`a`) along **one** axis, so it takes away
 //! one of the three coordinates of `b` and leaves the other two as they were placed. There are
-//! nine kinds (the last six are the newer ones, see [`MateKind::is_newer`]):
+//! eleven kinds (the last eight are the newer ones, see [`MateKind::is_newer`]):
 //!
 //! * `gap <direction> <distance>`: `b` lies on the side of `a` that the direction names (`+x`
 //!   to `-z`), `distance` away from its face (0 touches it);
@@ -30,7 +30,8 @@
 //!   size of `a` along the axis, counted from its lower face (refused when the result is not a
 //!   whole number of nanometres);
 //! * `overlap <direction> <distance>`: `b` lies on the side of `a` that the direction names, with
-//!   its near face `distance` inside the face of `a` (a lap: 0 only touches it).
+//!   its near face `distance` inside the face of `a` (a lap: 0 only touches it);
+//! * `tangent` and `angle`: the two other newer kinds, see [`MateKind`].
 //!
 //! The mates are constraints, not moves: the position typed for a part stays in the model and
 //! [`place`] gives every part its position with the mates applied, so taking a mate away puts the
