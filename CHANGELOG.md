@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- An occurrence of a STEP assembly that has no name places its part like a named one
+
 - A 3MF file with no build list gives each part once: an object that another one is made of is not also a solid of its own
 
 - The window of the title and description keeps what was typed in a language while another one is looked at
