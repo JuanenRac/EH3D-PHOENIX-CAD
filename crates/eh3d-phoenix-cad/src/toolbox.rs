@@ -3425,7 +3425,7 @@ pub fn with_branch_password(mut line: Line, password: &str) -> Line {
 
 /// What the field of a password is called.
 pub fn password_label() -> &'static Words {
-    &PASSWORD
+    PASSWORD
 }
 
 /// The functions that do not exist yet, in the order of `docs/NOT_YET.md`: they are shown off in the window.

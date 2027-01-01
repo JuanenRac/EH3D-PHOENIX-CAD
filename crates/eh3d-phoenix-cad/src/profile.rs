@@ -1128,7 +1128,7 @@ mod tests {
 
     #[test]
     fn the_outline_of_an_ellipse_can_be_named_like_that_of_a_circle() {
-        let mut s = sketch();
+        let mut s = new();
         let c = s.add_point(mm(0), mm(0)).unwrap();
         s.add_circle(c, mm(3)).unwrap();
         let centre = s.add_point(mm(30), mm(0)).unwrap();
