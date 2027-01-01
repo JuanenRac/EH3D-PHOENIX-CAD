@@ -2649,10 +2649,11 @@ impl Window {
             }
             Panel::Clearance => self.placed_parts().and_then(|placed| {
                 crate::clearance::find_all(
-            &placed,
-            &self.settings.clearance,
-            &self.settings.design.assembly,
-        ).map(|report| {
+                    &placed,
+                    &self.settings.clearance,
+                    &self.settings.design.assembly,
+                )
+                .map(|report| {
                     panels::clearance_text_in(&report, &placed, &self.settings.clearance, lang)
                 })
             }),

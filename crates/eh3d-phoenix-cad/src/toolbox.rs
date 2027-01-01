@@ -3803,7 +3803,10 @@ mod tests {
             .filter(|c| c.group != Group::Server)
             .filter(|c| c.args.iter().all(|a| a.kind != Kind::KeyPassword))
             .find_map(|c| {
-                let place = c.args.iter().position(|a| matches!(a.kind, Kind::File(_)))?;
+                let place = c
+                    .args
+                    .iter()
+                    .position(|a| matches!(a.kind, Kind::File(_)))?;
                 Some((c, place))
             })
             .unwrap();

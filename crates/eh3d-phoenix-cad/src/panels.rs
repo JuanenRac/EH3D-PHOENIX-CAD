@@ -660,10 +660,7 @@ pub fn clearance_text_in(
             "{}",
             fill(
                 Msg::ClrUnmeasured.tr(lang),
-                &[
-                    &clearance::name_of(parts, a),
-                    &clearance::name_of(parts, b)
-                ]
+                &[&clearance::name_of(parts, a), &clearance::name_of(parts, b)]
             )
         );
     }

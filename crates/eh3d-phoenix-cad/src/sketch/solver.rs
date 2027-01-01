@@ -1014,7 +1014,10 @@ mod tests {
         k.add_line(a, b).unwrap();
         k.add_constraint(Constraint::Coincident(a, b)).unwrap();
         let outcome = k.solve(&s()).unwrap();
-        assert!(matches!(outcome, Outcome::NotConverged { .. }), "{outcome:?}");
+        assert!(
+            matches!(outcome, Outcome::NotConverged { .. }),
+            "{outcome:?}"
+        );
         // and the drawing stays as it was
         assert_eq!(k.point(b).unwrap(), (mm(10), mm(4)));
     }
