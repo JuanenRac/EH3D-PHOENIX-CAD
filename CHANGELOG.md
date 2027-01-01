@@ -25,6 +25,7 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- **The number of the requirements is checked:** the validator of the repository compares the count that `docs/REQUIREMENTS.md` states with the rows of its table.
 - The radius compensation also builds with a geometry library (`eh3d-geometry`) whose refusal of a too complex region carries its figures and whose options have a time limit, as well as with the version the program is built against today.
 
 - The Spanish texts address the person in one way (usted) everywhere.
