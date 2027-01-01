@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Reading a 3MF file says how many objects of support or of surface were left out.
+
 - The picture of the viewer of files stays within `model_view.max_buffer_mb` (192 MB): on a large screen it is looked at with fewer points, or drawn smaller, instead of taking hundreds of megabytes.
 
 - The language chosen in the window is kept in the settings folder of the user and the window opens in it the next time; `--lang` still wins.
