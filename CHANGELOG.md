@@ -183,6 +183,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **`docs/NOT_YET.md` no longer says that the server has no plugin `cad` or that the link has no login window:** the server has the plugin (a simulator that checks the structure of the project file, with no geometry kernel) and the window has the panel of the server settings with its login. Still not done: the editing lock and files that are not text.
 - **Pictures of the README:** taken again with the current window of the program.
 
 - **A wrong use ends with exit code 2 (changes behaviour):** options that do not go together and values that a command does not accept ended with 1 in many commands; they now end with 2, as the other wrong uses already did. A check that does not pass, and a command that cannot run, still end with 1. The help and the documents that said 2 for a check that does not pass are corrected.
