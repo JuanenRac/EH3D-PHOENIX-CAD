@@ -688,7 +688,7 @@ struct Placed {
 
 /// Where the views go for a sheet scale: the top and the side views aligned with the front one by
 /// the world coordinates they share (above and to the right in the third angle, below and to the
-/// left in the first), the isometric view in the free corner of the third angle, the rest in a
+/// left in the first), the isometric view in the free corner the two leave, the rest in a
 /// row to the right, and the group centred in the area. A view placed by hand stays where it is.
 fn layout(
     views: &[(usize, &View, &Built)],
@@ -730,8 +730,9 @@ fn layout(
             manual: false,
         });
         let mut taken = vec![base.0];
-        let mut top: Option<(i64, i64)> = None;
-        let mut right: Option<(i64, i64)> = None;
+        // the origin and the size of the two views beside the front one
+        let mut top: Option<((i64, i64), (i64, i64))> = None;
+        let mut right: Option<((i64, i64), (i64, i64))> = None;
         if base.1.kind == ViewKind::Front && !base.1.is_derived() {
             if let Some(t) = auto
                 .iter()
@@ -752,7 +753,7 @@ fn layout(
                     manual: false,
                 });
                 taken.push(t.0);
-                top = Some((x, y));
+                top = Some(((x, y), sz));
             }
             if let Some(r) = auto.iter().find(|(i, v, _)| {
                 !taken.contains(i) && v.kind == ViewKind::Right && !v.is_derived()
@@ -772,16 +773,23 @@ fn layout(
                     manual: false,
                 });
                 taken.push(r.0);
-                right = Some((x, y));
+                right = Some(((x, y), sz));
             }
-            if let (true, Some(t), Some(r)) = (plan.third_angle, top, right) {
+            if let (Some((t, tsz)), Some((r, rsz))) = (top, right) {
                 if let Some(i) = auto.iter().find(|(i, v, _)| {
                     !taken.contains(i) && v.kind == ViewKind::Iso && !v.is_derived()
                 }) {
                     let (sc, sz, _) = measure_of(i.1, i.2);
+                    // the corner grows away from the front view: up and to the right in the third
+                    // angle, down and to the left in the first
+                    let origin = if plan.third_angle {
+                        (r.0, t.1)
+                    } else {
+                        (r.0 + rsz.0 - sz.0, t.1 + tsz.1 - sz.1)
+                    };
                     placed.push(Placed {
                         index: i.0,
-                        origin: (r.0, t.1),
+                        origin,
                         size: sz,
                         scale: sc,
                         manual: false,
