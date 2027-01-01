@@ -154,9 +154,10 @@ fn outlines(profile: &Profile) -> impl Iterator<Item = &Outline> {
         .flat_map(|r| std::iter::once(&r.outer).chain(r.holes.iter()))
 }
 
+// `{ .. }` is needed where the refusal carries figures and useless, for clippy, where it carries none
+#[allow(clippy::unneeded_struct_pattern)]
 fn geometry_error(error: OffsetError) -> CadError {
     match error {
-        // `{ .. }` also matches the versions of the geometry library where the refusal carries no figures
         OffsetError::Boolean(BooleanError::TooComplex { .. }) => CadError::ExportLimit(
             "the sketch is too complex for the compensation of the tool".into(),
         ),
