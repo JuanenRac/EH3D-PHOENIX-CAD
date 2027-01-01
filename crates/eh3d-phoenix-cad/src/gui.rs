@@ -70,6 +70,7 @@ mod leave;
 mod modelview;
 #[cfg(test)]
 mod paneltests;
+mod recovery;
 mod ribbon;
 mod serverwait;
 mod signing;
@@ -280,6 +281,8 @@ struct App {
     notice: Option<Notifier>,
     /// What the notice does is shown after it was turned on, until the person closes it.
     notice_explain: bool,
+    /// The recovery copies of work that is not saved; none in the picture mode.
+    autosave: Option<crate::autosave::Autosave>,
 }
 
 /// What the notice of a new version says about this program.
@@ -416,6 +419,7 @@ impl App {
             plans_seen: None,
             notice: None,
             notice_explain: false,
+            autosave: None,
         }
     }
 
@@ -3478,14 +3482,14 @@ impl App {
         self.attachments.set_limits(self.win.ui.attachments.clone());
         let dropped = self.attachments.take_drop(ctx, suitewin::opens_file);
         // a file dropped while a question waits is not opened
-        let waiting = self.asking.is_some() || self.leaving.is_some();
+        let waiting = self.asking.is_some() || self.leaving.is_some() || self.recovery_waits();
         if let Some(p) = dropped.first().filter(|_| !waiting) {
             self.leave(leave::Leave::File(p.to_path_buf()), ctx);
         }
         if self.workspace == StartView::Sketch {
             self.sketch.lang = self.win.lang;
             self.sketch.set_variables(&self.win.mech.vars);
-            if self.asking.is_none() && self.leaving.is_none() {
+            if self.asking.is_none() && self.leaving.is_none() && !self.recovery_waits() {
                 self.sketch_keys(ctx);
             }
         } else if !ctx.egui_wants_keyboard_input()
@@ -3519,6 +3523,8 @@ impl App {
         self.unlock_window(ctx);
         self.changed_window(ctx);
         self.leave_window(ctx);
+        self.recovery_window(ctx);
+        self.autosave_tick(ctx, std::time::Instant::now());
         self.shot_tick(ctx);
     }
 
@@ -4288,6 +4294,10 @@ impl App {
         if let Some(kept) = self.sketch.sketch_for_project() {
             if self.win.keep_sketch(kept) {
                 self.sketch.mark_kept();
+                // what came encrypted stays so, whichever of the two took it from the other
+                let sealed = self.win.from_encrypted || self.sketch.from_encrypted;
+                self.win.from_encrypted = sealed;
+                self.sketch.from_encrypted = sealed;
             } else {
                 // refused by the model: the sketch panel says why and keeps its unsaved mark
                 self.sketch.status = self.win.status.clone();
@@ -4459,6 +4469,7 @@ impl Shell {
         // the passwords of encrypted branches live in memory only while the window is open
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.app.borrow_mut().may_close() {
+                self.app.borrow_mut().close_copies();
                 crate::eh3dfile::forget_all();
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -4732,6 +4743,7 @@ fn make_window(start: Start) -> Result<(Window, SketchEditor, StartView), String
     } else if let Some(first) = win.mech.sketches.first() {
         // the sketches of a project are in its file; the one next to it is only an import
         sketch.load_from_project(first.clone());
+        sketch.from_encrypted = win.from_encrypted;
     } else if start.view == StartView::Sketch {
         // the sketch of a project is the file next to it
         let next_to = win.path.as_deref().map(sketch_file::sibling_path);
@@ -4776,6 +4788,10 @@ pub fn run(start: Start) -> Result<(), String> {
             if let Some(mode) = app.theme_path.as_deref().and_then(themefile::load) {
                 apply_look(&cc.egui_ctx, mode);
             }
+            // the copies of drawings without a file go to the folder of the user too
+            let folder = eh3d_dock::recent_store::user_dir(&|name| std::env::var(name).ok())
+                .map(|dir| dir.join(crate::autosave::FOLDER));
+            app.autosave = Some(crate::autosave::Autosave::new(folder));
             // the path of the signing key used last lives in the folder of the user too
             app.key_store = KeyStore::for_user(Phoenix::Cad);
             open_asked(&mut app, viewer, cut, sign);
