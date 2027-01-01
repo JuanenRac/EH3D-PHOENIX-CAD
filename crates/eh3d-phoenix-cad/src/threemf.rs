@@ -316,6 +316,15 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
     let mut current: Option<u64> = None;
     let mut triangles = 0usize;
     let mut saw_model = false;
+    // the list of elements is built whole, so a model far beyond the limit of triangles is refused
+    // before it: a triangle is one element and brings at most three vertices
+    let elements = xml.bytes().filter(|b| *b == b'<').count();
+    if elements > max_triangles.saturating_mul(4).saturating_add(100_000) {
+        return Err(format!(
+            "the model has {elements} elements, far more than the {max_triangles} triangles that \
+             the settings allow"
+        ));
+    }
     for token in tokens(xml)? {
         match token {
             Token::Open {
@@ -811,6 +820,13 @@ mod tests {
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
         assert_eq!(bodies.len(), 1);
         assert_eq!(bodies[0].name, "pair");
+    }
+
+    #[test]
+    fn a_model_far_beyond_the_limit_is_refused_before_it_is_taken_apart() {
+        let model = wrap("millimeter", &"<x/>".repeat(100_010), "");
+        let refused = read_package(&package(&model), &limits(), 1).unwrap_err();
+        assert!(refused.contains("elements"), "{refused}");
     }
 
     #[test]
