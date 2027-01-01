@@ -1430,3 +1430,13 @@ fn the_units_of_a_project_are_told_set_and_taken_away_from_the_command_line() {
     }
     assert_eq!(fs::read(&inches).unwrap(), before);
 }
+
+#[test]
+fn a_bad_line_of_a_file_is_a_failure_of_the_work_not_a_wrong_use() {
+    let dir = Scratch::new("bad-line");
+    let bad = dir.file("bad.obj");
+    std::fs::write(&bad, "v 1 2\n").unwrap();
+    let (code, _, err) = run(&["mesh-info", &bad]);
+    assert!(err.contains("needs three numbers"), "{err}");
+    assert_eq!(code, 1, "{err}");
+}

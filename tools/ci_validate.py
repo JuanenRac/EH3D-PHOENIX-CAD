@@ -185,6 +185,25 @@ def tree_problems(tracked: list[str] | None = None) -> list[str]:
     return problems
 
 
+def requirement_problems(text: str | None = None) -> list[str]:
+    """The opening sentence of docs/REQUIREMENTS.md says how many requirements there are; the table must hold that many rows, numbered from 001 without gaps."""
+    if text is None:
+        path = ROOT / "docs" / "REQUIREMENTS.md"
+        if not path.is_file():
+            return ["docs/REQUIREMENTS.md is missing"]
+        text = path.read_text(encoding="utf-8")
+    rows = [int(n) for n in re.findall(r"(?m)^\| *FCAD-(\d+) *\|", text)]
+    said = re.search(r"The (\d+) requirements \(FCAD-001 to FCAD-(\d+)\)", text)
+    if not said:
+        return ["docs/REQUIREMENTS.md does not say how many requirements there are"]
+    problems = []
+    if int(said.group(1)) != len(rows) or int(said.group(2)) != len(rows):
+        problems.append(f"docs/REQUIREMENTS.md says {said.group(1)} requirements (to FCAD-{said.group(2)}) and its table has {len(rows)}")
+    if sorted(rows) != list(range(1, len(rows) + 1)):
+        problems.append("docs/REQUIREMENTS.md: the requirements of the table are not numbered from 001 without gaps or repeats")
+    return problems
+
+
 def _run_check(root: Path, module: str, label: str) -> list[str]:
     """Run `run_in_ci(root)` of a sibling tool. A tool that is missing or that does not import is a problem, never a silent pass
     (a repository that really lacks one lists its name in "skip_checks" of tools/ci_config.json)."""
@@ -415,6 +434,7 @@ def _main() -> int:
             problems.append(f"{path.relative_to(ROOT)} mentions a word that must not appear in public files")
     problems.extend(hygiene_problems())
     problems.extend(tree_problems())
+    problems.extend(requirement_problems())
     problems.extend(_universal_readme_ci(ROOT))
     problems.extend(_headers_ci(ROOT))
     problems.extend(_status_lights_ci(ROOT))

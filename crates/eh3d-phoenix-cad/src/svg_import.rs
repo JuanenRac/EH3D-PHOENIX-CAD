@@ -694,8 +694,8 @@ pub fn to_dxf(svg: &str, tol_mm: f64, max_entities: usize) -> Result<(String, Sv
                 | "desc"
         )
     };
-    for token in tokens(svg)? {
-        match token {
+    for token in tokens(svg) {
+        match token? {
             Token::Open {
                 name,
                 attributes: a,

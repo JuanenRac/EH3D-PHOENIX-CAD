@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -32,6 +33,18 @@ class BaseTests(unittest.TestCase):
         for name in README_FILES:
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn(f"`{version}`", text, name)
+
+    def test_the_count_of_the_requirements_is_the_one_of_the_table(self) -> None:
+        sys.path.insert(0, str(ROOT / "tools"))
+        from ci_validate import requirement_problems
+
+        head = "The 2 requirements (FCAD-001 to FCAD-002) are `prototype`.\n"
+        table = "| FCAD-001 | a |\n| FCAD-002 | b |\n"
+        self.assertEqual(requirement_problems(head + table), [])
+        self.assertTrue(requirement_problems(head + table + "| FCAD-003 | c |\n"))
+        self.assertTrue(requirement_problems(head + "| FCAD-001 | a |\n| FCAD-001 | b |\n"))
+        self.assertTrue(requirement_problems(table))
+        self.assertEqual(requirement_problems(), [])
 
 
 if __name__ == "__main__":

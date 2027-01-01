@@ -3797,6 +3797,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_path_with_spaces_stays_one_file_in_a_field_of_several_files() {
+        let command = COMMANDS.iter().find(|c| c.id == "mesh-merge").unwrap();
+        let files = command
+            .args
+            .iter()
+            .position(|a| matches!(a.kind, Kind::Files))
+            .unwrap();
+        let mut values = blank(command);
+        values[files] = "C:\\My parts\\a.stl\n  /home/user/other parts/b.stl  \n\n".to_owned();
+        for (i, a) in command.args.iter().enumerate() {
+            if a.required && i != files {
+                values[i] = "out.stl".to_owned();
+            }
+        }
+        let made = line(command, &values, "en", None).unwrap();
+        for path in ["C:\\My parts\\a.stl", "/home/user/other parts/b.stl"] {
+            assert!(made.args.iter().any(|a| a == path), "{:?}", made.args);
+        }
+    }
+
+    #[test]
     fn a_form_that_names_a_file_of_the_suite_takes_its_password() {
         let (command, place) = COMMANDS
             .iter()

@@ -1144,6 +1144,9 @@ pub struct LidSettings {
     pub lip_depth: Length,
     /// The distance from a corner screw to the two walls of its corner.
     pub corner_inset: Length,
+    /// A post under a screw of the lid that ends farther than this below it is named in the
+    /// report; zero, none is.
+    pub post_gap_warning: Length,
 }
 
 /// The kind of head that a hole made for a screw has to take.
@@ -1489,7 +1492,13 @@ impl Settings {
             lip_thickness: c.length("lid.lip_thickness")?,
             lip_depth: c.length("lid.lip_depth")?,
             corner_inset: c.length("lid.corner_inset")?,
+            post_gap_warning: c.length("lid.post_gap_warning")?,
         };
+        if lid.post_gap_warning.get() < 0 {
+            return Err(CadError::Config(
+                "lid.post_gap_warning must not be negative".to_owned(),
+            ));
+        }
         for (what, v) in [
             ("posts.min_wall", posts.min_wall),
             ("posts.base_extra", posts.base_extra),
@@ -1896,6 +1905,7 @@ markup_percent = 1000
         assert_eq!(s.lid.lip_thickness.get(), 1_200_000);
         assert_eq!(s.lid.lip_depth.get(), 3_000_000);
         assert_eq!(s.lid.corner_inset.get(), 6_000_000);
+        assert_eq!(s.lid.post_gap_warning.get(), 12_000_000);
         assert_eq!(
             s.mechanical,
             MechanicalLimits::new(16_777_216, 10_000, 256, 10_000, 1_000).unwrap()
@@ -1948,6 +1958,7 @@ markup_percent = 1000
             "[lid]\nlip_depth = 0 mm\n",
             "[lid]\ncorner_inset = 0 mm\n",
             "[lid]\ncorner_inset = 6\n",
+            "[lid]\npost_gap_warning = -1 mm\n",
             "[mechanical]\nmax_bytes = 0\n",
             "[mechanical]\nmax_bytes = 268435457\n",
             "[mechanical]\nmax_steps = 0\n",

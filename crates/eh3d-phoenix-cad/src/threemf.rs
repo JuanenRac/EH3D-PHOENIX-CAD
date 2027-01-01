@@ -60,10 +60,24 @@ fn unescape(text: &str) -> String {
 
 /// The elements of an XML text, without the comments, the declarations, the text between them or
 /// any entity but the five of the language.
-pub(crate) fn tokens(xml: &str) -> Result<Vec<Token>, String> {
-    let bytes = xml.as_bytes();
-    let mut out = Vec::new();
+///
+/// They are handed out one at a time, so a large model is not held twice in memory and a reader
+/// that refuses it stops there. After an error there are no more elements.
+pub(crate) fn tokens(xml: &str) -> impl Iterator<Item = Result<Token, String>> + '_ {
     let mut at = 0;
+    std::iter::from_fn(move || {
+        let token = next_token(xml, &mut at);
+        if token.is_err() {
+            at = xml.len();
+        }
+        token.transpose()
+    })
+}
+
+/// The next element from `from` on, which is left after it.
+fn next_token(xml: &str, from: &mut usize) -> Result<Option<Token>, String> {
+    let bytes = xml.as_bytes();
+    let mut at = *from;
     let bad = |why: &str| format!("the model is not well formed: {why}");
     while at < bytes.len() {
         let Some(open) = xml[at..].find('<') else {
@@ -165,18 +179,19 @@ pub(crate) fn tokens(xml: &str) -> Result<Vec<Token>, String> {
                 }
             }
         }
-        at = i;
-        if closing {
-            out.push(Token::Close(name));
+        *from = i;
+        return Ok(Some(if closing {
+            Token::Close(name)
         } else {
-            out.push(Token::Open {
+            Token::Open {
                 name,
                 attributes,
                 empty,
-            });
-        }
+            }
+        }));
     }
-    Ok(out)
+    *from = bytes.len();
+    Ok(None)
 }
 
 pub(crate) fn attr<'a>(attributes: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -316,8 +331,8 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
     let mut current: Option<u64> = None;
     let mut triangles = 0usize;
     let mut saw_model = false;
-    // the list of elements is built whole, so a model far beyond the limit of triangles is refused
-    // before it: a triangle is one element and brings at most three vertices
+    // a model far beyond the limit of triangles is refused before it is read: a triangle is one
+    // element and brings at most three vertices
     let elements = xml.bytes().filter(|b| *b == b'<').count();
     if elements > max_triangles.saturating_mul(4).saturating_add(100_000) {
         return Err(format!(
@@ -325,8 +340,8 @@ fn parse_model(xml: &str, max_triangles: usize) -> Result<Model, String> {
              the settings allow"
         ));
     }
-    for token in tokens(xml)? {
-        match token {
+    for token in tokens(xml) {
+        match token? {
             Token::Open {
                 name,
                 attributes,
@@ -579,7 +594,8 @@ fn model_path(entries: &[(String, Vec<u8>)]) -> Result<String, String> {
     let Ok(text) = std::str::from_utf8(rels) else {
         return Ok(usual);
     };
-    for token in tokens(text).unwrap_or_default() {
+    let relations: Result<Vec<Token>, String> = tokens(text).collect();
+    for token in relations.unwrap_or_default() {
         if let Token::Open {
             name, attributes, ..
         } = token
@@ -858,6 +874,19 @@ mod tests {
         let model = wrap("millimeter", &"<x/>".repeat(100_010), "");
         let refused = read_package(&package(&model), &limits(), 1).unwrap_err();
         assert!(refused.contains("elements"), "{refused}");
+    }
+
+    #[test]
+    fn the_limit_of_triangles_stops_the_reading_where_it_is_passed() {
+        // what comes after the triangle that is one too many is never taken apart
+        let tail = "<item objectid='1'/><broken a=1>";
+        let model = wrap("millimeter", &tetra(1), tail);
+        let refused = read_package(&package(&model), &limits(), 1).unwrap_err();
+        assert!(refused.contains("more than 1 triangles"), "{refused}");
+        let mut elements = tokens("<a/><b c=1><d/>");
+        assert!(elements.next().unwrap().is_ok());
+        assert!(elements.next().unwrap().is_err());
+        assert!(elements.next().is_none());
     }
 
     #[test]
