@@ -4561,6 +4561,21 @@ impl Window {
         opened
     }
 
+    /// Reads again a file that was changed on disk for the box that is open, and keeps what undo can
+    /// take back: the change of the box is one more step, named `name`.
+    pub(crate) fn reopen_as_step(&mut self, path: &Path, name: &str) -> bool {
+        let before = self.mech.clone();
+        let history = self.history.clone();
+        if !self.open(path) {
+            return false;
+        }
+        self.history = history;
+        if self.mech != before {
+            self.history.record(name, before);
+        }
+        true
+    }
+
     /// Forgets the passwords of encrypted branches that belong to a file that is not the open project any more.
     pub(crate) fn release_passwords(&mut self) {
         let current = self.path.clone();
