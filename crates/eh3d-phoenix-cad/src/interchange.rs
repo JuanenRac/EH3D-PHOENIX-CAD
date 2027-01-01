@@ -884,7 +884,16 @@ pub fn read_file_checked(name: &str, bytes: &[u8], limits: &ReadLimits) -> Resul
             bodies
         }
         "obj" => read_obj_within(&text(bytes)?, limits.max_triangles)?,
-        "3mf" => crate::threemf::read_package(bytes, &limits.zip, limits.max_triangles)?,
+        "3mf" => {
+            let (bodies, left_out) =
+                crate::threemf::read_package_with_notes(bytes, &limits.zip, limits.max_triangles)?;
+            if left_out > 0 {
+                warnings.push(crate::stlread::ReadWarning::Ignored(format!(
+                    "support or surface objects: {left_out}"
+                )));
+            }
+            bodies
+        }
         "step" | "stp" => {
             let (bodies, notes) =
                 crate::step_import::read_step_with_notes(&text(bytes)?, &limits.step)?;

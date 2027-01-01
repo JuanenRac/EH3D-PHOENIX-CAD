@@ -633,6 +633,16 @@ pub fn read_package(
     zip: &ZipLimits,
     max_triangles: usize,
 ) -> Result<Vec<Body>, String> {
+    read_package_with_notes(bytes, zip, max_triangles).map(|(bodies, _)| bodies)
+}
+
+/// As [`read_package`], with the number of objects of support or of surface that are not in the
+/// solids.
+pub fn read_package_with_notes(
+    bytes: &[u8],
+    zip: &ZipLimits,
+    max_triangles: usize,
+) -> Result<(Vec<Body>, usize), String> {
     let entries = read_zip(bytes, zip)?;
     let path = model_path(&entries)?;
     let model_bytes = entries
@@ -657,6 +667,11 @@ pub fn read_package(
     } else {
         model.build.clone()
     };
+    let left_out = model
+        .objects
+        .iter()
+        .filter(|(id, o)| o.skip && !items.iter().any(|(item, _)| item == *id))
+        .count();
     let mut budget = Budget {
         triangles: max_triangles,
         work: max_triangles.saturating_mul(4).saturating_add(10_000),
@@ -682,7 +697,7 @@ pub fn read_package(
         material_names(&model, id, 0, &mut body.materials);
         bodies.push(body);
     }
-    Ok(bodies)
+    Ok((bodies, left_out))
 }
 
 #[cfg(test)]
@@ -811,6 +826,22 @@ mod tests {
         let model = wrap("millimeter", &format!("{}{}", tetra(1), support), "");
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
         assert_eq!(bodies.len(), 1);
+    }
+
+    #[test]
+    fn the_supports_that_are_left_out_are_counted() {
+        let support = tetra(2).replace("type='model'", "type='support'");
+        let model = wrap("millimeter", &format!("{}{}", tetra(1), support), "");
+        let (bodies, left_out) =
+            read_package_with_notes(&package(&model), &limits(), 1000).unwrap();
+        assert_eq!((bodies.len(), left_out), (1, 1));
+        let file = crate::interchange::read_file_checked(
+            "a.3mf",
+            &package(&model),
+            &crate::interchange::ReadLimits::shipped(),
+        )
+        .unwrap();
+        assert!(file.warnings.iter().any(|w| w.name() == "ignored"));
     }
 
     #[test]

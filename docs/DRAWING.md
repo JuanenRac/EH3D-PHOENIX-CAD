@@ -4,7 +4,7 @@ This page describes `eh3d_phoenix_cad::plans` (the sheet, its views, dimensions,
 
 ## What a sheet is
 
-A **sheet** is a format of paper (the ISO series A4 to A0 and any format the settings add), an orientation, a scale (a ratio `n:d`, or `auto`) and a projection (third angle or first angle). On it there are:
+A **sheet** is a format of paper (the ISO series A4 to A0 and any format the settings add), an orientation, a scale (a ratio `n:d`, or `auto`) and a projection (first angle, the default, or third angle; `sheet.projection`). On it there are:
 
 * **views** of the solids of the history, in millimetres on the sheet: the **front** (from the side of the lowest `y`: `x` to the right, `z` up), the **top** (`x` to the right, `y` up), the **right** (from the side of the highest `x`: `y` to the right, `z` up) and the **isometric** (from the front, the right and above), each with its visible edges and, when the view says so, its hidden ones; and the **sketch** view, a sketch of the project drawn in its own plane (a **section** or a **detail** is a view of the front, top, right or isometric kind that says more, below). A view looks at the result of the history (`source tip`), at the solid of one node (`source node ID`) or at a sketch (`source sketch NAME`).
 * **section and detail views** of other views (below).
@@ -12,7 +12,7 @@ A **sheet** is a format of paper (the ISO series A4 to A0 and any format the set
 * **balloons** tied to the bill of materials (below).
 * a **title block** and the **layers** the lines are drawn on.
 
-The top and the side views are aligned with the front one by the coordinates of the world they share: in the third angle the top is over the front and the side to its right, in the first angle the top is under it and the side to its left; the isometric view takes the free corner of the third angle; any other view goes in a row to the right. The group is centred in the room the frame leaves. A view can be put by hand (`at X Y`, the lower left corner of its box in micrometres). With the scale `auto` the largest of the standard scales of the settings at which the views fit is taken; with a fixed scale a view that does not fit the frame is a problem (`PHOENIX-CAD-054`).
+The top and the side views are aligned with the front one by the coordinates of the world they share: in the third angle the top is over the front and the side to its right, in the first angle the top is under it and the side to its left; the isometric view takes the corner the top and the side views leave free; any other view goes in a row to the right. The group is centred in the room the frame leaves. A view can be put by hand (`at X Y`, the lower left corner of its box in micrometres). With the scale `auto` the largest of the standard scales of the settings at which the views fit is taken; with a fixed scale a view that does not fit the frame is a problem (`PHOENIX-CAD-054`).
 
 ### Sections and details
 

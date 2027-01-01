@@ -540,3 +540,39 @@ fn what_one_dimension_too_many_clashes_with_is_told_without_stalling() {
     assert_eq!(redundant, (0..=points).collect::<Vec<_>>());
     assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
 }
+
+/// A problem whose residuals are slow to work out.
+struct Slow;
+
+impl Problem for Slow {
+    fn unknowns(&self) -> usize {
+        1
+    }
+
+    fn residuals(&self, x: &[f64]) -> Vec<f64> {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        vec![x[0] * x[0] - 2.0]
+    }
+
+    fn owners(&self) -> &[Option<usize>] {
+        &[Some(0)]
+    }
+}
+
+#[test]
+fn a_search_that_passes_the_time_limit_stops_and_says_so() {
+    let limited = Settings::from_cfg_text("[solver]\ntime_limit_ms = 1\n").unwrap();
+    let solution = solve(&Slow, &[1.0], &limited).unwrap();
+    assert!(
+        matches!(
+            solution.verdict,
+            Verdict::NotConverged { iterations: 0, .. }
+        ),
+        "{:?}",
+        solution.verdict
+    );
+    assert_eq!(solution.x, vec![1.0]);
+    let free = Settings::from_cfg_text("[solver]\ntime_limit_ms = 0\n").unwrap();
+    let solution = solve(&Slow, &[1.0], &free).unwrap();
+    assert!(matches!(solution.verdict, Verdict::Solved { .. }));
+}

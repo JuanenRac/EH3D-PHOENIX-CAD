@@ -98,7 +98,7 @@ The result is one of three:
 
 `Outcome::into_result` turns the last two into the errors `PHOENIX-CAD-033` and `PHOENIX-CAD-034`. `Sketch::degrees_of_freedom` counts the degrees of freedom of the sketch where it is, without moving anything.
 
-The solver is deterministic bit for bit: it uses only sums, products, quotients and square roots (which every platform computes the same way, with no fused operations) and, for angles, the integer table of sines of `units::Angle`; the loops run in a fixed order. Solving the same sketch with the same settings gives the same bits on every computer; solving a solved sketch changes nothing.
+The solver is deterministic bit for bit: it uses only sums, products, quotients and square roots (which every platform computes the same way, with no fused operations) and, for angles, the integer table of sines of `units::Angle`; the loops run in a fixed order. Solving the same sketch with the same settings gives the same bits on every computer; solving a solved sketch changes nothing. The one exception is a search that takes longer than `time_limit_ms`: it stops there and leaves the sketch as it was.
 
 Limits to know: the matrices are dense, so a sketch is limited by the settings to a few hundred elements; the solver finds a solution near the drawing and does not look for the other ones; a conflict is found by comparing rows of the Jacobian, so two constraints that are nearly but not exactly dependent (closer than the rank tolerance) are treated as dependent.
 
@@ -117,6 +117,7 @@ All tuned values are in `phoenix-cad-sketch.default.cfg` (section `[sketch]`), r
 | `rank_tolerance` | 0.000001 | relative size under which a row adds nothing |
 | `damping_start`, `damping_factor`, `damping_max` | 0.001, 10, 1e12 | the damping of the least squares |
 | `stall_tolerance` | 0.0000001 | the gradient under which the solver is at a minimum that is not a solution |
+| `time_limit_ms` | 15000 | ms after which the search for a solution stops and says that it did not converge; 0 for no limit |
 | `spline_samples`, `spline_steps` | 16, 8 | the samples of a span of a spline from which the search for its nearest point starts, and the steps of Newton that refine it |
 | `max_elements`, `max_constraints` | 500, 1000 | the most of each in a sketch |
 | `max_file_bytes` | 1048576 | the largest sketch file read |

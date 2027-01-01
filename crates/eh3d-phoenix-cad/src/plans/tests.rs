@@ -33,8 +33,22 @@ fn cfg() -> Settings {
     Settings::defaults()
 }
 
+/// The shipped settings, with the third angle that the positions of most tests are written for.
 fn sheet() -> SheetSettings {
-    SheetSettings::defaults()
+    let mut s = SheetSettings::defaults();
+    s.third_angle = true;
+    s
+}
+
+#[test]
+fn a_new_sheet_is_drawn_in_the_first_angle_as_the_sheet_of_views_is() {
+    assert!(!SheetSettings::defaults().third_angle);
+    assert_eq!(cfg().drawing.sheet_angle, 1);
+    assert!(
+        SheetSettings::with_user_config("[sheet]\nprojection = third\n")
+            .unwrap()
+            .third_angle
+    );
 }
 
 /// A box of `w` by 20 by 10 millimetres with a closed cavity inside it.
@@ -1193,6 +1207,10 @@ fn views_align() {
     assert_eq!(t.origin.0, f.origin.0);
     assert_eq!(t.origin.1 + t.size.1 + s.view_gap_um, f.origin.1);
     assert_eq!(r.origin.0 + r.size.0 + s.view_gap_um, f.origin.0);
+    // the isometric view takes the corner that the top and the side leave, and does not widen it
+    let i = by("iso");
+    assert_eq!(i.origin.0 + i.size.0, r.origin.0 + r.size.0);
+    assert_eq!(i.origin.1 + i.size.1, t.origin.1 + t.size.1);
     // a view put by hand stays where it was put
     p.views[3].place = Place::At(20_000, 20_000);
     let ev = evaluate(

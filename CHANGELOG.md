@@ -26,6 +26,26 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The radius compensation also builds with a geometry library (`eh3d-geometry`) whose refusal of a too complex region carries its figures and whose options have a time limit, as well as with the version the program is built against today.
+
+- The Spanish texts address the person in one way (usted) everywhere.
+
+- A change of a README file alone runs the Rust checks, so the number of tests it states is compared; the validation job has a time limit; the rules no longer ask for a licence check that is not set up, and the requirements and the comment of the release build say what the program and the build do.
+
+- Following the board and cutting the openings from the window can be taken back with undo: they are a step of the open box and the earlier steps are kept.
+
+- Reading a 3MF file says how many objects of support or of surface were left out.
+
+- The picture of the viewer of files stays within `model_view.max_buffer_mb` (192 MB): on a large screen it is looked at with fewer points, or drawn smaller, instead of taking hundreds of megabytes.
+
+- The language chosen in the window is kept in the settings folder of the user and the window opens in it the next time; `--lang` still wins.
+
+- **The drawing sheet is drawn in the first angle by default (changes behaviour)**, as the sheet of views of `export` already was, and its isometric view takes the corner that the top and the side leave; `sheet.projection = third` gives the old layout. A sheet that is already saved keeps its own projection.
+
+- The exit code 2 (wrong use) is no longer chosen by words in the name of a file or in a failure of the work that has an error code, and a word that is not an element of a sketch is a wrong use.
+
+- The search for the solution of a sketch stops after 15 seconds (`time_limit_ms`, 0 for no limit) and says that it did not converge, so the window does not stay stopped.
+
 - Two programs that save the same file at once no longer share a temporary file.
 
 - Fitting the view of a sketch takes in the whole of its arcs, ellipses and splines, not only their points.
@@ -164,6 +184,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **`docs/NOT_YET.md` no longer says that the server has no plugin `cad` or that the link has no login window:** the server has the plugin (a simulator that checks the structure of the project file, with no geometry kernel) and the window has the panel of the server settings with its login. Still not done: the editing lock and files that are not text.
 - **Pictures of the README:** taken again with the current window of the program.
 
 - **A wrong use ends with exit code 2 (changes behaviour):** options that do not go together and values that a command does not accept ended with 1 in many commands; they now end with 2, as the other wrong uses already did. A check that does not pass, and a command that cannot run, still end with 1. The help and the documents that said 2 for a check that does not pass are corrected.

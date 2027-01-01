@@ -2076,7 +2076,17 @@ fn start_of(parsed: &shot::WindowArgs) -> Result<eh3d_phoenix_cad::gui::Start, S
         shot::StartView::Model
     });
     Ok(eh3d_phoenix_cad::gui::Start {
-        lang: parsed.lang.unwrap_or_else(Lang::from_env),
+        // `--lang` first, then the language chosen in the window (a picture keeps none)
+        lang: parsed
+            .lang
+            .or_else(|| {
+                parsed
+                    .shot
+                    .is_none()
+                    .then(eh3d_phoenix_cad::gui::saved_language)
+                    .flatten()
+            })
+            .unwrap_or_else(Lang::from_env),
         settings,
         ui,
         solver,
@@ -2141,7 +2151,7 @@ fn main() -> ExitCode {
         Ok(None) => {}
         Err(e) => {
             eprintln!("error: {e}");
-            return ExitCode::from(exit_code(&e));
+            return ExitCode::from(exit_code(&e, &[]));
         }
     }
     let code = dispatch(args);
@@ -2198,7 +2208,7 @@ fn dispatch(args: Vec<String>) -> ExitCode {
             }
             Err(e) => {
                 eprintln!("error: {e}");
-                ExitCode::from(exit_code(&e))
+                ExitCode::from(exit_code(&e, &args))
             }
         };
     }
@@ -2207,7 +2217,7 @@ fn dispatch(args: Vec<String>) -> ExitCode {
         Ok(false) => ExitCode::from(1),
         Err(e) => {
             eprintln!("error: {e}");
-            ExitCode::from(exit_code(&e))
+            ExitCode::from(exit_code(&e, &args))
         }
     }
 }
@@ -2215,7 +2225,18 @@ fn dispatch(args: Vec<String>) -> ExitCode {
 /// The exit code of the convention of the suite for an error: 2 when the command line was used wrongly (an unknown command, option or language, a value that does
 /// not make sense or something a command needs that is missing) and 1 for a failure of the work (a file that cannot be read or written, a script that is refused).
 /// A check that does not pass is not an error and also ends with 1.
-fn exit_code(message: &str) -> u8 {
+/// The words are looked for in what the program says, never in a file name given on the command
+/// line, and those that a failure of the work also uses do not count in a message with a code.
+fn exit_code(message: &str, args: &[String]) -> u8 {
+    // the words that the text of a failure of the work can hold too
+    const ALSO_IN_FAILURES: &[&str] = &["unknown ", " needs "];
+    let mut message = message.to_owned();
+    for name in args.iter().filter(|a| !a.starts_with('-')) {
+        if name.contains(['/', '\\', '.']) && name.len() > 2 {
+            message = message.replace(name.as_str(), "");
+        }
+    }
+    let coded = message.contains("PHOENIX-CAD-") && !message.contains("PHOENIX-CAD-007");
     const USAGE: &[&str] = &[
         "only one ",
         "takes no arguments",
@@ -2264,6 +2285,10 @@ fn exit_code(message: &str) -> u8 {
         " is written KEY",
         " is written POSITION",
         "the axis is x, y or z",
+        "not an element (",
+        // the wrong number of points of `measure`, told with an error code
+        "(the vertex second)",
+        "a point and an edge (three points)",
         "--section is ",
         "--op is ",
         "--from-unit is ",
@@ -2313,7 +2338,10 @@ fn exit_code(message: &str) -> u8 {
         "the drawing ends in",
         "is not a branch of this program (",
     ];
-    if USAGE.iter().any(|m| message.contains(m)) {
+    if USAGE
+        .iter()
+        .any(|m| message.contains(m) && !(coded && ALSO_IN_FAILURES.contains(m)))
+    {
         2
     } else {
         1
