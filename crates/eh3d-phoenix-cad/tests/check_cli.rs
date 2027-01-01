@@ -460,3 +460,51 @@ fn the_exit_code_is_not_chosen_by_the_name_of_a_file() {
     let (code, _, err) = run(&["history-check", "no unknown project that needs.phoenixproj"]);
     assert_eq!(code, 1, "{err}");
 }
+
+/// A sketch file with a chain of `lines` horizontal lines of one millimetre, each with its length,
+/// and `extra` constraints after them.
+fn chain_sketch(name: &str, lines: usize, extra: &[String]) -> std::path::PathBuf {
+    let mut text = format!(
+        "phoenix-sketch 1\nname chain\nplane top 0 0 0\nnext {} {}\n",
+        2 * lines + 2,
+        2 * lines + extra.len() + 1
+    );
+    for k in 0..=lines {
+        text.push_str(&format!("e{} point {} 0\n", k + 1, k * 1_000_000));
+    }
+    for k in 0..lines {
+        let id = lines + 2 + k;
+        text.push_str(&format!("e{id} line e{} e{}\n", k + 1, k + 2));
+    }
+    for k in 0..lines {
+        let line = lines + 2 + k;
+        text.push_str(&format!("c{} on horizontal e{line}\n", 2 * k + 1));
+        text.push_str(&format!("c{} on length e{line} 1000000\n", 2 * k + 2));
+    }
+    for (k, constraint) in extra.iter().enumerate() {
+        text.push_str(&format!("c{} on {constraint}\n", 2 * lines + k + 1));
+    }
+    let path = std::env::temp_dir().join(format!(
+        "phoenix-cad-{name}-{}.phoenixsketch",
+        std::process::id()
+    ));
+    std::fs::write(&path, text).expect("written");
+    path
+}
+
+#[test]
+fn a_long_sketch_with_a_dimension_too_many_is_told_from_the_command_line() {
+    // a repeated length, and one that cannot hold with the first
+    for (name, length, word, code_of_the_finding) in [
+        ("repeated", 1_000_000, "redundant", "PHOENIX-CAD-033"),
+        ("contradicted", 3_000_000, "conflicting", "PHOENIX-CAD-033"),
+    ] {
+        let path = chain_sketch(name, 100, &[format!("length e102 {length}")]);
+        let (code, out, err) = run(&["sketch-check", path.to_str().expect("text")]);
+        assert_eq!(code, 1, "{out}{err}");
+        assert!(out.contains(word), "{out}{err}");
+        assert!(out.contains("c201"), "{out}");
+        assert!(out.contains(code_of_the_finding), "{out}");
+        let _ = std::fs::remove_file(&path);
+    }
+}
