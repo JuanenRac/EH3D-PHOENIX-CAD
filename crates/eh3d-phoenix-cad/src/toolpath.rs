@@ -154,9 +154,11 @@ fn outlines(profile: &Profile) -> impl Iterator<Item = &Outline> {
         .flat_map(|r| std::iter::once(&r.outer).chain(r.holes.iter()))
 }
 
+// `{ .. }` is needed where the refusal carries figures and useless, for clippy, where it carries none
+#[allow(clippy::unneeded_struct_pattern)]
 fn geometry_error(error: OffsetError) -> CadError {
     match error {
-        OffsetError::Boolean(BooleanError::TooComplex) => CadError::ExportLimit(
+        OffsetError::Boolean(BooleanError::TooComplex { .. }) => CadError::ExportLimit(
             "the sketch is too complex for the compensation of the tool".into(),
         ),
         other => CadError::Export(format!(
@@ -176,6 +178,8 @@ fn grow(region: &Region, distance: f64) -> Result<Region, CadError> {
     offset(region, distance, &options).map_err(geometry_error)
 }
 
+// some versions of the geometry library have more options than these two: the others keep their defaults
+#[allow(clippy::needless_update)]
 fn without(a: &Region, b: &Region) -> Result<Region, CadError> {
     // two edges that nearly meet can fail on one grid and join on another
     let mut last = BooleanError::Unjoinable;
@@ -183,6 +187,7 @@ fn without(a: &Region, b: &Region) -> Result<Region, CadError> {
         let options = BooleanOptions {
             grid,
             max_edges: MAX_EDGES,
+            ..BooleanOptions::default()
         };
         match difference(a, b, &options) {
             Ok(region) => return Ok(region),

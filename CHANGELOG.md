@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The radius compensation also builds with a geometry library (`eh3d-geometry`) whose refusal of a too complex region carries its figures and whose options have a time limit, as well as with the version the program is built against today.
+
 - The Spanish texts address the person in one way (usted) everywhere.
 
 - A change of a README file alone runs the Rust checks, so the number of tests it states is compared; the validation job has a time limit; the rules no longer ask for a licence check that is not set up, and the requirements and the comment of the release build say what the program and the build do.
