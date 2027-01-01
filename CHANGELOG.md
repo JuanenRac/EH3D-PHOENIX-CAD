@@ -23,6 +23,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The "Not yet" tab no longer lists what the program already does
+
 - Documentation: the kinds of mate, the versions of the mechanical domain, what the STEP file holds, where the history uses the triangle booleans and what is no longer missing
 
 - The outline of an ellipse or of a spline can be named to be extruded, like that of a circle or a line
