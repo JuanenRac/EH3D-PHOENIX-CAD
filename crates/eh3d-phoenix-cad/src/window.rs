@@ -6031,6 +6031,62 @@ mod tests {
         assert_eq!(w.undo_names().len(), changes);
     }
 
+    #[test]
+    fn a_large_imported_sketch_is_saved_and_reopened_as_it_was() {
+        let dir = Scratch::new("large-sketch");
+        let mut body = String::new();
+        for k in 0..60 {
+            // separate squares of 4 mm, four lines each
+            let (x, y) = ((k % 10) * 6, (k / 10) * 6);
+            let corners = [(x, y), (x + 4, y), (x + 4, y + 4), (x, y + 4), (x, y)];
+            for pair in corners.windows(2) {
+                let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
+                body.push_str(&format!(
+                    "0\nLINE\n8\n0\n10\n{x1}\n20\n{y1}\n11\n{x2}\n21\n{y2}\n"
+                ));
+            }
+        }
+        let drawing = dir.0.join("squares.dxf");
+        std::fs::write(
+            &drawing,
+            format!("0\nSECTION\n2\nENTITIES\n{body}0\nENDSEC\n0\nEOF\n"),
+        )
+        .unwrap();
+        let mut w = fresh();
+        let told = w.import_dxf(&drawing, "squares", Face::Top, "mm");
+        assert!(told.is_some(), "{}", w.status.text(Lang::En));
+        let path = dir.0.join("large.phoenixproj");
+        assert!(w.save_to(&path), "{}", w.status.text(Lang::En));
+        let mut again = fresh();
+        assert!(again.open(&path) && !again.read_only);
+        assert_eq!(again.mech, w.mech);
+        assert!(again.mech.sketch("squares").is_some());
+    }
+
+    #[test]
+    fn a_change_of_a_variable_moves_the_walls_of_the_solid() {
+        let mut w = fresh();
+        let wide = |w: &Window| {
+            let bytes = w.export_bytes(Format::Stl).unwrap();
+            let x = crate::mesh::read_stl(&bytes)
+                .unwrap()
+                .iter()
+                .flat_map(|t| [t[0], t[3], t[6]])
+                .fold((f64::MAX, f64::MIN), |(low, high), x| {
+                    (low.min(x), high.max(x))
+                });
+            x.1 - x.0
+        };
+        w.add_variable("long", "80 mm");
+        set(&mut w, Key::Param(Param::InnerLength), "long");
+        assert!(!w.status.is_problem(), "{}", w.status.text(Lang::En));
+        let wall = w.enclosure().params().wall.get() as f64 / 1_000_000.0;
+        assert!((wide(&w) - (80.0 + 2.0 * wall)).abs() < 0.001);
+        w.set_variable("long", "120 mm");
+        assert!(!w.status.is_problem(), "{}", w.status.text(Lang::En));
+        assert!((wide(&w) - (120.0 + 2.0 * wall)).abs() < 0.001);
+    }
+
     /// A fresh folder for one test, removed at the end of it.
     struct Scratch(PathBuf);
 

@@ -186,6 +186,7 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- **More tests of whole journeys:** a large imported sketch saved and reopened, a variable that moves the walls of the solid, the prefilled values of a mate in inches and paths with spaces in a form of several files.
 - **`docs/NOT_YET.md` no longer says that the server has no plugin `cad` or that the link has no login window:** the server has the plugin (a simulator that checks the structure of the project file, with no geometry kernel) and the window has the panel of the server settings with its login. Still not done: the editing lock and files that are not text.
 - **Pictures of the README:** taken again with the current window of the program.
 
