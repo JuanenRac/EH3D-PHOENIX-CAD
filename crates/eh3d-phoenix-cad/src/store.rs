@@ -34,7 +34,14 @@ pub fn backup_path(path: &Path, number: u32) -> PathBuf {
 
 /// Writes `data` to `path` atomically and keeps up to `backups` older copies of the file.
 pub fn save_atomic(path: &Path, data: &[u8], backups: u32) -> Result<(), CadError> {
-    let tmp = with_suffix(path, ".tmp");
+    // names of their own, so that two programs that save at once never write into one file
+    static SAVES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let own = format!(
+        ".{}-{}",
+        std::process::id(),
+        SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let tmp = with_suffix(path, &format!("{own}.tmp"));
     let write = || -> std::io::Result<()> {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(data)?;
@@ -50,7 +57,7 @@ pub fn save_atomic(path: &Path, data: &[u8], backups: u32) -> Result<(), CadErro
         let _ = fs::set_permissions(&tmp, meta.permissions());
     }
     // the old content is set aside first and the numbered copies only move once the new file is in place, so a save that fails loses no copy
-    let held = with_suffix(path, ".bak.new");
+    let held = with_suffix(path, &format!("{own}.bak.new"));
     let keep = backups > 0 && path.exists();
     if keep {
         if let Err(e) = fs::copy(path, &held) {
@@ -125,8 +132,28 @@ mod tests {
         let path = dir.file("model.cfg");
         save_atomic(&path, b"first", 3).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"first");
-        assert!(!with_suffix(&path, ".tmp").exists());
+        assert_eq!(leftovers(&dir), 0);
         assert!(!backup_path(&path, 1).exists());
+    }
+
+    /// The temporary files and held copies that a save left in the folder.
+    fn leftovers(dir: &Scratch) -> usize {
+        fs::read_dir(&dir.0)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp") || n.ends_with(".bak.new"))
+            .count()
+    }
+
+    #[test]
+    fn a_save_does_not_share_its_temporary_file_with_another_program() {
+        let dir = Scratch::new("own-temporary");
+        let path = dir.file("model.cfg");
+        // the name that another save of this file would be using, taken so it cannot be written
+        fs::create_dir_all(with_suffix(&path, ".tmp")).unwrap();
+        save_atomic(&path, b"mine", 0).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"mine");
     }
 
     #[test]
@@ -140,7 +167,7 @@ mod tests {
         assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), b"four");
         assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), b"three");
         assert!(!backup_path(&path, 3).exists());
-        assert!(!with_suffix(&path, ".tmp").exists());
+        assert_eq!(leftovers(&dir), 0);
     }
 
     #[test]
@@ -204,7 +231,7 @@ mod tests {
         assert_eq!(fs::read(backup_path(&path, 1)).unwrap(), b"two");
         assert_eq!(fs::read(backup_path(&path, 2)).unwrap(), b"one");
         assert!(!backup_path(&path, 3).exists());
-        assert!(!with_suffix(&path, ".bak.new").exists());
+        assert_eq!(leftovers(&dir), 0);
     }
 
     #[test]
