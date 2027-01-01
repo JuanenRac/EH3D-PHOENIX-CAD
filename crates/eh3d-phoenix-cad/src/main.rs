@@ -2076,7 +2076,17 @@ fn start_of(parsed: &shot::WindowArgs) -> Result<eh3d_phoenix_cad::gui::Start, S
         shot::StartView::Model
     });
     Ok(eh3d_phoenix_cad::gui::Start {
-        lang: parsed.lang.unwrap_or_else(Lang::from_env),
+        // `--lang` first, then the language chosen in the window (a picture keeps none)
+        lang: parsed
+            .lang
+            .or_else(|| {
+                parsed
+                    .shot
+                    .is_none()
+                    .then(eh3d_phoenix_cad::gui::saved_language)
+                    .flatten()
+            })
+            .unwrap_or_else(Lang::from_env),
         settings,
         ui,
         solver,

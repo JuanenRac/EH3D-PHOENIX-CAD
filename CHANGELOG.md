@@ -25,6 +25,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- The language chosen in the window is kept in the settings folder of the user and the window opens in it the next time; `--lang` still wins.
+
 - **The drawing sheet is drawn in the first angle by default (changes behaviour)**, as the sheet of views of `export` already was, and its isometric view takes the corner that the top and the side leave; `sheet.projection = third` gives the old layout. A sheet that is already saved keeps its own projection.
 
 - The exit code 2 (wrong use) is no longer chosen by words in the name of a file or in a failure of the work that has an error code, and a word that is not an element of a sketch is a wrong use.
