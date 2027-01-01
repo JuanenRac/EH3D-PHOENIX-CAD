@@ -618,7 +618,7 @@ fn material_names(model: &Model, id: u64, depth: usize, out: &mut Vec<String>) {
 }
 
 /// The solids of a 3MF package: one for each item of the build (or for each object when the build
-/// is empty), with the transformation of the item applied and the components put together.
+/// is empty, leaving out those that another object is made of), with the transformation of the item applied and the components put together.
 pub fn read_package(
     bytes: &[u8],
     zip: &ZipLimits,
@@ -634,10 +634,15 @@ pub fn read_package(
         std::str::from_utf8(&model_bytes.1).map_err(|_| "the model is not text".to_owned())?;
     let model = parse_model(xml, max_triangles)?;
     let items: Vec<(u64, Transform)> = if model.build.is_empty() {
+        let parts: std::collections::BTreeSet<u64> = model
+            .objects
+            .values()
+            .flat_map(|o| o.components.iter().map(|c| c.0))
+            .collect();
         model
             .order
             .iter()
-            .filter(|id| !model.objects[*id].skip)
+            .filter(|id| !model.objects[*id].skip && !parts.contains(*id))
             .map(|id| (*id, IDENTITY))
             .collect()
     } else {
@@ -797,6 +802,15 @@ mod tests {
         let model = wrap("millimeter", &format!("{}{}", tetra(1), support), "");
         let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
         assert_eq!(bodies.len(), 1);
+    }
+
+    #[test]
+    fn without_a_build_a_component_is_not_also_a_solid_of_its_own() {
+        let assembly = "<object id='9' name='pair'><components><component objectid='1'/></components></object>";
+        let model = wrap("millimeter", &format!("{}{}", tetra(1), assembly), "");
+        let bodies = read_package(&package(&model), &limits(), 1000).unwrap();
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies[0].name, "pair");
     }
 
     #[test]
