@@ -32,6 +32,7 @@ impl App {
             auto.due_now(Slot::Project);
         }
         let origin = Origin::Project(self.win.path.clone());
+        auto.came_from_encrypted(Slot::Project, self.win.from_encrypted);
         if auto.observe(origin, project_dirty, every, now) {
             let written = self
                 .win
@@ -46,6 +47,11 @@ impl App {
             Some(path) => Origin::SketchFile(path.clone()),
             None => Origin::SketchIn(self.win.path.clone()),
         };
+        // a sketch without a file of its own, drawn with an encrypted project open, is part of
+        // that design whatever is opened next
+        self.sketch.from_encrypted |=
+            self.sketch.dirty && self.sketch.path.is_none() && self.win.from_encrypted;
+        auto.came_from_encrypted(Slot::Sketch, self.sketch.from_encrypted);
         if auto.observe(origin, self.sketch.dirty, every, now) {
             let text = self.sketch.recovery_text();
             if let Err(e) = auto.write(Slot::Sketch, text.as_bytes()) {
@@ -105,7 +111,12 @@ impl App {
                             Origin::SketchFile(path) => Some(path.as_path()),
                             _ => None,
                         };
-                        (self.sketch.recover(&bytes, own), &self.sketch.status)
+                        let done = self.sketch.recover(&bytes, own);
+                        if done {
+                            self.sketch.from_encrypted =
+                                file.is_some_and(autosave::read_from_encrypted);
+                        }
+                        (done, &self.sketch.status)
                     }
                 };
                 if done {

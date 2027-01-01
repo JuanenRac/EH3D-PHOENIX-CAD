@@ -1027,6 +1027,8 @@ pub struct SketchEditor {
     outside: crate::outside::Seen,
     /// True when the sketch has changes that are not saved.
     pub dirty: bool,
+    /// True when the sketch came from an encrypted branch of a file of the suite.
+    pub(crate) from_encrypted: bool,
     /// What the solver said about the sketch.
     pub report: Report,
     /// What a click would snap to, where the pointer is.
@@ -1080,6 +1082,7 @@ impl SketchEditor {
             path: None,
             outside: crate::outside::Seen::default(),
             dirty: false,
+            from_encrypted: false,
             report: Report {
                 health: Health::Empty,
                 dof: Some(0),
@@ -1123,6 +1126,7 @@ impl SketchEditor {
         self.name_input = self.sketch.name().to_string();
         self.reset_session();
         self.path = None;
+        self.from_encrypted = false;
         self.status = Status::Done(Msg::SketchNew, Vec::new());
         self.evaluate(false);
     }
@@ -3288,6 +3292,7 @@ impl SketchEditor {
                 self.name_input = self.sketch.name().to_string();
                 self.reset_session();
                 self.path = Some(path.to_path_buf());
+                self.from_encrypted = false;
                 self.outside.remember(path);
                 self.evaluate(false);
                 self.fit();
@@ -3307,6 +3312,8 @@ impl SketchEditor {
         self.name_input = self.sketch.name().to_string();
         self.reset_session();
         self.path = None;
+        // the caller says where it came from
+        self.from_encrypted = false;
         self.evaluate(false);
         self.fit();
         self.status = Status::Ready;

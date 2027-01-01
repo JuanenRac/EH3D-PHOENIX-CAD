@@ -4200,6 +4200,10 @@ impl App {
         if let Some(kept) = self.sketch.sketch_for_project() {
             if self.win.keep_sketch(kept) {
                 self.sketch.mark_kept();
+                // what came encrypted stays so, whichever of the two took it from the other
+                let sealed = self.win.from_encrypted || self.sketch.from_encrypted;
+                self.win.from_encrypted = sealed;
+                self.sketch.from_encrypted = sealed;
             } else {
                 // refused by the model: the sketch panel says why and keeps its unsaved mark
                 self.sketch.status = self.win.status.clone();
@@ -4644,6 +4648,7 @@ fn make_window(start: Start) -> Result<(Window, SketchEditor, StartView), String
     } else if let Some(first) = win.mech.sketches.first() {
         // the sketches of a project are in its file; the one next to it is only an import
         sketch.load_from_project(first.clone());
+        sketch.from_encrypted = win.from_encrypted;
     } else if start.view == StartView::Sketch {
         // the sketch of a project is the file next to it
         let next_to = win.path.as_deref().map(sketch_file::sibling_path);

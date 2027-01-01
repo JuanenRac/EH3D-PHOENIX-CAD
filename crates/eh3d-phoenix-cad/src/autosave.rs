@@ -12,7 +12,9 @@
 //! edited inside a project `box.phoenixproj.sketch.autosave`), or, for a drawing that has no file
 //! yet, into a folder of the settings of the user. A copy is written whole or not at all. When the
 //! cad branch of a file of the suite is encrypted, its copy is a file of the suite with the work in
-//! that branch, encrypted with the same password: never in clear.
+//! that branch, encrypted with the same password: never in clear. Work that came from an encrypted
+//! branch stays so wherever the window takes it (another project, a new one, a save under a plain
+//! name): where its copy cannot be encrypted, no copy is written.
 //!
 //! When a drawing is opened and has a copy newer than itself, the copy is offered. Saving or
 //! discarding the work removes it. The window only asks and shows; what is decided is here, with
@@ -123,6 +125,8 @@ struct Held {
     /// A copy of the drawing that was just taken is still to be looked for.
     look: bool,
     now: bool,
+    /// The work came from an encrypted branch: it is never written in clear.
+    sealed: bool,
 }
 
 /// The recovery copies of one window.
@@ -278,6 +282,12 @@ impl Autosave {
         self.held[slot.index()].now = true;
     }
 
+    /// Says whether the work a slot holds came from an encrypted branch. The window knows that
+    /// of its work; the file the work has now does not tell it.
+    pub fn came_from_encrypted(&mut self, slot: Slot, sealed: bool) {
+        self.held[slot.index()].sealed = sealed;
+    }
+
     /// Takes note of what a slot holds now. Removes the copy of work that was saved or replaced,
     /// looks for the copy of a drawing that was just taken and answers whether a copy is due;
     /// `every` is none when no copies are to be written.
@@ -391,7 +401,7 @@ impl Autosave {
         if origin.file().is_none() {
             self.take_folder()?;
         }
-        write_copy(&origin, &copy, bytes)?;
+        write_copy(&origin, &copy, bytes, self.held[i].sealed)?;
         if self.held[i].owned.as_ref() != Some(&copy) {
             self.remove(slot);
         }
@@ -490,10 +500,26 @@ fn sealed(file: &Path) -> Result<bool, CadError> {
     }
 }
 
-/// Writes a copy whole or not at all.
-fn write_copy(origin: &Origin, copy: &Path, bytes: &[u8]) -> Result<(), CadError> {
+/// Whether what was read from `file` came from an encrypted branch. Any doubt counts as yes.
+pub(crate) fn read_from_encrypted(file: &Path) -> bool {
+    eh3dfile::is_eh3d(file) && sealed(file).unwrap_or(true)
+}
+
+/// Writes a copy whole or not at all. Work that `came_encrypted` is written encrypted or not at
+/// all.
+fn write_copy(
+    origin: &Origin,
+    copy: &Path,
+    bytes: &[u8],
+    came_encrypted: bool,
+) -> Result<(), CadError> {
     let file = match origin.suite_file() {
         Some(file) if sealed(file)? => file,
+        _ if came_encrypted => {
+            return Err(CadError::SuiteBranch(
+                "the work came from an encrypted branch: no copy is written in clear".to_owned(),
+            ))
+        }
         _ => return store::save_atomic(copy, bytes, 0),
     };
     // the whole file is copied, its encrypted branches as they are, and the work goes into the

@@ -604,6 +604,9 @@ pub struct Window {
     /// The file whose branches the person unlocked with a password in this window: the password lives in memory only while it is the open
     /// project, and is wiped when another project takes its place.
     pub(crate) unlocked_file: Option<PathBuf>,
+    /// True when the project in the window came from (or was written into) an encrypted branch:
+    /// it stays so under another name, until another project takes its place.
+    pub(crate) from_encrypted: bool,
     /// The name and the tag of the version of the server this window opened or saved, or was told about.
     pub(crate) server_seen: Option<(String, String)>,
     /// The drawing and the sketch name an import was refused for because the project has that name.
@@ -844,6 +847,7 @@ impl Window {
             changed: None,
             pending_unlock: None,
             unlocked_file: None,
+            from_encrypted: false,
             server_seen: None,
             import_asked: None,
             seen: None,
@@ -924,6 +928,7 @@ impl Window {
         self.document = Document::new();
         (self.settings.unit, self.settings.decimals) = self.base_units;
         self.path = None;
+        self.from_encrypted = false;
         self.changed = None;
         self.seen = None;
         self.server_seen = None;
@@ -4525,6 +4530,7 @@ impl Window {
         // a project file, or the branch `cad` of a project file of the suite (`.eh3d`)
         let bytes = eh3dfile::load_project_bytes(path, limit as u64).map_err(Status::Error)?;
         self.read_project_bytes(&bytes, Some(path))?;
+        self.from_encrypted = crate::autosave::read_from_encrypted(path);
         self.seen = mark;
         Ok(())
     }
@@ -4599,6 +4605,8 @@ impl Window {
         self.read_only = opened.read_only || damaged.is_some();
         self.active_sketch = None;
         self.path = path.map(Path::to_path_buf);
+        // the caller says where the bytes came from
+        self.from_encrypted = false;
         self.changed = None;
         self.seen = None;
         self.server_seen = None;
@@ -4755,6 +4763,7 @@ impl Window {
             self.status = status;
             return false;
         }
+        self.from_encrypted = file.is_some_and(crate::autosave::read_from_encrypted);
         self.seen = mark;
         self.dirty = true;
         self.release_passwords();
@@ -4815,6 +4824,7 @@ impl Window {
                     self.unlocked_file = Some(path.to_path_buf());
                 }
                 self.path = Some(path.to_path_buf());
+                self.from_encrypted |= crate::autosave::read_from_encrypted(path);
                 self.dirty = false;
                 self.changed = None;
                 self.seen = Self::mark_of(path);
